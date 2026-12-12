@@ -293,9 +293,11 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
     db.rollback()
     if before == after:
         return {"kind":kind,"status":"unchanged","message":"Nilai sudah identik; tidak ada mutasi."}
+    from seller.models import now
+    stamp = now()
     db.add(ProductWriteIntent(account_id=key[0],store_id=key[1],product_id=key[2],kind=key[3],
-                              value_hash=key[4],status="pending",before_value=before,after_value=after))
-    audit(db,actor,"product_"+kind,"started",account=target.account_id,channel=channel,
+                              value_hash=key[4],status="pending",before_value=before,after_value=after,created_at=stamp))
+    audit(db,actor,"product_"+kind,"started",account=target.account_id,channel=channel,created_at=stamp,
           store_id=target.store_id,target_id=pid,detail={"kind":kind,"sku":sku,"before":before.get(sku),"after":after.get(sku)})
     try:
         db.commit()

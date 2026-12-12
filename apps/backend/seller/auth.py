@@ -235,10 +235,10 @@ def clean_detail(detail):
 
 
 def audit(db, actor, operation, outcome="ok", account=None, request=None, order_id=None,
-          *, channel="dashboard", store_id=None, target_id=None, detail=None):
+          *, channel="dashboard", store_id=None, target_id=None, detail=None, created_at=None):
     db.add(AuditLog(actor_id=actor, operation=operation, outcome=outcome, account_id=account,
                     request_id=request, order_id=order_id, channel=channel, store_id=store_id,
-                    target_id=target_id, detail=clean_detail(detail)))
+                    target_id=target_id, detail=clean_detail(detail), created_at=created_at or now()))
 
 def account_view(a):
     return {"id": a.id, "owner_id": a.owner_id, "account_label": a.alias, "easyboss_email": a.login_email,

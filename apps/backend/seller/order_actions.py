@@ -224,9 +224,11 @@ def execute(db, broker, user, action: Action, target, *, channel="dashboard"):
                     # Reserve across REST/MCP processes as well as broker threads.
                     # A committed unique key prevents duplicate non-idempotent calls;
                     # the transaction ends before identity recheck and upstream HTTP.
+                    from seller.models import now
+                    stamp = now()
                     db.add(OrderWriteIntent(account_id=target.account_id, store_id=target.store_id,
-                                            order_id=target.order_id, package_id=pid))
-                    audit(db, actor_id, operation, "started", account=account_id, order_id=target.order_id, channel=channel,
+                                            order_id=target.order_id, package_id=pid, created_at=stamp))
+                    audit(db, actor_id, operation, "started", account=account_id, order_id=target.order_id, channel=channel, created_at=stamp,
                           store_id=target.store_id, target_id=target.order_id,
                           detail={"method": getattr(target, "method", None), "dry_run": getattr(target, "dry_run", None)})
                     try:

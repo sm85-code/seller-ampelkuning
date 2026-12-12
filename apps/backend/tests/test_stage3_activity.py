@@ -16,13 +16,15 @@ def test_history(dashboard):
     with DB(env.db) as d:
         audit(d,"admin","product_price","started",account="A",store_id="A",target_id="P",detail={"before":1,"after":2,"token":"bad"})
         audit(d,"staff","order_arrange","started",account="A",store_id="A",target_id="O",channel="mcp")
+        d.flush()
+        started = d.scalar(select(AuditLog.created_at).where(AuditLog.operation=="order_arrange"))
         audit(d,"other","dashboard_orders",account="B")
         audit(d,"super","custom",account="B",channel="system")
         audit(d,"staff","dashboard_other",account="A")
         d.add(AuditLog(id="old",actor_id="admin",account_id="A",operation="easyboss_list_stores",outcome="ok",
                        created_at=datetime(2026,12,11,17,tzinfo=timezone.utc)))
         d.add(AuditLog(id="unknown",operation="legacy",outcome="custom",created_at=datetime(2026,12,11,16,59,tzinfo=timezone.utc)))
-        d.add(OrderWriteIntent(account_id="A",store_id="A",order_id="O",package_id="P"))
+        d.add(OrderWriteIntent(account_id="A",store_id="A",order_id="O",package_id="P",created_at=started))
         d.add(ProductWriteIntent(account_id="B",store_id="B",product_id="P",kind="price",value_hash="x"*64,status="applied",before_value={"sku":1},after_value={"sku":2}))
         d.commit()
     s,a,st=session("super"),session("admin"),session("staff")
@@ -31,6 +33,7 @@ def test_history(dashboard):
     assert s.get(path).json()["total"] == 4
     assert a.get(path).json()["total"] == 2
     assert st.get(path).json()["total"] == 1
+    assert st.get(path,params={"include_reads":True,"category":"baca"}).json()["items"][0]["operation_label"]=="Baca data dashboard"
     assert a.get(path,params={"account_id":"B"}).json()["total"] == 0
     assert st.get(path,params={"actor_id":"admin"}).json()["total"] == 0
     assert s.get(path,params={"page":2,"page_size":1}).json()["total"] == 4
@@ -55,6 +58,9 @@ def test_overview(dashboard,monkeypatch):
     from seller import dashboard as module
     original=module.run_account
     def fake(d,broker,aid,key,args):
+        if env.mode.get("error")=="redirect" and key in ("status","orders"):
+            from seller.easyboss import BrokerError
+            raise BrokerError("synthetic")
         if key=="stores":
             if args["platform"]=="lazada":
                 from seller.easyboss import BrokerError
@@ -77,4 +83,6 @@ def test_overview(dashboard,monkeypatch):
         d.commit()
     assert get(st,"overview").status_code==403
     env.mode["error"]="redirect"
-    assert get(a,"overview").json()["account"]["connection"]=="bermasalah"
+    result=get(a,"overview").json()
+    assert result["account"]["connection"]=="bermasalah"
+    assert result["totals"]["orders_to_process"] is None

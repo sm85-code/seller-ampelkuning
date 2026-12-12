@@ -31,6 +31,6 @@ export function ProductActions({account,product,platform,status,refresh}:{accoun
  <label>Harga baru (Rp)<input inputMode="numeric" value={price} disabled={busy} onChange={e=>{setPrice(e.target.value);reset()}}/></label>
  <label>Stok baru<input inputMode="numeric" value={stock} disabled={busy} onChange={e=>{setStock(e.target.value);reset()}}/></label>
  <button className="quiet" disabled={busy||!online||!valid} onClick={()=>void run(false)}>Pratinjau harga / stok</button>
- {preview&&<div className="panel"><h3>Sebelum / sesudah</h3>{Array.isArray(preview.changes)&&(preview.changes as Row[]).map((c,i)=><div key={i}><strong>{display(c.kind)}</strong><p>Sebelum: {display(c.before)}</p><p>Sesudah: {display(c.after)}</p></div>)}<button className="primary" disabled={busy||typeof preview.intent_token!=='string'} onClick={()=>void run(true)}>Konfirmasi perubahan nyata</button></div>}</>}
+ {preview&&<div className="panel"><h3>Sebelum / sesudah</h3>{Array.isArray(preview.changes)&&(preview.changes as Row[]).map((c,i)=><div key={i}><strong>{display(c.kind)}</strong><p>Sebelum: {display(c.before)}</p><p>Sesudah: {display(c.after)}</p></div>)}<button className="primary" disabled={busy||!online||typeof preview.intent_token!=='string'} onClick={()=>void run(true)}>Konfirmasi perubahan nyata</button></div>}</>}
  </div>
 }

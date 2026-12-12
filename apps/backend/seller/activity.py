@@ -172,7 +172,8 @@ def intent_scope(model, target, user):
     return and_(model.account_id.in_(select(StaffScope.account_id).where(StaffScope.user_id == user.id)),
                 select(AuditLog.id).where(AuditLog.actor_id == user.id, AuditLog.account_id == model.account_id,
                     AuditLog.store_id == model.store_id, AuditLog.target_id == target,
-                    AuditLog.outcome == "started").exists())
+                    AuditLog.outcome == "started", AuditLog.created_at == model.created_at,
+                    AuditLog.operation == ("order_arrange" if model is OrderWriteIntent else literal("product_") + model.kind)).exists())
 
 
 @router.get("/changes")
