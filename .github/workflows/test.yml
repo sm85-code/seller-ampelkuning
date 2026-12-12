@@ -31,7 +31,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
-      - run: pytest -q --cov=seller --cov-fail-under=100
+      - run: pytest -q --cov=seller --cov-fail-under=100 --cov-report=term-missing
   frontend:
     runs-on: ubuntu-latest
     defaults:

@@ -71,7 +71,7 @@ def test_lazada_plan():
         return {"isShippingAllocateTypeTFS":1}
     assert shipping_plan(row,{"platform":"lazada","opOrderId":"O"},"A",target,read)==(None,{"shippingAllocateType":"TFS"})
     assert plan("lazada",row,response={"shippingAllocateTypeAndProviderInfoList":{"NTFS":[{"providerId":5,"name":"JNE","nested":{}}]}})==(None,{"providerId":5,"name":"JNE"})
-    for response_data in ({},{"shippingAllocateTypeAndProviderInfoList":{"NTFS":[{},{}]}},{"shippingAllocateTypeAndProviderInfoList":{"NTFS":[{}]}},{"shippingAllocateTypeAndProviderInfoList":{"NTFS":[{"opOrderPackageIds":"bad"}]}}}):
+    for response_data in ({},{"shippingAllocateTypeAndProviderInfoList":{"NTFS":[{},{}]}},{"shippingAllocateTypeAndProviderInfoList":{"NTFS":[{}]}},{"shippingAllocateTypeAndProviderInfoList":{"NTFS":[{"opOrderPackageIds":"bad"}]}}):
         with pytest.raises(ShippingInputError): plan("lazada",row,response=response_data)
     with pytest.raises(ShippingInputError): plan("lazada",row,method="pickUp")
     with pytest.raises(ShippingInputError): plan("lazada",{"items":{}})
@@ -152,3 +152,43 @@ def test_save_error_and_non_object(mcp_env):
     for value in ({"errorMap":{"A":"failure"}},[]):
         e.broker._transport=httpx.MockTransport(lambda r:httpx.Response(200,json=value))
         with pytest.raises(BrokerError): xhr(e.broker,cookies("synthetic-A"),"save","ORDER-A","A",params={"x":1})
+
+def test_mcp_missing_intent_message(mcp_env):
+    from test_mcp import login, call
+    e=mcp_env
+    e.mode["stage2a"]=True
+    _, tokens=login(e.client)
+    result=call(e.client,tokens["access_token"],"easyboss_order_arrange_shipment",
+                TARGET|{"dry_run":False,"confirm":True})
+    assert result["isError"] and "Token intent wajib" in result["content"][0]["text"]
+
+def test_guard_rechecked_after_save(dashboard,monkeypatch):
+    from seller import order_actions
+    from seller.models import OrderWriteIntent
+    from sqlalchemy.orm import Session as DB
+    env,session=dashboard
+    env.mode["stage2a"]=True
+    original=env.broker._transport
+    def handler(req):
+        if req.url.path==SAVE:
+            return httpx.Response(200,json={"errorMap":[]})
+        return original.handle_request(req)
+    env.broker._transport=httpx.MockTransport(handler)
+    c=session("admin")
+    url="/api/dashboard/order-actions/arrange"
+    body=TARGET|{"method":"pickUp"}
+    dry=c.post(url,json=body)
+    assert dry.status_code==200
+    original_access=order_actions.check_access
+    count=0
+    def changed(*args,**kwargs):
+        nonlocal count
+        count+=1
+        result=original_access(*args,**kwargs)
+        return (result[0],"changed") if count==4 else result
+    monkeypatch.setattr(order_actions,"check_access",changed)
+    result=c.post(url,json=body|{"dry_run":False,"confirm":True,"intent_token":dry.json()["intent_token"]})
+    assert result.status_code==403
+    assert not any(p.endswith("arrangeOpOrderPackages") for _,_,p,_ in env.seen)
+    with DB(env.db) as d:
+        assert d.get(OrderWriteIntent,("A","A","ORDER-A")) is not None
