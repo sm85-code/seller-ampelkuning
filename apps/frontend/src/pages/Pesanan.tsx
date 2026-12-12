@@ -4,7 +4,8 @@ import {Alert,Panel,Field,fields} from '../App'
 import {Records,Detail,Metrics,display,Skeleton} from '../ui/Records'
 import {columns} from '../i18n'
 import {useOnline,notify,ConfirmDialog} from '../ui/Feedback'
-export function ShippingActions({account,order,refresh}:{account:Account;order:Row;refresh:()=>void}){
+import {Sheet} from '../ui/Sheet'
+export function ShippingActions({account,order,refresh,autoOpen=false}:{account:Account;order:Row;refresh:()=>void;autoOpen?:boolean}){
  const [preview,setPreview]=useState<Row|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('')
  const [method,setMethod]=useState('platform_default'),[slot,setSlot]=useState(''),[slug,setSlug]=useState(''),[branchId,setBranchId]=useState(''),[tracking,setTracking]=useState('')
  const pending=useRef(false)
@@ -35,11 +36,12 @@ export function ShippingActions({account,order,refresh}:{account:Account;order:R
    }
   }catch(e){setError(err(e));notify(err(e),true);if(action==='arrange'&&sent)setPreview(null)}finally{pending.current=false;setBusy(false)}
  }
+ useEffect(()=>{if(autoOpen)void run('options')},[])
  return <div className="shipping-actions"><Alert message={preview?'':error}/>{message&&<p role="status">{message}</p>}
  {!account.write_enabled?<p className="notice">Mode tulis belum diaktifkan Super Admin.</p>:!canWrite?<p className="notice">Anda tidak memiliki izin tulis pesanan.</p>:null}
  <button className="quiet" disabled={busy||!online} onClick={()=>void run('options')}>{canWrite&&(!order.order_status||order.order_status==='to_process'||order.order_status==='unknown')?'Proses & Atur Pengiriman':'Periksa pengiriman / resi'}</button>
- {preview&&<div className="shipping-modal" role="dialog" aria-modal="true" aria-label="Pratinjau pengiriman"><div className="panel">
- <h2>Pratinjau pengiriman</h2><Alert message={error}/><p>Nomor: {target.order_id}</p><p>Kurir: {display(preview.courier)}</p><p>Metode: {display(preview.collection_method)}</p>
+ {preview&&<Sheet title="Pratinjau pengiriman" busy={busy} onClose={()=>setPreview(null)}>
+ <Alert message={error}/><p>Nomor: {target.order_id}</p><p>Kurir: {display(preview.courier)}</p><p>Metode: {display(preview.collection_method)}</p>
  {canWrite&&Array.isArray(preview.supported_methods)&&preview.supported_methods.length>0&&<label>Metode pengiriman<select value={method} onChange={e=>{setMethod(e.target.value);setSlot('');setSlug('');setBranchId('');setTracking('')}}>{preview.supported_methods.map(m=><option key={String(m)} value={String(m)}>{m==='pickUp'?'Dijemput kurir (pickup)':m==='dropOff'?'Antar sendiri (drop-off)':'Bawaan platform'}</option>)}</select></label>}
  {method==='pickUp'&&Array.isArray(preview.pickup_slots)&&preview.pickup_slots.length>0&&<label>Jadwal jemput<select value={slot} onChange={e=>setSlot(e.target.value)}><option value="">Pilih jadwal</option>{(preview.pickup_slots as Row[]).map((s,i)=><option key={i} value={JSON.stringify({pickup_time_id:s.pickup_time_id,address_id:s.address_id})}>{display(s.date)} {display(s.time_text)} · Alamat {display(s.address_id)}</option>)}</select></label>}
  {method==='dropOff'&&Array.isArray(preview.dropoff_slugs)&&preview.dropoff_slugs.length>0&&<label>Kode kurir drop-off<select value={slug} onChange={e=>setSlug(e.target.value)}><option value="">Pilih kode kurir</option>{preview.dropoff_slugs.map(s=><option key={String(s)}>{String(s)}</option>)}</select></label>}
@@ -48,6 +50,6 @@ export function ShippingActions({account,order,refresh}:{account:Account;order:R
  {canWrite&&preview.pickup_dropoff_selection_available===true&&<p className="muted">Pilih metode serta slot atau cabang yang diwajibkan sebelum konfirmasi.</p>}
  <div className="actions">{canWrite&&Array.isArray(preview.supported_methods)&&preview.supported_methods.includes(method)&&<button className="primary" disabled={busy||!online||(method==='pickUp'&&Array.isArray(preview.pickup_slots)&&preview.pickup_slots.length>0&&!slot)||(method==='dropOff'&&((Array.isArray(preview.dropoff_slugs)&&preview.dropoff_slugs.length>0&&!slug)||(Array.isArray(preview.dropoff_branch_ids)&&preview.dropoff_branch_ids.length>0&&!branchId)))} onClick={()=>{if(window.confirm('Proses pesanan nyata ini dengan metode dan pilihan yang ditampilkan?'))void run('arrange')}}>Konfirmasi proses</button>}
  {preview.label_available===true&&<button className="quiet" disabled={busy} onClick={()=>void run('label')}>Cetak Resi</button>}
- <button className="quiet" disabled={busy} onClick={()=>setPreview(null)}>Tutup</button></div></div></div>}
+ </div></Sheet>}
  </div>
 }

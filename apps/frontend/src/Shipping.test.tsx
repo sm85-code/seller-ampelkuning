@@ -40,7 +40,7 @@ describe('Stage 2A shipping',()=>{
   render(<Dashboard account={account} menu="orders"/>)
   fireEvent.click((await screen.findAllByRole('button',{name:'Rincian'}))[0])
   fireEvent.click(await screen.findByRole('button',{name:'Proses & Atur Pengiriman'}))
-  const modal=await screen.findByRole('dialog')
+  const modal=await screen.findByRole('dialog',{name:'Pratinjau pengiriman'})
   fireEvent.change(within(modal).getByLabelText('Metode pengiriman'),{target:{value:'pickUp'}})
   const btn=within(modal).getByRole('button',{name:'Konfirmasi proses'})
   expect(btn).toBeDisabled()
