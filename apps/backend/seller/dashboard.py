@@ -11,6 +11,7 @@ from seller.mcp_read import run_account, account_status
 from seller.mcp_catalog import Platform
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
+from seller.product_actions import ProductTarget, PriceStock, ProductDenied, execute_product
 
 router = APIRouter(prefix="/api")
 
@@ -172,3 +173,22 @@ def arrange_shipment(payload: ArrangeOrder, request: Request, user: User = Depen
 @router.post("/dashboard/order-actions/label")
 def shipping_label(payload: OrderTarget, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
     return order_action(request, user, db, "label", payload)
+
+
+def product_action(request,user,db,payload,write):
+    try:
+        return execute_product(db,request.app.state.broker,user,payload,write=write)
+    except ProductDenied as exc:
+        fail(403,str(exc))
+    except Denied:
+        fail(403,"Izin produk ditolak.")
+    except BrokerError:
+        fail(503,"Hasil EasyBoss tidak terverifikasi. Periksa nilai SKU sebelum mengulang.")
+
+@router.post("/dashboard/product-actions/detail")
+def full_product_detail(payload: ProductTarget, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
+    return product_action(request,user,db,payload,False)
+
+@router.post("/dashboard/product-actions/price-stock")
+def update_product(payload: PriceStock, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
+    return product_action(request,user,db,payload,True)

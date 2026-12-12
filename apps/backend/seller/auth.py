@@ -509,6 +509,8 @@ def install(app):
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
         # Pydantic's normal 422 echoes input, potentially including passwords.
+        if request.url.path.startswith("/api/dashboard/product-actions/"):
+            return JSONResponse(status_code=422,content={"detail":"Parameter produk tidak valid; gunakan itemId, shopId, dan ID SKU sebagai string."})
         return JSONResponse(status_code=422, content={"detail": "Data permintaan tidak valid."})
     @app.middleware("http")
     async def dashboard_security(request, call_next):

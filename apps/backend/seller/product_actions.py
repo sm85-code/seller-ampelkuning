@@ -1,0 +1,431 @@
+"""Stage 2B: typed, account-bound product detail and confirmed batch writes."""
+from copy import deepcopy
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
+import json
+import re
+import time
+from types import SimpleNamespace
+from pydantic import Field
+from sqlalchemy.exc import IntegrityError, OperationalError
+from seller.auth import audit
+from seller.crypto import SecretError
+from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired
+from seller.mcp_catalog import Products, product_action_binding
+from seller.mcp_oauth import expired
+from seller.mcp_read import xhr, request_json, project, string_ids
+from seller.models import EasyBossAccount, Session, StaffScope, User, ProductWriteIntent
+from seller.policy import may_read_account, may_write_account
+
+ID_PATTERN = r"^[A-Za-z0-9_-]+$"
+HINT = "Produk tidak ditemukan atau ambigu; gunakan itemId dan shopId persis dari easyboss_list_products."
+INCOMPLETE = "Data harga/stok SKU EasyBoss tidak lengkap atau ambigu. Tidak ada perubahan dikirim."
+
+class ProductDenied(Denied):
+    """Only fixed, locally authored messages."""
+
+class ProductTarget(Products):
+    account_id: str = Field(min_length=1, max_length=36, pattern=ID_PATTERN, description="ID dari easyboss_list_accounts.")
+    store_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN, description="shopId dari easyboss_list_products.")
+    product_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN, description="itemId dari easyboss_list_products, bukan platformItemId.")
+    title: str = Field("", max_length=512, description="Judul dari daftar produk untuk pencarian langsung.")
+
+class PriceStock(ProductTarget):
+    platform_sku_id: str | None = Field(None, min_length=1, max_length=100, pattern=ID_PATTERN, description="platformSkuId dari detail; wajib untuk produk bervarian jika item_sku_id tidak diisi.")
+    item_sku_id: str | None = Field(None, min_length=1, max_length=100, pattern=ID_PATTERN, description="itemSkuId alternatif dari detail.")
+    price: int | None = Field(None, gt=0, le=10**12, description="Harga baru dalam rupiah.")
+    stock: int | None = Field(None, ge=0, le=10**9, description="Stok baru.")
+    dry_run: bool = True
+    confirm: bool = False
+    intent_token: str | None = Field(None, max_length=4096, description="Token preview dengan SKU dan nilai identik; wajib untuk tulis.")
+
+def access(db, actor, target, write):
+    u = db.get(User, actor, populate_existing=True)
+    a = db.get(EasyBossAccount, target.account_id, populate_existing=True)
+    if not u or not a or not a.upstream_id:
+        raise ProductDenied("account_id tidak tersedia; gunakan id dari easyboss_list_accounts.")
+    grants = []
+    if u.role == "staff":
+        s = db.get(StaffScope, (actor, a.id), populate_existing=True)
+        if not s or (s.store_ids is not None and target.store_id not in s.store_ids):
+            raise ProductDenied("store_id di luar izin staf; gunakan shopId toko yang diizinkan.")
+        grants = [SimpleNamespace(user_id=actor, account_id=a.id, permission=p)
+                  for p in s.menus.get("products", [])]
+    if not may_read_account(u, a, grants):
+        raise ProductDenied("Izin baca produk ditolak.")
+    if write and not may_write_account(u, a, grants):
+        raise ProductDenied("Izin tulis produk ditolak; periksa write_enabled dan grant products/write.")
+    s = db.get(Session, a.id, populate_existing=True)
+    if not s or (s.expires_at and expired(s)):
+        raise SessionExpired("Sesi tidak tersedia")
+    result = AccountContext(a.id, a.login_email, a.upstream_id), s.cookie_ciphertext
+    db.rollback()
+    return result
+
+
+def number(value):
+    try:
+        if type(value) not in (str, int, float):
+            raise ValueError()
+        n = Decimal(str(value))
+        if not n.is_finite() or n < 0 or n != n.to_integral_value() or n > 10**12:
+            raise ValueError()
+        return int(n)
+    except (InvalidOperation, ValueError):
+        raise ProductDenied(INCOMPLETE) from None
+
+def object_rows(value):
+    if not isinstance(value, list) or not value or len(value) > 1000 or any(not isinstance(x, dict) for x in value):
+        raise ProductDenied(INCOMPLETE)
+    return value
+
+def valid_id(value):
+    return type(value) in (str, int) and bool(re.fullmatch(ID_PATTERN, str(value))) and len(str(value)) <= 100
+
+def pause(platform):
+    if platform == "lazada":
+        time.sleep(1.1)
+
+def search(broker, cookies, target, keyword):
+    matches = []
+    for page in range(1, 1001):
+        pause(target.platform)
+        data = xhr(broker, cookies, "products_"+target.platform, {
+            "platform":target.platform, "status":target.status, "keyword":keyword[:100],
+            "page":page, "page_size":50}, [target.store_id])
+        matches.extend(p for p in data["products"]
+                       if valid_id(p.get("itemId")) and valid_id(p.get("shopId"))
+                       and str(p["itemId"]) == target.product_id and str(p["shopId"]) == target.store_id)
+        if len(matches) > 1:
+            raise ProductDenied(HINT)
+        if data["complete"]:
+            if len(matches) != 1 or not valid_id(matches[0].get("platformItemId")):
+                raise ProductDenied(HINT)
+            return matches[0]
+    raise ProductDenied("Pencarian produk belum lengkap; isi judul persis.")
+
+def sku_snapshot(row):
+    skus = object_rows(row.get("skus"))
+    if number(row.get("skuCount")) != len(skus):
+        raise ProductDenied(INCOMPLETE)
+    result = {}
+    for s in skus:
+        pid, iid = s.get("platformSkuId"), s.get("itemSkuId")
+        if not valid_id(pid) or not valid_id(iid) or str(pid) in result or any(v["item_sku_id"] == str(iid) for v in result.values()):
+            raise ProductDenied(INCOMPLETE)
+        result[str(pid)] = {"item_sku_id":str(iid),
+                            "price":number(s.get("salePrice") if s.get("salePrice") is not None else s.get("originalPrice")),
+                            "stock":number(s.get("stock"))}
+    return result
+
+def selected_sku(target, snapshot):
+    matches = [k for k,v in snapshot.items()
+               if (target.platform_sku_id is None or target.platform_sku_id == k)
+               and (target.item_sku_id is None or target.item_sku_id == v["item_sku_id"])]
+    if len(matches) != 1:
+        raise ProductDenied("Pilih satu platformSkuId atau itemSkuId yang tepat dari detail produk.")
+    return matches[0]
+
+def product_xhr(broker, cookies, target, action, pid, kind=None, old=None, new=None):
+    # All fields are constructed internally from exact, typed account/store/product resolution.
+    method, path = product_action_binding(target.platform, action)
+    item = {"shopId":target.store_id, "platformItemId":pid}
+    if action == "detail":
+        data = item
+    else:
+        if action == "save":
+            item.update(oldValue=json.dumps(old, ensure_ascii=False, separators=(",",":"), allow_nan=False),
+                        newValue=json.dumps(new, ensure_ascii=False, separators=(",",":"), allow_nan=False))
+        data = {"batchType":kind, "itemList":[item]}
+    pause(target.platform)
+    return request_json(broker,cookies,method,path,data)
+
+def detail_view(result, platform, pid, cookies):
+    d = result.get("itemDetail")
+    id_field = "productId" if platform == "tiktok" else "platformItemId"
+    if result.get("result") != "success" or not isinstance(d,dict) or str(d.get(id_field)) != pid:
+        raise ProductDenied("Detail produk tidak tersedia; periksa otorisasi toko atau tautan eksternal EasyBoss.")
+    return string_ids(project(d, (id_field,"itemName","productName","title","itemStatus","productStatus","hasModel"),
+                   [c["value"] for c in cookies]),(id_field,))
+
+def batch_values(result, target, pid, kind, sku, snapshot, value):
+    if result.get("result") != "success":
+        raise ProductDenied("EasyBoss menolak pembacaan batch; periksa otorisasi toko atau tautan eksternal EasyBoss.")
+    items = object_rows(result.get("itemList"))
+    if len(items) != 1 or str(items[0].get("shopId")) != target.store_id or str(items[0].get("platformItemId")) != pid:
+        raise ProductDenied(INCOMPLETE)
+    old = items[0].get("oldValue")
+    if not isinstance(old,dict):
+        raise ProductDenied(INCOMPLETE)
+    # Reject non-JSON values before a durable claim or any write.
+    try:
+        json.dumps(old,allow_nan=False)
+    except (ValueError,TypeError):
+        raise ProductDenied(INCOMPLETE) from None
+    new = deepcopy(old)
+    platform = target.platform
+    skus = object_rows(new.get("skuList" if platform == "tiktok" else "skus"))
+    # A Shopee stock item summary is not a second variant.
+    variants = [s for s in skus if s.get("isItem") not in (1,"1")] if platform == "shopee" and kind == "stock" else skus
+    if not variants and len(snapshot) == 1:
+        variants = skus
+    if len(variants) != len(snapshot):
+        raise ProductDenied(INCOMPLETE)
+    mapping = {}
+    for s in variants:
+        sid = str(s.get("skuId"))
+        candidates = [k for k,v in snapshot.items() if sid in (k,v["item_sku_id"])]
+        if not candidates and len(snapshot) == 1 and sid == pid and s.get("isItem") in (1,"1"):
+            candidates = list(snapshot)
+        if len(candidates) != 1 or candidates[0] in mapping:
+            raise ProductDenied(INCOMPLETE)
+        mapping[candidates[0]] = s
+    field = "originalPrice" if platform == "tiktok" and kind == "price" else kind
+    for k,s in mapping.items():
+        if number(s.get(field)) != snapshot[k][kind]:
+            raise ProductDenied("Nilai batch dan daftar SKU berbeda; ulangi pembacaan.")
+    def set_value(row, field, n):
+        if field not in row:
+            raise ProductDenied(INCOMPLETE)
+        number(row[field])
+        row[field] = str(n) if isinstance(row[field],str) else n
+    selected = mapping[sku]
+    set_value(selected, field, value)
+    if kind == "stock":
+        if platform in ("shopee","tiktok"):
+            location_field = "sellerStock" if platform == "shopee" else "stockInfos"
+            stock_field = "stock" if platform == "shopee" else "availableStock"
+            locations = selected.get(location_field)
+            if locations is not None:
+                locations = object_rows(locations)
+                if len(locations) != 1:
+                    raise ProductDenied("Stok multi-gudang memerlukan alokasi eksplisit; tidak ada tulis.")
+                set_value(locations[0],stock_field,value)
+            elif platform == "tiktok" or selected.get("isItem") not in (1,"1"):
+                raise ProductDenied(INCOMPLETE)
+            if platform == "shopee" and len(snapshot) == 1:
+                for s in skus:
+                    if s.get("isItem") in (1,"1"):
+                        set_value(s,"stock",value)
+        if platform == "tiktok":
+            stocks = [number(s["stock"]) for s in variants]
+            for name,n in (("itemStock",sum(stocks)),("minSkuStock",min(stocks)),("maxSkuStock",max(stocks))):
+                set_value(new,name,n)
+    if kind == "price" and platform == "tiktok" and len(snapshot) == 1:
+        set_value(new,"itemOriginalPrice",value)
+    return old,new
+
+def strict_success(result):
+    return (result.get("result") == "success" and type(result.get("successNum")) is int
+            and result["successNum"] == 1 and type(result.get("failNum")) is int
+            and result["failNum"] == 0 and result.get("errReasonMap") in ([],{}))
+
+def explicit_rejection(result):
+    return ((type(result.get("failNum")) is int and result["failNum"] > 0)
+            or (isinstance(result.get("errReasonMap"),(dict,list)) and bool(result["errReasonMap"]))
+            or result.get("result") in ("error","fail","failure"))
+
+def upstream_error(result):
+    # Never pass arbitrary upstream error text through to clients or audit.
+    reason = result.get("errReasonMap")
+    if isinstance(reason,dict) and "seller is inactived" in json.dumps(reason):
+        return "Toko tidak aktif (seller is inactived)."
+    return "EasyBoss tidak mengonfirmasi satu perubahan berhasil."
+
+def digest(data):
+    return sha256(json.dumps(data,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+
+def intent_payload(actor, target, pid, sku, plans, ciphertext):
+    return {"type":"product_write","actor":actor,"store":target.store_id,"platform":target.platform,
+            "product":target.product_id,"platform_item":pid,"sku":sku,
+            "plan":digest([(p["kind"],p["before"],p["after"]) for p in plans]),
+            "session":sha256(ciphertext.encode()).hexdigest()}
+
+def confirm_intent(broker, actor, target, pid, sku, plans, ciphertext):
+    payload = intent_payload(actor,target,pid,sku,plans,ciphertext)
+    if target.dry_run:
+        return broker._box.seal({**payload,"expires":int(time.time())+300},purpose="request",account_id=target.account_id)
+    try:
+        token = broker._box.open(target.intent_token or "",purpose="request",account_id=target.account_id)
+    except SecretError:
+        raise ProductDenied("Token intent wajib; lakukan dry run.") from None
+    if (not isinstance(token,dict) or type(token.get("expires")) is not int or token["expires"] < time.time()
+            or {k:v for k,v in token.items() if k!="expires"} != payload):
+        raise ProductDenied("Token intent kedaluwarsa atau data berubah; ulangi dry run.")
+    return None
+
+def values(snapshot, kind):
+    return {k:v[kind] for k,v in snapshot.items()}
+
+def observed(broker,cookies,target,keyword,pid,kind,before,after):
+    try:
+        row=search(broker,cookies,target,keyword)
+        if str(row["platformItemId"]) != pid:
+            return "unknown"
+        current=values(sku_snapshot(row),kind)
+    except BrokerError:
+        return "unknown"
+    if current == after:
+        return "applied"
+    if current == before:
+        return "not_applied"
+    return "unknown"
+
+def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,plan):
+    kind,before,after = plan["kind"],plan["before"],plan["after"]
+    key = (target.account_id,target.store_id,pid,kind,digest([sku,after[sku]]))
+    existing = db.get(ProductWriteIntent,key)
+    if existing:
+        status = existing.status
+        old_before, old_after = existing.before_value,existing.after_value
+        db.rollback()
+        if status != "pending":
+            # Reconcile only; NEVER send another mutation for a previously claimed value.
+            status=observed(broker,cookies,target,keyword,pid,kind,old_before,old_after)
+            db.get(ProductWriteIntent,key).status=status
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                status="unknown"
+        return {"kind":kind,"status":"unknown" if status=="pending" else status,"replayed":False,
+                "message":"Intent sudah ada; hanya rekonsiliasi, tidak dikirim ulang."}
+    db.rollback()
+    if before == after:
+        return {"kind":kind,"status":"unchanged","message":"Nilai sudah identik; tidak ada mutasi."}
+    db.add(ProductWriteIntent(account_id=key[0],store_id=key[1],product_id=key[2],kind=key[3],
+                              value_hash=key[4],status="pending",before_value=before,after_value=after))
+    audit(db,actor,"product_"+kind,"started",account=target.account_id)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise ProductDenied("Intent sudah ada atau produk sedang menunggu rekonsiliasi.") from None
+    try:
+        if access(db,actor,target,True) != (context,ciphertext):
+            raise ProductDenied("Sesi berubah; tidak ada mutasi.")
+        # The durable reservation also protects this recheck across REST/MCP processes.
+        current=search(broker,cookies,target,keyword)
+        snapshot=sku_snapshot(current)
+        if str(current["platformItemId"]) != pid or values(snapshot,kind) != before:
+            raise ProductDenied("Nilai SKU berubah setelah reservasi; tidak ada mutasi.")
+        old,new=batch_values(product_xhr(broker,cookies,target,"build",pid,kind),
+                             target,pid,kind,sku,snapshot,after[sku])
+        if access(db,actor,target,True) != (context,ciphertext):
+            raise ProductDenied("Sesi berubah; tidak ada mutasi.")
+    except BrokerError:
+        db.delete(db.get(ProductWriteIntent,key))
+        db.commit()
+        raise
+    # Claim committed before any mutation. No database lock across HTTP.
+    message="Respons tulis tidak pasti; rekonsiliasi tanpa retry."
+    rejected=success=False
+    try:
+        response=product_xhr(broker,cookies,target,"save",pid,kind,old,new)
+        success=strict_success(response)
+        rejected=explicit_rejection(response)
+        if success or rejected:
+            message="Respons tulis sukses." if success else upstream_error(response)
+    except BrokerError:
+        pass  # no retry; always reconcile before any subsequent decision
+    status=observed(broker,cookies,target,keyword,pid,kind,before,after)
+    if rejected and status == "applied":
+        status="unknown"
+    if success and status != "applied":
+        message="Respons sukses tetapi nilai SKU belum terverifikasi; jangan ulangi."
+    db.get(ProductWriteIntent,key).status=status
+    audit(db,actor,"product_"+kind,status,account=target.account_id)
+    db.commit()
+    return {"kind":kind,"status":status,"message":message,"upstream_confirmed":success,
+            "reconciled":not success}
+
+def execute_product(db, broker, user, target, write=False):
+    actor=user.id
+    aid=target.account_id if db.get(EasyBossAccount,target.account_id) else None
+    operation="product_price_stock" if write else "product_detail"
+    outcome="denied"
+    try:
+        access(db,actor,target,write)
+        if write:
+            if target.price is None and target.stock is None:
+                raise ProductDenied("Isi price atau stock.")
+            if target.status != "onsale":
+                raise ProductDenied("Aksi tulis hanya untuk produk aktif.")
+            if not target.dry_run and not target.confirm:
+                raise ProductDenied("confirm=true wajib untuk eksekusi.")
+        with broker._locked(target.account_id):
+            context,ciphertext=access(db,actor,target,write)
+            cookies=broker._box.open(ciphertext,purpose="cookie",account_id=target.account_id)
+            broker._identity(context,cookies,"cookie")
+            pause(target.platform)
+            stores=xhr(broker,cookies,"stores",{"platform":target.platform})
+            if not stores["complete"] or sum(valid_id(s.get("shopId")) and str(s["shopId"])==target.store_id for s in stores["stores"])!=1:
+                raise ProductDenied("shopId tidak ditemukan atau ambigu pada platform/akun ini.")
+            row=search(broker,cookies,target,target.title or target.keyword)
+            pid=str(row["platformItemId"])
+            keyword=str(row.get("itemTitle") or row.get("title") or target.title or target.keyword)
+            snapshot=sku_snapshot(row)
+            detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
+            result={"product":row,"detail":detail,"detail_level":"platform_detail","sku_available":True}
+            if write:
+                sku=selected_sku(target,snapshot)
+                plans=[]
+                for kind in ("price","stock"):
+                    value=getattr(target,kind)
+                    if value is None:
+                        continue
+                    old,new=batch_values(product_xhr(broker,cookies,target,"build",pid,kind),
+                                         target,pid,kind,sku,snapshot,value)
+                    before=values(snapshot,kind)
+                    after={**before,sku:value}
+                    plans.append({"kind":kind,"before":before,"after":after,"old":old,"new":new})
+                if access(db,actor,target,True)!=(context,ciphertext):
+                    raise ProductDenied("Sesi berubah; ulangi pembacaan.")
+                token=confirm_intent(broker,actor,target,pid,sku,plans,ciphertext)
+                result.update(dry_run=target.dry_run,applied=False,platform_sku_id=sku,
+                              changes=[{k:p[k] for k in ("kind","before","after")} for p in plans])
+                if target.dry_run:
+                    result["intent_token"]=token
+                else:
+                    outcomes=[]
+                    for plan in plans:
+                        # Recheck exact current SKU values before each independent write.
+                        current=search(broker,cookies,target,keyword)
+                        if str(current["platformItemId"]) != pid or values(sku_snapshot(current),plan["kind"]) != plan["before"]:
+                            outcomes.append({"kind":plan["kind"],"status":"unknown","message":"Nilai berubah sebelum tulis; ulangi pembacaan."})
+                            break
+                        item=save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,plan)
+                        outcomes.append(item)
+                        if item["status"] not in ("applied","unchanged"):
+                            break
+                    result.update(outcomes=outcomes,applied=len(outcomes)==len(plans)
+                                  and all(o["status"] in ("applied","unchanged") for o in outcomes)
+                                  and any(o["status"]=="applied" for o in outcomes))
+            if access(db,actor,target,write)!=(context,ciphertext):
+                raise ProductDenied("Sesi berubah; periksa hasil sebelum mengulang.")
+            outcome="ok" if not write or target.dry_run or result["applied"] else "not_applied"
+            return result
+    except (IdentityMismatch,SecretError,SessionExpired) as exc:
+        db.rollback()
+        a=db.get(EasyBossAccount,aid,with_for_update=True)
+        if a:
+            a.state="expired" if isinstance(exc,SessionExpired) else "quarantined"
+            a.cookie_ciphertext=None
+            session=db.get(Session,aid)
+            if session:
+                db.delete(session)
+        if isinstance(exc,SessionExpired):
+            raise
+        raise ProductDenied("Identitas akun tidak cocok.") from None
+    except Denied:
+        raise
+    except OperationalError:
+        db.rollback()
+        outcome="failed"
+        raise BrokerError("Database sedang sibuk") from None
+    except BrokerError:
+        outcome="failed"
+        raise
+    finally:
+        audit(db,actor,operation,outcome,account=aid)
+        db.commit()

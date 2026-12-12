@@ -146,3 +146,23 @@ class MCPOAuthFlow(Base):
     state: Mapped[str] = mapped_column(String(1024))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProductWriteIntent(Base):
+    """Durable reservation, never stores credentials or raw upstream responses."""
+    __tablename__ = "product_write_intents"
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id"), primary_key=True)
+    store_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    product_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10), primary_key=True)
+    value_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16))
+    before_value: Mapped[dict] = mapped_column(JSON)
+    after_value: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        CheckConstraint("status IN ('pending','applied','not_applied','unknown')", name="product_intent_status"),
+        Index("uq_product_pending_write", "account_id", "store_id", "product_id", unique=True,
+              sqlite_where=text("status IN ('pending','unknown')"),
+              postgresql_where=text("status IN ('pending','unknown')")),
+    )
