@@ -192,3 +192,10 @@ def test_guard_rechecked_after_save(dashboard,monkeypatch):
     assert not any(p.endswith("arrangeOpOrderPackages") for _,_,p,_ in env.seen)
     with DB(env.db) as d:
         assert d.get(OrderWriteIntent,("A","A","ORDER-A")) is not None
+
+def test_shopee_readiness_error_is_actionable(mcp_env):
+    e=mcp_env
+    e.broker._transport=httpx.MockTransport(lambda r:httpx.Response(200,json={
+        "result":"failure","errors":[{"errorMsg":"error_param:Shipping parameters can only be obtained when package is ready to be shipped"}]}))
+    with pytest.raises(ShippingInputError,match="paket siap dikirim"):
+        xhr(e.broker,cookies("synthetic-A"),"options","ORDER-A","A")

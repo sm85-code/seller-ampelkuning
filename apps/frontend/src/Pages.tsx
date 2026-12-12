@@ -24,6 +24,7 @@ function ShippingActions({account,order,refresh}:{account:Account;order:Row;refr
  async function run(action:'options'|'arrange'|'label'){
   if(pending.current)return
   pending.current=true;setBusy(true);setError('');setMessage('')
+  let sent=false
   try{
    if(action==='options'){setMethod('platform_default');setSlot('');setSlug('');setBranchId('');setTracking('');setPreview(await api<Row>('/dashboard/order-actions/options','POST',target))}
    if(action==='arrange'){
@@ -31,6 +32,7 @@ function ShippingActions({account,order,refresh}:{account:Account;order:Row;refr
     const selection={...target,method,...(method==='pickUp'?chosen:{}),...(method==='dropOff'?{...(slug?{slug}:{}),...(branchId?{branch_id:branchId}:{}),...(tracking?{tracking_no:tracking}:{})}:{})}
     const dry=await api<Row>('/dashboard/order-actions/arrange','POST',{...selection,dry_run:true,confirm:false})
     if(typeof dry.intent_token!=='string')throw new Error('Token konfirmasi tidak tersedia.')
+    sent=true
     await api<Row>('/dashboard/order-actions/arrange','POST',{...selection,dry_run:false,confirm:true,intent_token:dry.intent_token})
     setMessage('Pesanan berhasil diproses. Muat ulang untuk memeriksa status.');setPreview(null);refresh()
    }
@@ -41,19 +43,20 @@ function ShippingActions({account,order,refresh}:{account:Account;order:Row;refr
     const link=document.createElement('a');link.href=url;link.download='resi-'+target.order_id+'.pdf';link.click()
     setTimeout(()=>URL.revokeObjectURL(url),1000)
    }
-  }catch(e){setError(err(e));if(action==='arrange')setPreview(null)}finally{pending.current=false;setBusy(false)}
+  }catch(e){setError(err(e));if(action==='arrange'&&sent)setPreview(null)}finally{pending.current=false;setBusy(false)}
  }
- return <div className="shipping-actions"><Alert message={error}/>{message&&<p role="status">{message}</p>}
+ return <div className="shipping-actions"><Alert message={preview?'':error}/>{message&&<p role="status">{message}</p>}
  {!account.write_enabled?<p className="notice">Mode tulis belum diaktifkan Super Admin.</p>:!canWrite?<p className="notice">Anda tidak memiliki izin tulis pesanan.</p>:null}
  <button className="quiet" disabled={busy} onClick={()=>void run('options')}>{canWrite?'Proses & Atur Pengiriman':'Periksa pengiriman / resi'}</button>
  {preview&&<div className="shipping-modal" role="dialog" aria-modal="true" aria-label="Pratinjau pengiriman"><div className="panel">
- <h2>Pratinjau pengiriman</h2><p>Nomor: {target.order_id}</p><p>Kurir: {display(preview.courier)}</p><p>Metode: {display(preview.collection_method)}</p>
+ <h2>Pratinjau pengiriman</h2><Alert message={error}/><p>Nomor: {target.order_id}</p><p>Kurir: {display(preview.courier)}</p><p>Metode: {display(preview.collection_method)}</p>
  {canWrite&&Array.isArray(preview.supported_methods)&&preview.supported_methods.length>0&&<label>Metode pengiriman<select value={method} onChange={e=>{setMethod(e.target.value);setSlot('');setSlug('');setBranchId('');setTracking('')}}>{preview.supported_methods.map(m=><option key={String(m)} value={String(m)}>{m==='pickUp'?'Pickup':m==='dropOff'?'Drop-off':'Default platform'}</option>)}</select></label>}
  {method==='pickUp'&&Array.isArray(preview.pickup_slots)&&preview.pickup_slots.length>0&&<label>Slot pickup<select value={slot} onChange={e=>setSlot(e.target.value)}><option value="">Pilih slot</option>{(preview.pickup_slots as Row[]).map((s,i)=><option key={i} value={JSON.stringify({pickup_time_id:s.pickup_time_id,address_id:s.address_id})}>{display(s.date)} {display(s.time_text)} · Alamat {display(s.address_id)}</option>)}</select></label>}
  {method==='dropOff'&&Array.isArray(preview.dropoff_slugs)&&preview.dropoff_slugs.length>0&&<label>Slug drop-off<select value={slug} onChange={e=>setSlug(e.target.value)}><option value="">Pilih slug</option>{preview.dropoff_slugs.map(s=><option key={String(s)}>{String(s)}</option>)}</select></label>}
  {method==='dropOff'&&Array.isArray(preview.dropoff_branch_ids)&&preview.dropoff_branch_ids.length>0&&<label>Cabang drop-off<select value={branchId} onChange={e=>setBranchId(e.target.value)}><option value="">Pilih cabang</option>{preview.dropoff_branch_ids.map(s=><option key={String(s)}>{String(s)}</option>)}</select></label>}
  {method==='dropOff'&&preview.platform==='shopee'&&<label>Nomor resi (non-integrated, jika diperlukan)<input value={tracking} onChange={e=>setTracking(e.target.value)} maxLength={100}/></label>}
- <div className="actions">{canWrite&&Array.isArray(preview.supported_methods)&&preview.supported_methods.includes(method)&&<button className="primary" disabled={busy} onClick={()=>{if(window.confirm('Proses pesanan nyata ini dengan metode dan pilihan yang ditampilkan?'))void run('arrange')}}>Konfirmasi proses</button>}
+ {canWrite&&preview.pickup_dropoff_selection_available===true&&<p className="muted">Pilih metode serta slot atau cabang yang diwajibkan sebelum konfirmasi.</p>}
+ <div className="actions">{canWrite&&Array.isArray(preview.supported_methods)&&preview.supported_methods.includes(method)&&<button className="primary" disabled={busy||(method==='pickUp'&&Array.isArray(preview.pickup_slots)&&preview.pickup_slots.length>0&&!slot)||(method==='dropOff'&&((Array.isArray(preview.dropoff_slugs)&&preview.dropoff_slugs.length>0&&!slug)||(Array.isArray(preview.dropoff_branch_ids)&&preview.dropoff_branch_ids.length>0&&!branchId)))} onClick={()=>{if(window.confirm('Proses pesanan nyata ini dengan metode dan pilihan yang ditampilkan?'))void run('arrange')}}>Konfirmasi proses</button>}
  {preview.label_available===true&&<button className="quiet" disabled={busy} onClick={()=>void run('label')}>Cetak Resi</button>}
  <button className="quiet" disabled={busy} onClick={()=>setPreview(null)}>Tutup</button></div></div></div>}
  </div>

@@ -5,13 +5,14 @@ import type {Account} from './api'
 const account:Account={id:'A',account_label:'Uji',state:'active',session_status:'verified',read_enabled:true,write_enabled:true,store_ids:null,permissions:{orders:['read','write']}}
 const row={platformOrderSn:'ORDER-A',shopId:'A',platform:'tiktok'}
 let calls:{path:string;body?:Record<string,unknown>}[]=[]
+let optionData:Record<string,unknown>
 const json=(data:unknown)=>new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}})
 beforeEach(()=>{
- calls=[];vi.stubGlobal('fetch',vi.fn(async(input:string,init:RequestInit)=>{
+ calls=[];optionData={courier:'JNE',collection_method:'dropoff',supported_methods:['platform_default'],label_available:true};vi.stubGlobal('fetch',vi.fn(async(input:string,init:RequestInit)=>{
   const body=init.body?JSON.parse(String(init.body)):undefined;calls.push({path:input,body})
   if(input.startsWith('/api/dashboard/orders/'))return json({order:row})
   if(input.startsWith('/api/dashboard/orders?'))return json({orders:[row],complete:true,total:1})
-  if(input.endsWith('/options'))return json({courier:'JNE',collection_method:'dropoff',supported_methods:['platform_default'],label_available:true})
+  if(input.endsWith('/options'))return json(optionData)
   if(input.endsWith('/arrange'))return json(body?.dry_run?{dry_run:true,intent_token:'synthetic-intent'}:{arranged:true})
   if(input==='/api/admin/accounts')return json([account])
   return json([])
@@ -31,6 +32,25 @@ describe('Stage 2A shipping',()=>{
   expect(calls.some(c=>c.path.endsWith('/arrange'))).toBe(false)
   fireEvent.click(within(modal).getByRole('button',{name:'Konfirmasi proses'}))
   await waitFor(()=>expect(calls.find(c=>c.path.endsWith('/arrange')&&c.body?.dry_run===false)?.body).toEqual({account_id:'A',order_id:'ORDER-A',store_id:'A',dry_run:false,confirm:true,method:'platform_default',intent_token:'synthetic-intent'}))
+  confirm.mockRestore()
+ })
+ it('requires pickup slot and binds the same selection to dry run and confirmed mutation',async()=>{
+  optionData={platform:'shopee',courier:'JNE',supported_methods:['platform_default','pickUp','dropOff'],pickup_dropoff_selection_available:true,pickup_slots:[{address_id:'ADDR',pickup_time_id:'S1',date:'2026-12-12',time_text:'09-12'}]}
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true)
+  render(<Dashboard account={account} menu="orders"/>)
+  fireEvent.click((await screen.findAllByRole('button',{name:'Rincian'}))[0])
+  fireEvent.click(await screen.findByRole('button',{name:'Proses & Atur Pengiriman'}))
+  const modal=await screen.findByRole('dialog')
+  fireEvent.change(within(modal).getByLabelText('Metode pengiriman'),{target:{value:'pickUp'}})
+  const btn=within(modal).getByRole('button',{name:'Konfirmasi proses'})
+  expect(btn).toBeDisabled()
+  fireEvent.change(within(modal).getByLabelText('Slot pickup'),{target:{value:JSON.stringify({pickup_time_id:'S1',address_id:'ADDR'})}})
+  expect(btn).not.toBeDisabled()
+  fireEvent.click(btn)
+  await waitFor(()=>expect(calls.filter(c=>c.path.endsWith('/arrange')).map(c=>c.body)).toEqual([
+   {account_id:'A',order_id:'ORDER-A',store_id:'A',method:'pickUp',pickup_time_id:'S1',address_id:'ADDR',dry_run:true,confirm:false},
+   {account_id:'A',order_id:'ORDER-A',store_id:'A',method:'pickUp',pickup_time_id:'S1',address_id:'ADDR',dry_run:false,confirm:true,intent_token:'synthetic-intent'}
+  ]))
   confirm.mockRestore()
  })
  it('keeps write disabled in read-only mode',async()=>{

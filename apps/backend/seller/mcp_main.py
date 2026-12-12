@@ -203,7 +203,7 @@ async def mcp(request:Request,db:DB=Depends(db_dep)):
         result={"protocolVersion":proposed if proposed in VERSIONS else VERSIONS[0],
                 "capabilities":{"tools":{"listChanged":False}},
                 "serverInfo":{"name":"EasyBoss MCP","version":"0.1.0"},
-                "instructions":"Pilih account_id dan store_id secara eksplisit untuk aksi pesanan. Tulis hanya jika diizinkan Super Admin, dry_run=false dan confirm=true. Kontrak yang belum terbukti ditolak."}
+                "instructions":"Pilih account_id dan store_id secara eksplisit untuk aksi pesanan. Tulis hanya jika diizinkan Super Admin, dry_run=false, confirm=true, dan intent_token dari dry run dengan parameter identik. Kontrak yang belum terbukti ditolak."}
     elif method=="ping":
         result={}
     elif method=="tools/list":
