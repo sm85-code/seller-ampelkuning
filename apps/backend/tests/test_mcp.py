@@ -75,7 +75,7 @@ def mcp_env(db,monkeypatch):
             if mode.get("write_gate"):
                 mode["write_entered"].set()
                 assert mode["write_gate"].wait(10)
-            return httpx.Response(200,json={"result":"success","successOpOrderPackageIds": [] if mode.get("write_fail") else [a]})
+            return httpx.Response(200,json={"result":"success","successOpOrderPackageIds": [] if mode.get("write_fail") else [a],"failedCount":0,"errorMap":{},"skipOpOrderPackageIdIds":[]})
         if path=="/api/order/waybill/getPackageIdAndWaybillPdfBase64Map":
             assert parse_qs(req.content.decode())=={"opOrderPackageIds[0]":[a],"type":["requestPrintWaybill"]}
             return httpx.Response(200,json={"result":"success","opPackageIdAndWaybillPdfDataBase64Map":{a:base64.b64encode(b"%PDF-1.4\n").decode()}})
@@ -85,7 +85,7 @@ def mcp_env(db,monkeypatch):
                 assert mode["gate"].wait(15)
             orders=[{"opOrderPackageId":a,"shopId":a,"orderInfo":{"platformOrderSn":"ORDER-"+a,"orderAmount":123,"email":"private@example.invalid"},"cookie":"synthetic-"+a}]
             if mode.get("stage2a"):
-                orders[0].update(isSplit=0, logisticsName="JNE", packageCollectionMethod="dropoff")
+                orders[0].update(isSplit=0, logisticsName="JNE", packageCollectionMethod="dropoff", deliveryOption="dropOff", logisticsNo="TEST-TRACK")
                 orders[0]["orderInfo"].update(platform="tiktok",shopId=a,platformOrderStatus="AWAITING_COLLECTION")
             if mode["error"]=="bad-order":
                 del orders[0]["shopId"]

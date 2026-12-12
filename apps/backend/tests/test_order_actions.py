@@ -59,14 +59,16 @@ def test_rest_order_actions(dashboard):
     assert post(a,"arrange",dry_run=False).status_code==403
     assert post(a,"arrange",method="pickup").status_code==422
     assert not any(x[2]==ARRANGE for x in env.seen)
-    assert post(a,"arrange",dry_run=False,confirm=True).json()["arranged"] is True
+    token=post(a,"arrange").json()["intent_token"]
+    assert post(a,"arrange",dry_run=False,confirm=True,intent_token=token).json()["arranged"] is True
     assert sum(x[2]==ARRANGE for x in env.seen)==1
     # Another process/client may retry, but the durable reservation rejects it.
-    assert post(a,"arrange",dry_run=False,confirm=True).status_code==403
+    assert post(a,"arrange",dry_run=False,confirm=True,intent_token=token).status_code==403
     assert sum(x[2]==ARRANGE for x in env.seen)==1
+    token_b=post(admin,"arrange",account_id="B",store_id="B",order_id="ORDER-B").json()["intent_token"]
     env.mode["write_fail"]=True
-    assert post(admin,"arrange",account_id="B",store_id="B",order_id="ORDER-B",dry_run=False,confirm=True).status_code==503
-    assert post(admin,"arrange",account_id="B",store_id="B",order_id="ORDER-B",dry_run=False,confirm=True).status_code==403
+    assert post(admin,"arrange",account_id="B",store_id="B",order_id="ORDER-B",dry_run=False,confirm=True,intent_token=token_b).status_code==503
+    assert post(admin,"arrange",account_id="B",store_id="B",order_id="ORDER-B",dry_run=False,confirm=True,intent_token=token_b).status_code==403
     env.mode["error"]="identity"
     assert post(a,"arrange").status_code==403
     with DB(env.db) as d:
@@ -86,7 +88,9 @@ def test_mcp_write_and_health(mcp_env):
     name="easyboss_order_arrange_shipment"
     assert call(e.client,tok,"easyboss_order_get_shipping_options",TARGET)["structuredContent"]["label_available"]
     assert call(e.client,tok,"easyboss_order_get_shipping_label",TARGET)["structuredContent"]["available"]
-    assert call(e.client,tok,name,TARGET)["structuredContent"]["dry_run"]
+    dry=call(e.client,tok,name,TARGET)["structuredContent"]
+    assert dry["dry_run"]
+    intent=dry["intent_token"]
     assert call(e.client,tok,name,{**TARGET,"dry_run":False})["isError"]
     e.mode["write_gate"]=threading.Event()
     e.mode["write_entered"]=threading.Event()
@@ -104,7 +108,7 @@ def test_mcp_write_and_health(mcp_env):
             headers={"Authorization":"Bearer "+tok}
             pending=asyncio.create_task(c.post("/mcp",headers=headers,json={
                 "jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                    "name":name,"arguments":{**TARGET,"dry_run":False,"confirm":True}}}))
+                    "name":name,"arguments":{**TARGET,"dry_run":False,"confirm":True,"intent_token":intent}}}))
             try:
                 assert await asyncio.to_thread(e.mode["write_entered"].wait,5)
                 assert (await asyncio.wait_for(c.get("/health"),3)).status_code==200
@@ -169,8 +173,9 @@ def test_session_changed(dashboard,monkeypatch,action,at):
         result=original(*args,**kwargs)
         count+=1
         return (result[0],"changed") if count==at else result
+    token=session("admin").post("/api/dashboard/order-actions/arrange",json=TARGET).json()["intent_token"] if action=="arrange" else None
     monkeypatch.setattr(order_actions,"check_access",changed)
-    payload={**TARGET,**({"dry_run":False,"confirm":True} if action=="arrange" else {})}
+    payload={**TARGET,**({"dry_run":False,"confirm":True,"intent_token":token} if action=="arrange" else {})}
     response=session("admin").post("/api/dashboard/order-actions/"+action,json=payload)
     assert response.status_code==403
     assert not any(x[2] in (ARRANGE,LABEL) for x in env.seen)
