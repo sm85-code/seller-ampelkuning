@@ -110,7 +110,7 @@ def sku_snapshot(row):
     result = {}
     for s in skus:
         pid, iid = s.get("platformSkuId"), s.get("itemSkuId")
-        if not valid_id(pid) or not valid_id(iid) or str(pid) in result:
+        if not valid_id(pid) or not valid_id(iid) or str(pid) in result or any(v["item_sku_id"] == str(iid) for v in result.values()):
             raise ProductDenied(INCOMPLETE)
         result[str(pid)] = {"item_sku_id":str(iid),
                             "price":number(s.get("salePrice") if s.get("salePrice") is not None else s.get("originalPrice")),
@@ -229,7 +229,7 @@ def digest(data):
 def intent_payload(actor, target, pid, sku, plans, ciphertext):
     return {"type":"product_write","actor":actor,"store":target.store_id,"platform":target.platform,
             "product":target.product_id,"platform_item":pid,"sku":sku,
-            "plan":digest([(p["kind"],p["before"],p["after"],digest(p["old"]),digest(p["new"])) for p in plans]),
+            "plan":digest([(p["kind"],p["before"],p["after"]) for p in plans]),
             "session":sha256(ciphertext.encode()).hexdigest()}
 
 def confirm_intent(broker, actor, target, pid, sku, plans, ciphertext):
@@ -364,7 +364,8 @@ def execute_product(db, broker, user, target, write=False):
                     outcomes=[]
                     for plan in plans:
                         # Recheck exact current SKU values before each independent write.
-                        if values(sku_snapshot(search(broker,cookies,target,keyword)),plan["kind"]) != plan["before"]:
+                        current=search(broker,cookies,target,keyword)
+                        if str(current["platformItemId"]) != pid or values(sku_snapshot(current),plan["kind"]) != plan["before"]:
                             outcomes.append({"kind":plan["kind"],"status":"unknown","message":"Nilai berubah sebelum tulis; ulangi pembacaan."})
                             break
                         item=save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,plan)

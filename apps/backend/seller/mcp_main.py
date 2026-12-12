@@ -46,11 +46,11 @@ ORDER_ACTIONS = {"easyboss_order_get_shipping_options": "options",
 WRITE_TOOL = "easyboss_order_arrange_shipment"
 PRODUCT_DETAIL = "easyboss_product_get_detail"
 PRODUCT_WRITE = "easyboss_product_update_price_stock"
-WRITE_TOOLS = {
-    PRODUCT_DETAIL: (ProductTarget, "Detail produk dan semua SKU. product_id=itemId, store_id=shopId; judul opsional untuk pencarian langsung."),
-    PRODUCT_WRITE: (PriceStock, "Ubah harga/stok satu SKU. Dry run default; eksekusi nyata memerlukan confirm=true dan intent_token dengan parameter identik. Hasil tidak pasti direkonsiliasi tanpa retry."),WRITE_TOOL, PRODUCT_WRITE}
+WRITE_TOOLS = {WRITE_TOOL, PRODUCT_WRITE}
 
 TOOLS = {
+    PRODUCT_DETAIL: (ProductTarget, "Detail produk dan semua SKU. product_id=itemId, store_id=shopId; judul opsional untuk pencarian langsung."),
+    PRODUCT_WRITE: (PriceStock, "Ubah harga/stok satu SKU. Dry run default; eksekusi nyata memerlukan confirm=true dan intent_token dengan parameter identik. Hasil tidak pasti direkonsiliasi tanpa retry."),
     "easyboss_order_get_shipping_options": (OrderTarget, "Pratinjau kurir dan metode yang terverifikasi untuk satu pesanan. order_id = platformOrderSn (bukan opOrderPackageId), store_id = shopId, keduanya string dari easyboss_list_orders."),
     WRITE_TOOL: (ArrangeOrder, "Proses satu pesanan Shopee/TikTok/Lazada. Pilih metode dan parameter dari opsi; dry run default menghasilkan intent_token. Eksekusi memerlukan token yang sama, confirm=true dan dry_run=false. Jangan ulangi jika hasil tidak pasti."),
     "easyboss_order_get_shipping_label": (OrderTarget, "Ambil PDF resmi resi pesanan yang memenuhi syarat, tanpa mengubah status."),

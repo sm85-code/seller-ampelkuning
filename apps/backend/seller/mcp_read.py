@@ -10,7 +10,6 @@ from seller.crypto import SecretError
 from seller.models import EasyBossAccount, Session, now
 from seller.mcp_oauth import expired
 from seller.mcp_catalog import resolve
-from seller.shipping_contract import form_fields
 
 STORE_FIELDS=("shopId","shopName","platformShopName","platform","site","status")
 PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status","price","stock","currency",
@@ -104,6 +103,7 @@ def request_json(broker,cookies,method,path,data):
     """Internal transport; callers must resolve an exact binding before calling."""
     jar=broker._jar(cookies)
     if data is not None:
+        from seller.shipping_contract import form_fields
         data=form_fields(data)
     stop=time.monotonic()+DEADLINE
     try:
