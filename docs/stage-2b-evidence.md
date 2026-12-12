@@ -11,3 +11,5 @@ Base: 40383d2 (Stage 2A). Existing migrations 0001–0005 remain unchanged; 0006
 - Verification: synthetic HTTP fixtures and CI workflow are the evidence; CI status must be checked at the final head before merging. Do not interpret this document as live changed-value verification.
 
 First PR #7 CI run: 228 passed, 1 skipped; frontend succeeded. Backend gate failed only on 98.63% coverage; follow-up negative-path tests target the missing lines. Final head CI must independently pass.
+
+Second CI run: 239 passed, 1 skipped; product_actions.py coverage reached 100%, frontend succeeded. Overall backend gate was 99.96% (one missing line for non-object upstream JSON). The next commit supplies a valid synthetic cookie for that transport test and verifies lossless 19-digit product/SKU IDs. Historical repeated values are deliberately reconciled without re-sending, and unknown/pending claims block new writes until resolved. Final CI results are recorded on PR #7.

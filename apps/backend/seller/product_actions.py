@@ -13,7 +13,7 @@ from seller.crypto import SecretError
 from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired
 from seller.mcp_catalog import Products, product_action_binding
 from seller.mcp_oauth import expired
-from seller.mcp_read import xhr, request_json, project
+from seller.mcp_read import xhr, request_json, project, string_ids
 from seller.models import EasyBossAccount, Session, StaffScope, User, ProductWriteIntent
 from seller.policy import may_read_account, may_write_account
 
@@ -144,13 +144,13 @@ def detail_view(result, platform, pid, cookies):
     d = result.get("itemDetail")
     id_field = "productId" if platform == "tiktok" else "platformItemId"
     if result.get("result") != "success" or not isinstance(d,dict) or str(d.get(id_field)) != pid:
-        raise ProductDenied("Detail produk tidak tersedia atau otorisasi toko ditolak.")
-    return project(d, (id_field,"itemName","productName","title","itemStatus","productStatus","hasModel"),
-                   [c["value"] for c in cookies])
+        raise ProductDenied("Detail produk tidak tersedia; periksa otorisasi toko atau tautan eksternal EasyBoss.")
+    return string_ids(project(d, (id_field,"itemName","productName","title","itemStatus","productStatus","hasModel"),
+                   [c["value"] for c in cookies]),(id_field,))
 
 def batch_values(result, target, pid, kind, sku, snapshot, value):
     if result.get("result") != "success":
-        raise ProductDenied("EasyBoss menolak pembacaan batch; periksa otorisasi toko.")
+        raise ProductDenied("EasyBoss menolak pembacaan batch; periksa otorisasi toko atau tautan eksternal EasyBoss.")
     items = object_rows(result.get("itemList"))
     if len(items) != 1 or str(items[0].get("shopId")) != target.store_id or str(items[0].get("platformItemId")) != pid:
         raise ProductDenied(INCOMPLETE)

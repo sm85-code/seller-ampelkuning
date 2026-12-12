@@ -37,6 +37,13 @@ def project(row,fields,secrets):
         raise BrokerError("Skema upstream berubah")
     return {k:safe_value(row[k],secrets) for k in fields if k in row}
 
+def string_ids(row,fields):
+    # Preserve exact marketplace IDs across JSON/JavaScript, including >2**53.
+    for key in fields:
+        if type(row.get(key)) is int:
+            row[key]=str(row[key])
+    return row
+
 def rows(result,key):
     value=result.get(key)
     if not isinstance(value,list) or len(value)>1000:
@@ -73,9 +80,10 @@ def output(key,result,a,secrets):
     if key.startswith("products_"):
         products=[]
         for row in rows(result,"itemList"):
-            item=project(row,PRODUCT_FIELDS,secrets)
+            item=string_ids(project(row,PRODUCT_FIELDS,secrets),("itemId","platformItemId","shopId"))
             if "skus" in row:
-                item["skus"]=[project(s,SKU_FIELDS,secrets) for s in rows(row,"skus")] if isinstance(row["skus"],list) else None
+                item["skus"]=[string_ids(project(s,SKU_FIELDS,secrets),("itemSkuId","platformSkuId","outerSkuId"))
+                              for s in rows(row,"skus")] if isinstance(row["skus"],list) else None
             products.append(item)
         if any(p.get("itemId") is None and p.get("platformItemId") is None for p in products):
             raise BrokerError("Skema produk berubah")

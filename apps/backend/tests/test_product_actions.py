@@ -8,15 +8,15 @@ from sqlalchemy.orm import Session as DB
 from sqlalchemy.exc import IntegrityError, OperationalError
 from seller import product_actions as p
 from seller.easyboss import BrokerError, Denied, SessionExpired
-from seller.mcp_catalog import product_action_binding
-from seller.mcp_read import request_json
+from seller.mcp_catalog import product_action_binding, Products
+from seller.mcp_read import request_json, output
 from seller.mcp_main import PRODUCT_DETAIL, PRODUCT_WRITE, directory
 from seller.mcp_oauth import SCOPE, LEGACY_SCOPE
 from seller.models import EasyBossAccount, ProductWriteIntent, StaffScope, Session, User
 from seller.shipping_contract import form_fields
 from test_dashboard import dashboard
 from test_mcp import mcp_env, login, call
-from test_foundation import db
+from test_foundation import db, cookies
 
 TARGET={"account_id":"A","store_id":"A","product_id":"ITEM","title":"Exact title"}
 
@@ -391,5 +391,18 @@ def test_rest_generic_denial_and_non_object_response(product_mock,monkeypatch):
     assert post(c,"detail").status_code==403
     monkeypatch.setattr(e.broker,"_transport",httpx.MockTransport(lambda req:httpx.Response(200,json=[])))
     # The shared transport rejects a non-object JSON response, without exposing its contents.
-    with pytest.raises(BrokerError):
-        request_json(e.broker,[],"POST","/api/auth/shop/getShopList",{"platform":"shopee"})
+    with pytest.raises(BrokerError,match="EasyBoss menolak query"):
+        request_json(e.broker,cookies("synthetic-A"),"POST","/api/auth/shop/getShopList",{"platform":"shopee"})
+
+def test_exact_numeric_ids_and_null_skus():
+    large=1731404968159577438
+    item={"itemId":large,"platformItemId":large+1,"shopId":large+2,"skuCount":"1",
+          "skus":[{"itemSkuId":large+3,"platformSkuId":large+4,"outerSkuId":17,
+                   "salePrice":None,"originalPrice":100,"stock":8}]}
+    result=output("products_tiktok",{"itemList":[item,{"itemId":1,"skus":None}],"total":2},Products(platform="tiktok"),[])
+    a,b=result["products"]
+    assert (a["itemId"],a["platformItemId"],a["shopId"])==(str(large),str(large+1),str(large+2))
+    assert a["skus"][0]["platformSkuId"]==str(large+4) and a["skus"][0]["outerSkuId"]=="17"
+    assert p.sku_snapshot(a)[str(large+4)]=={"item_sku_id":str(large+3),"price":100,"stock":8}
+    assert b["skus"] is None
+    assert p.detail_view({"result":"success","itemDetail":{"productId":large+1}},"tiktok",str(large+1),[])["productId"]==str(large+1)
