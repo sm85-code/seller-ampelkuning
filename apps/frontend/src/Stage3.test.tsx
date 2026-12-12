@@ -73,3 +73,31 @@ describe('Tahap 3',()=>{
   await waitFor(()=>expect(calls.find(c=>c.path==='/api/staff'&&c.body)?.body).toMatchObject({per_account:[{easyboss_account_id:'A',store_ids:null,permissions:{home:['read'],stores:['read'],orders:['read','write']}}]}))
  })
 })
+
+
+it('preserves distinct per-account grants on edit and confirms staff deletion',async()=>{
+ const second:Account={...account,id:'B',account_label:'Akun B',write_enabled:true}
+ const original=[{easyboss_account_id:'A',store_ids:null,permissions:{orders:['read']}},{easyboss_account_id:'B',store_ids:['B1'],permissions:{products:['read','write']}}]
+ const calls:{path:string;method?:string;body?:unknown}[]=[]
+ const row={id:'staff-1',full_name:'Staf Uji',email:'staff@example.invalid',active:true,grants:original}
+ vi.stubGlobal('fetch',vi.fn(async(path:string,init:RequestInit)=>{calls.push({path,method:init.method,body:init.body?JSON.parse(String(init.body)):undefined});return json([row])}))
+ render(<Management kind="staff" accounts={[account,second]} onChanged={async()=>{}}/>)
+ fireEvent.click((await screen.findAllByRole('button',{name:'Ubah izin'}))[0])
+ fireEvent.click(screen.getByRole('button',{name:'Simpan'}))
+ await waitFor(()=>expect(calls.find(c=>c.method==='PATCH')?.body).toMatchObject({grants:{per_account:original}}))
+ fireEvent.click((await screen.findAllByRole('button',{name:'Hapus'}))[0])
+ expect(calls.some(c=>c.method==='DELETE')).toBe(false)
+ fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Konfirmasi'}))
+ await waitFor(()=>expect(calls.some(c=>c.method==='DELETE')).toBe(true))
+})
+it('shows applicant metadata and confirms approval before request',async()=>{
+ const calls:string[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>{calls.push(path);return json([{id:'req',requester_name:'Pemohon Uji',requester_whatsapp:'08000000000',status:'pending'}])}))
+ render(<Management kind="admin" accounts={[account]} onChanged={async()=>{}}/>)
+ expect((await screen.findAllByText('Pemohon Uji')).length).toBeGreaterThan(0)
+ expect(screen.getAllByText('08000000000').length).toBeGreaterThan(0)
+ fireEvent.click(screen.getAllByRole('button',{name:'Terima'})[0])
+ expect(calls.some(p=>p.endsWith('/approve'))).toBe(false)
+ fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Konfirmasi'}))
+ await waitFor(()=>expect(calls.some(p=>p.endsWith('/approve'))).toBe(true))
+})

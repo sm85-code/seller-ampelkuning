@@ -27,3 +27,26 @@ describe('Seller PWA',()=>{
  it('manifest uses official install icons and service worker never caches API',()=>{const manifest=JSON.parse(readFileSync('public/manifest.webmanifest','utf8'));expect(manifest.display).toBe('standalone');expect(manifest.icons.map((i:{sizes:string})=>i.sizes)).toContain('192x192');expect(manifest.icons.some((i:{purpose:string})=>i.purpose==='maskable')).toBe(true);for(const i of manifest.icons)expect(readFileSync('public'+i.src).length).toBeGreaterThan(1000);const handlers:Record<string,(event:unknown)=>void>={};vm.runInNewContext(readFileSync('public/sw.js','utf8'),{self:{location:{origin:'https://seller.ampelkuning.com'},addEventListener:(name:string,fn:(e:unknown)=>void)=>{handlers[name]=fn}},URL});const respondWith=vi.fn();handlers.fetch({request:{method:'GET',url:'https://seller.ampelkuning.com/api/accounts',mode:'cors'},respondWith});expect(respondWith).not.toHaveBeenCalled();expect(handlers.install).toBeDefined();expect(handlers.activate).toBeDefined()})
  it('keeps the account selector on its own full-width row on phones so the label is not truncated',()=>{const css=readFileSync('src/style.css','utf8');const base=css.match(/\.account-switch\{[^}]*\}/)![0];expect(base).toContain('flex:1 1 100%');expect(base).toContain('order:3');expect(base).not.toMatch(/min-width:1/);const desktop=css.slice(css.indexOf('@media(min-width:850px)'));expect(desktop).toContain('.account-switch{flex:1 1 0;order:0')})
 })
+
+
+it.each(['super_admin','account_admin','staff'] as Role[])('shows role-scoped primary navigation for %s',async r=>{
+ role=r;location.hash='home';render(<App/>);await screen.findByRole('heading',{name:'Beranda'})
+ const desktop=within(screen.getByRole('navigation',{name:'Navigasi desktop'}))
+ expect(desktop.getByRole('button',{name:'Akun EasyBoss'})).toBeInTheDocument()
+ expect(desktop.getByRole('button',{name:'Riwayat Aksi'})).toBeInTheDocument()
+ expect(!!desktop.queryByRole('button',{name:'Staf & Akses'})).toBe(r!=='staff')
+ expect(!!desktop.queryByRole('button',{name:'Panel Super Admin'})).toBe(r==='super_admin')
+ const mobile=within(screen.getByRole('navigation',{name:'Navigasi seluler'}))
+ expect(mobile.getAllByRole('button')).toHaveLength(5)
+ expect(mobile.getByRole('button',{name:/Lainnya/})).toBeInTheDocument()
+})
+it('checks Stage 3 manifest and cache protections',()=>{
+ const manifest=JSON.parse(readFileSync('public/manifest.webmanifest','utf8'))
+ expect(manifest.description).toBeTruthy()
+ expect(manifest.shortcuts.map((s:{url:string})=>s.url)).toEqual(['/#orders','/#products','/#activity'])
+ const sw=readFileSync('public/sw.js','utf8')
+ expect(sw).toContain('seller-shell-3-v1')
+ for(const path of ['/api','/oauth','/mcp'])expect(sw).toContain(path)
+ const css=readFileSync('src/style.css','utf8')
+ expect(css).toContain('44px');expect(css).toContain('safe-area-inset-bottom')
+})

@@ -72,3 +72,11 @@ describe('Stage 2A shipping',()=>{
   await waitFor(()=>expect(calls.find(c=>c.path==='/api/admin/accounts/A')?.body).toEqual({write_enabled:false}))
  })
 })
+
+
+it('does not expose shipping write to read-only staff even when account is writable',async()=>{
+ render(<Dashboard account={{...account,permissions:{orders:['read']}}} menu="orders"/>)
+ fireEvent.click((await screen.findAllByRole('button',{name:'Rincian'}))[0])
+ expect(await screen.findByRole('button',{name:'Periksa pengiriman / resi'})).toBeInTheDocument()
+ expect(screen.queryByRole('button',{name:'Proses & Atur Pengiriman'})).not.toBeInTheDocument()
+})
