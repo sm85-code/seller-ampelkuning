@@ -6,7 +6,7 @@ def may_review_request(user):
     return may_manage_mcp(user)
 
 def may_read_account(user, account, permissions=()):
-    if not user.active or account.state != "active":
+    if not user.active or account.state != "active" or not getattr(account, "read_enabled", True):
         return False
     if user.role == "super_admin":
         return True

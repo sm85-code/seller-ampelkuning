@@ -1,10 +1,26 @@
-name: Foundation tests
+name: Backend tests
 on: [push, pull_request]
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: stage1b_test
+          POSTGRES_USER: testuser
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U testuser -d stage1b_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      STAGE1A_TEST_DATABASE_URL: postgresql+psycopg://testuser:synthetic-ci-only@localhost:5432/stage1b_test
     defaults:
       run:
         working-directory: apps/backend

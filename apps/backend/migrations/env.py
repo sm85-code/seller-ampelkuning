@@ -12,9 +12,15 @@ def run():
     else:
         engine = make_engine(url)
         with engine.connect() as conn:
+            if engine.dialect.name == "sqlite":
+                conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+                conn.commit()
             context.configure(connection=conn, target_metadata=Base.metadata)
             with context.begin_transaction():
                 context.run_migrations()
+            if engine.dialect.name == "sqlite":
+                if conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall():
+                    raise RuntimeError("migration foreign key violation")
         engine.dispose()
 
 run()

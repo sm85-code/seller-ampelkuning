@@ -1,7 +1,7 @@
 """Local metadata schema. No plaintext secrets or raw upstream responses."""
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import String, Text, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Boolean, ForeignKeyConstraint
+from sqlalchemy import String, Text, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Boolean, ForeignKeyConstraint, JSON, Index, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 def now():
@@ -17,6 +17,10 @@ class User(Base):
     __tablename__ = "users"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     email: Mapped[str] = mapped_column(String(320), unique=True)
+    full_name: Mapped[str] = mapped_column(String(160), default="")
+    whatsapp: Mapped[str | None] = mapped_column(String(40))
+    password_hash: Mapped[str | None] = mapped_column(Text, deferred=True)
+    staff_owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     role: Mapped[str] = mapped_column(String(20))
     active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -28,8 +32,11 @@ class EasyBossAccount(Base):
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     alias: Mapped[str] = mapped_column(String(100))
     upstream_id: Mapped[str | None] = mapped_column(String(128), unique=True)
-    login_email: Mapped[str] = mapped_column(String(320))
+    login_email: Mapped[str] = mapped_column(String(320), unique=True)
     credential_ciphertext: Mapped[str] = mapped_column(Text, deferred=True)
+    cookie_ciphertext: Mapped[str | None] = mapped_column(Text, deferred=True)
+    read_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    write_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     state: Mapped[str] = mapped_column(String(24), default="pending")
     __table_args__ = (
         UniqueConstraint("owner_id", "alias"),
@@ -41,6 +48,9 @@ class AccountRequest(Base):
     __tablename__ = "account_requests"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     requester_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    account_label: Mapped[str] = mapped_column(String(100), default="")
+    note: Mapped[str | None] = mapped_column(Text)
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
     kind: Mapped[str] = mapped_column(String(16))
     login_email: Mapped[str] = mapped_column(String(320))
     credential_ciphertext: Mapped[str | None] = mapped_column(Text, deferred=True)
@@ -50,9 +60,11 @@ class AccountRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
+        Index("uq_pending_email", "login_email", unique=True,
+              sqlite_where=text("status = 'pending'"), postgresql_where=text("status = 'pending'")),
         CheckConstraint("kind IN ('signup','add_account')", name="request_kind"),
-        CheckConstraint("status IN ('pending','accepted','rejected')", name="request_status"),
-        CheckConstraint("(status = 'pending' AND reviewer_id IS NULL AND reviewed_at IS NULL AND account_id IS NULL) OR (status = 'accepted' AND reviewer_id IS NOT NULL AND reviewed_at IS NOT NULL AND account_id IS NOT NULL) OR (status = 'rejected' AND reviewer_id IS NOT NULL AND reviewed_at IS NOT NULL AND account_id IS NULL)", name="request_review"),
+        CheckConstraint("status IN ('pending','approved','rejected')", name="request_status"),
+        CheckConstraint("(status = 'pending' AND reviewer_id IS NULL AND reviewed_at IS NULL AND account_id IS NULL) OR (status = 'approved' AND reviewer_id IS NOT NULL AND reviewed_at IS NOT NULL AND account_id IS NOT NULL) OR (status = 'rejected' AND reviewer_id IS NOT NULL AND reviewed_at IS NOT NULL AND account_id IS NULL)", name="request_review"),
     )
 
 class StaffPermission(Base):
@@ -60,6 +72,19 @@ class StaffPermission(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
     account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id"), primary_key=True)
     permission: Mapped[str] = mapped_column(String(80), primary_key=True)
+
+class StaffScope(Base):
+    __tablename__ = "staff_scopes"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id"), primary_key=True)
+    store_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    menus: Mapped[dict] = mapped_column(JSON)
+
+class DashboardSession(Base):
+    __tablename__ = "dashboard_sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 class Session(Base):
     __tablename__ = "sessions"
@@ -73,6 +98,7 @@ class AuditLog(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     actor_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     account_id: Mapped[str | None] = mapped_column(ForeignKey("easyboss_accounts.id"))
+    request_id: Mapped[str | None] = mapped_column(ForeignKey("account_requests.id"))
     operation: Mapped[str] = mapped_column(String(80))
     outcome: Mapped[str] = mapped_column(String(24))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

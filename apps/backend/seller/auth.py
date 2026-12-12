@@ -1,0 +1,522 @@
+"""Dashboard-only authentication and account control. No MCP or business actions."""
+from datetime import timedelta, timezone
+from hashlib import sha256, scrypt
+from hmac import compare_digest
+import os
+import secrets
+from typing import Annotated, Literal
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, SecretStr, field_validator, ConfigDict
+from sqlalchemy import select, delete
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session as DB
+from seller.crypto import SecretBox, SecretError
+from seller.db import make_engine
+from seller.easyboss import AccountContext, BrokerError
+from seller.real_login import RealLoginBroker, LoginProblem
+from seller.models import (User, EasyBossAccount, AccountRequest, StaffPermission, StaffScope,
+                           DashboardSession, Session, AuditLog, now, uid)
+
+router = APIRouter(prefix="/api")
+COOKIE = "__Host-seller_session"
+MENUS = ("home", "stores", "orders", "products", "collect_box", "reports")
+Menu = Literal["home", "stores", "orders", "products", "collect_box", "reports"]
+Action = Literal["read", "write"]
+Name = Annotated[str, Field(min_length=1, max_length=160)]
+Email = Annotated[str, Field(min_length=3, max_length=320)]
+Password = Annotated[SecretStr, Field(min_length=1, max_length=1024)]
+LocalPassword = Annotated[SecretStr, Field(min_length=12, max_length=1024)]
+Status = Literal["pending", "approved", "rejected"]
+
+def fail(code, message):
+    raise HTTPException(code, message)
+
+def email_normal(value):
+    value = value.strip().casefold()
+    if value.count("@") != 1 or any(c.isspace() for c in value) or not all(value.split("@")):
+        raise ValueError("Email tidak valid")
+    return value
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+class AccountInput(Input):
+    account_label: Annotated[str, Field(min_length=1, max_length=100)]
+    easyboss_email: Email
+    easyboss_password: Password
+    note: Annotated[str, Field(max_length=2000)] | None = None
+    _email = field_validator("easyboss_email")(email_normal)
+
+class Signup(AccountInput):
+    full_name: Name
+    whatsapp: Annotated[str, Field(max_length=40)] | None = None
+
+class Login(Input):
+    email: Email
+    password: Password
+    _email = field_validator("email")(email_normal)
+
+class Reject(Input):
+    reason: Annotated[str, Field(max_length=2000)] | None = None
+
+class AccountPatch(Input):
+    active: bool | None = None
+    read_enabled: bool | None = None
+    write_enabled: bool | None = None
+
+class StaffGrants(Input):
+    easyboss_account_ids: Annotated[list[str], Field(min_length=1, max_length=100)]
+    store_ids: Annotated[list[Annotated[str, Field(min_length=1,max_length=100)]], Field(max_length=500)] | None = None
+    permissions: dict[Menu, list[Action]]
+
+class StaffCreate(StaffGrants):
+    full_name: Name
+    email: Email
+    password: LocalPassword
+    _email = field_validator("email")(email_normal)
+
+class StaffPatch(Input):
+    full_name: Name | None = None
+    active: bool | None = None
+    grants: StaffGrants | None = None
+
+class Reset(Input):
+    password: LocalPassword
+
+def password_hash(password):
+    salt = secrets.token_bytes(16)
+    return "scrypt$" + salt.hex() + "$" + scrypt(password.encode(), salt=salt, n=32768, r=8, p=1, maxmem=64*1024*1024).hex()
+
+def password_matches(password, encoded):
+    try:
+        alg, salt, expected = encoded.split("$")
+        if alg != "scrypt" or len(salt) != 32 or len(expected) != 128:
+            return False
+        return compare_digest(scrypt(password.encode(), salt=bytes.fromhex(salt), n=32768, r=8, p=1,
+                                     maxmem=64*1024*1024).hex(), expected)
+    except (ValueError, AttributeError):
+        return False
+
+def bootstrap(engine):
+    email, password, hashed = (os.getenv(k) for k in ("SUPER_ADMIN_EMAIL", "SUPER_ADMIN_PASSWORD", "SUPER_ADMIN_PASSWORD_HASH"))
+    if not any((email, password, hashed)):
+        return
+    if not email or bool(password) == bool(hashed) or (password and len(password) < 12):
+        raise RuntimeError("Konfigurasi Super Admin tidak valid")
+    if hashed:
+        try:
+            alg, salt, digest = hashed.split("$")
+            if alg != "scrypt" or len(bytes.fromhex(salt)) != 16 or len(bytes.fromhex(digest)) != 64:
+                raise ValueError()
+        except ValueError:
+            raise RuntimeError("Format hash Super Admin tidak valid") from None
+    email = email_normal(email)
+    with DB(engine) as db, db.begin():
+        user = db.scalar(select(User).where(User.email == email))
+        if user:
+            if user.role != "super_admin":
+                raise RuntimeError("Email bootstrap sudah digunakan")
+            return  # Never silently reset existing credentials or elevate a user.
+        db.add(User(email=email, full_name="Super Admin", role="super_admin", active=True,
+                    password_hash=hashed or password_hash(password)))
+
+def configure(app, engine=None, box=None, broker=None):
+    app.state.engine = engine or make_engine()
+    app.state.box = box or SecretBox.from_env()
+    app.state.broker = broker or RealLoginBroker(app.state.box)
+    bootstrap(app.state.engine)
+
+def db_dep(request: Request):
+    if not hasattr(request.app.state, "engine"):
+        fail(503, "Layanan autentikasi belum dikonfigurasi.")
+    with DB(request.app.state.engine) as db:
+        try:
+            yield db
+        except IntegrityError:
+            db.rollback()
+            fail(409, "Data sudah digunakan atau berubah. Muat ulang.")
+        finally:
+            db.rollback()
+
+def token_digest(token):
+    return sha256(token.encode()).hexdigest()
+
+def current(request: Request, db: DB = Depends(db_dep)):
+    token = request.cookies.get(COOKIE)
+    session = db.get(DashboardSession, token_digest(token)) if token and len(token) <= 128 else None
+    if not session or session.expires_at.replace(tzinfo=timezone.utc) <= now():
+        fail(401, "Silakan login.")
+    user = db.get(User, session.user_id)
+    if not user or not user.active:
+        fail(401, "Akun tidak aktif.")
+    return user
+
+def super_admin(user: User = Depends(current)):
+    if user.role != "super_admin":
+        fail(403, "Hanya Super Admin.")
+    return user
+
+def manager(user: User = Depends(current)):
+    if user.role not in ("super_admin", "account_admin"):
+        fail(403, "Tidak memiliki izin mengelola staf.")
+    return user
+
+def account_admin(user: User = Depends(current)):
+    if user.role not in ("account_admin", "super_admin"):
+        fail(403, "Hanya Admin Akun atau Super Admin.")
+    return user
+
+def audit(db, actor, operation, outcome="ok", account=None, request=None):
+    db.add(AuditLog(actor_id=actor, operation=operation, outcome=outcome, account_id=account, request_id=request))
+
+def account_view(a):
+    return {"id": a.id, "owner_id": a.owner_id, "account_label": a.alias, "easyboss_email": a.login_email,
+            "state": a.state, "read_enabled": a.read_enabled, "write_enabled": a.write_enabled}
+
+def user_view(u):
+    return {"id": u.id, "email": u.email, "full_name": u.full_name, "whatsapp": u.whatsapp, "role": u.role, "active": u.active}
+
+def request_view(r):
+    return {"id": r.id, "requester_id": r.requester_id, "kind": r.kind, "easyboss_email": r.login_email,
+            "account_label": r.account_label, "status": r.status, "note": r.note, "reason": r.rejection_reason,
+            "account_id": r.account_id, "reviewer_id": r.reviewer_id, "created_at": r.created_at, "reviewed_at": r.reviewed_at}
+
+def add_request(db, box, user, payload, kind):
+    if db.scalar(select(User.id).where(User.email == payload.easyboss_email, User.id != user.id)) or db.scalar(
+        select(EasyBossAccount.id).where(EasyBossAccount.login_email == payload.easyboss_email)) or db.scalar(
+        select(AccountRequest.id).where(AccountRequest.login_email == payload.easyboss_email, AccountRequest.status == "pending")):
+        fail(409, "Akun EasyBoss sudah terdaftar atau sedang ditinjau.")
+    r = AccountRequest(id=uid(), requester_id=user.id, kind=kind, login_email=payload.easyboss_email,
+                       account_label=payload.account_label, note=payload.note)
+    r.credential_ciphertext = box.seal({"email": r.login_email, "password": payload.easyboss_password.get_secret_value()},
+                                       purpose="request", account_id=r.id)
+    db.add(r)
+    db.flush()
+    audit(db, user.id, "account_request", "pending", request=r.id)
+    db.commit()
+    return request_view(r)
+
+@router.post("/auth/signup", status_code=201)
+def signup(payload: Signup, request: Request, db: DB = Depends(db_dep)):
+    if db.scalar(select(User.id).where(User.email == payload.easyboss_email)):
+        fail(409, "Email sudah terdaftar.")
+    u = User(email=payload.easyboss_email, role="account_admin", active=False, full_name=payload.full_name, whatsapp=payload.whatsapp)
+    db.add(u)
+    db.flush()
+    return add_request(db, request.app.state.box, u, payload, "signup")
+
+def verify(request, account_id, email, password, upstream=None):
+    broker = request.app.state.broker
+    try:
+        ciphertext = broker.seal_credentials(account_id, email, password)
+        identity, cookie = broker.verify_easyboss_login(AccountContext(account_id, email, upstream),
+            credential_ciphertext=ciphertext, require_fresh_password=True)
+        return identity, cookie, ciphertext
+    except LoginProblem as exc:
+        fail(503 if exc.code in ("source_unavailable", "rate_limited", "form_changed") else 422, str(exc))
+    except (BrokerError, SecretError):
+        fail(422, "Login atau identitas EasyBoss tidak dapat diverifikasi. Akun tidak diaktifkan.")
+
+def persist_session(db, a, cookie):
+    a.cookie_ciphertext = cookie
+    row = db.get(Session, a.id)
+    if not row:
+        row = Session(account_id=a.id, cookie_ciphertext=cookie)
+        db.add(row)
+    row.cookie_ciphertext = cookie
+    row.verified_at = now()
+    row.expires_at = None
+
+@router.post("/auth/login")
+def login(payload: Login, request: Request, response: Response, db: DB = Depends(db_dep)):
+    u = db.scalar(select(User).where(User.email == payload.email))
+    pw = payload.password.get_secret_value()
+    # Additional EasyBoss emails are credentials for their owning account admin.
+    a = db.scalar(select(EasyBossAccount).where(EasyBossAccount.login_email == payload.email, EasyBossAccount.state == "active").with_for_update())
+    if not u and a:
+        u = db.get(User, a.owner_id)
+    if not u or not u.active:
+        fail(401, "Email/password salah atau akun belum aktif.")
+    if u.role == "account_admin" or (u.role == "super_admin" and a and a.owner_id == u.id):
+        if not a or a.owner_id != u.id:
+            fail(401, "Akun EasyBoss tidak aktif.")
+        _, cookie, cred = verify(request, a.id, a.login_email, pw, a.upstream_id)
+        a.credential_ciphertext = cred
+        persist_session(db, a, cookie)
+    elif not password_matches(pw, u.password_hash):
+        fail(401, "Email/password salah atau akun belum aktif.")
+    old = request.cookies.get(COOKIE)
+    if old:
+        db.execute(delete(DashboardSession).where(DashboardSession.token_hash == token_digest(old)))
+    token = secrets.token_urlsafe(32)
+    db.add(DashboardSession(token_hash=token_digest(token), user_id=u.id, expires_at=now()+timedelta(hours=12)))
+    audit(db, u.id, "dashboard_login")
+    db.commit()
+    response.set_cookie(COOKIE, token, max_age=43200, secure=True, httponly=True, samesite="strict", path="/")
+    return user_view(u)
+
+@router.post("/auth/logout")
+def logout(request: Request, response: Response, db: DB = Depends(db_dep)):
+    token = request.cookies.get(COOKIE)
+    if token:
+        db.execute(delete(DashboardSession).where(DashboardSession.token_hash == token_digest(token)))
+        db.commit()
+    response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+    return {"ok": True}
+
+def authorize(db, user, account_id, menu, action="read", store_id=None):
+    """Call for every future account operation; store-restricted grants require explicit store."""
+    a = db.get(EasyBossAccount, account_id)
+    if not user.active or not a or a.state != "active" or menu not in MENUS or action not in ("read", "write"):
+        fail(403, "Akses akun ditolak.")
+    if not (a.read_enabled if action == "read" else a.write_enabled):
+        fail(403, "Aksi akun dinonaktifkan.")
+    if user.role == "super_admin" or (user.role == "account_admin" and a.owner_id == user.id):
+        return a
+    if user.role == "staff":
+        scope = db.get(StaffScope, (user.id, a.id))
+        if scope and action in scope.menus.get(menu, []) and (scope.store_ids is None or store_id in scope.store_ids):
+            return a
+    fail(403, "Izin akun, toko, atau menu ditolak.")
+
+def require_permission(menu, action="read"):
+    def dependency(account_id: str, store_id: str | None = None, db: DB = Depends(db_dep), user: User = Depends(current)):
+        return authorize(db, user, account_id, menu, action, store_id)
+    return dependency
+
+@router.get("/auth/me")
+def me(user: User = Depends(current), db: DB = Depends(db_dep)):
+    accounts = select(EasyBossAccount).where(EasyBossAccount.state == "active")
+    if user.role == "account_admin":
+        accounts = accounts.where(EasyBossAccount.owner_id == user.id)
+    if user.role == "staff":
+        accounts = accounts.join(StaffScope, StaffScope.account_id == EasyBossAccount.id).where(StaffScope.user_id == user.id)
+    result = []
+    for a in db.scalars(accounts):
+        if user.role == "staff":
+            scope = db.get(StaffScope, (user.id, a.id))
+            menus = {m: [x for x in actions if (a.read_enabled if x == "read" else a.write_enabled)]
+                     for m, actions in scope.menus.items()}
+            stores = scope.store_ids
+        else:
+            menus = {m: ([ "read"] if a.read_enabled else []) + (["write"] if a.write_enabled else []) for m in MENUS}
+            stores = None
+        result.append({**account_view(a), "permissions": menus, "store_ids": stores})
+    return {**user_view(user), "accounts": result, "menus": sorted({m for a in result for m, actions in a["permissions"].items() if actions}),
+            "can_manage_staff": user.role in ("super_admin","account_admin"), "can_review_requests": user.role == "super_admin"}
+
+@router.post("/accounts/requests", status_code=201)
+def additional(payload: AccountInput, request: Request, user: User = Depends(account_admin), db: DB = Depends(db_dep)):
+    return add_request(db, request.app.state.box, user, payload, "add_account")
+
+@router.get("/admin/requests")
+def requests(status: Status | None = None, user: User = Depends(super_admin), db: DB = Depends(db_dep)):
+    q = select(AccountRequest).order_by(AccountRequest.created_at.desc())
+    if status:
+        q = q.where(AccountRequest.status == status)
+    return [request_view(r) for r in db.scalars(q)]
+
+def pending(db, id):
+    r = db.scalar(select(AccountRequest).where(AccountRequest.id == id).with_for_update())
+    if not r:
+        fail(404, "Permintaan tidak ditemukan.")
+    if r.status != "pending":
+        fail(409, "Permintaan sudah diproses.")
+    return r
+
+@router.post("/admin/requests/{id}/approve")
+def approve(id: str, request: Request, user: User = Depends(super_admin), db: DB = Depends(db_dep)):
+    r = pending(db, id)
+    owner = db.scalar(select(User).where(User.id == r.requester_id).with_for_update())
+    if (owner.role != "account_admin" and not (owner.role == "super_admin" and r.kind == "add_account")) or (r.kind == "add_account" and not owner.active):
+        fail(409, "Pemilik akun tidak memenuhi syarat.")
+    try:
+        cred = request.app.state.box.open(r.credential_ciphertext, purpose="request", account_id=r.id)
+        if cred["email"] != r.login_email:
+            raise SecretError("request mismatch")
+    except (SecretError, KeyError, TypeError):
+        fail(422, "Kredensial permintaan tidak dapat diverifikasi.")
+    aid = uid()
+    try:
+        identity, cookie, ciphertext = verify(request, aid, r.login_email, cred["password"])
+    except HTTPException:
+        audit(db, user.id, "request_approve", "failed", request=r.id)
+        db.commit()
+        raise
+    if db.scalar(select(User.id).where(User.email == r.login_email, User.id != owner.id)) or db.scalar(select(EasyBossAccount.id).where((EasyBossAccount.upstream_id == identity.upstream_id) |
+                                                  (EasyBossAccount.login_email == r.login_email))):
+        fail(409, "Identitas EasyBoss sudah terdaftar.")
+    a = EasyBossAccount(id=aid, owner_id=owner.id, alias=r.account_label, upstream_id=identity.upstream_id,
+                       login_email=r.login_email, credential_ciphertext=ciphertext, state="active")
+    db.add(a)
+    db.flush()
+    persist_session(db, a, cookie)
+    owner.active = True
+    r.status, r.reviewer_id, r.reviewed_at, r.account_id, r.credential_ciphertext = "approved", user.id, now(), aid, None
+    audit(db, user.id, "request_approve", "approved", account=aid, request=r.id)
+    db.commit()
+    return request_view(r)
+
+@router.post("/admin/requests/{id}/reject")
+def reject(id: str, payload: Reject = Reject(), user: User = Depends(super_admin), db: DB = Depends(db_dep)):
+    r = pending(db, id)
+    r.status, r.reviewer_id, r.reviewed_at, r.credential_ciphertext = "rejected", user.id, now(), None
+    r.rejection_reason = payload.reason
+    audit(db, user.id, "request_reject", "rejected", request=r.id)
+    db.commit()
+    return request_view(r)
+
+@router.get("/admin/users")
+def users(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
+    return [user_view(u) for u in db.scalars(select(User))]
+
+@router.get("/admin/accounts")
+def accounts(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
+    return [account_view(a) for a in db.scalars(select(EasyBossAccount))]
+
+@router.patch("/admin/accounts/{id}")
+def account_patch(id: str, payload: AccountPatch, user: User = Depends(super_admin), db: DB = Depends(db_dep)):
+    a = db.scalar(select(EasyBossAccount).where(EasyBossAccount.id == id).with_for_update())
+    if not a:
+        fail(404, "Akun tidak ditemukan.")
+    if payload.active is True and a.state != "active":
+        if a.state != "revoked" or not a.upstream_id or not a.cookie_ciphertext:
+            fail(409, "Akun harus diverifikasi ulang sebelum diaktifkan.")
+        a.state = "active"
+    if payload.active is False:
+        a.state = "revoked"
+    for field in ("read_enabled", "write_enabled"):
+        value = getattr(payload, field)
+        if value is not None:
+            setattr(a, field, value)
+    audit(db, user.id, "account_update", account=a.id)
+    db.commit()
+    return account_view(a)
+
+@router.get("/admin/audit-logs")
+def logs(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
+    return [{"id": a.id, "actor_id": a.actor_id, "account_id": a.account_id, "request_id": a.request_id,
+             "operation": a.operation, "outcome": a.outcome, "created_at": a.created_at}
+            for a in db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()))]
+
+def grant_accounts(db, actor, grants):
+    ids = set(grants.easyboss_account_ids)
+    rows = list(db.scalars(select(EasyBossAccount).where(EasyBossAccount.id.in_(ids))))
+    if len(rows) != len(ids) or any(a.state != "active" or (actor.role != "super_admin" and a.owner_id != actor.id) for a in rows):
+        fail(403, "Akun EasyBoss di luar kewenangan.")
+    return rows
+
+def set_grants(db, staff, grants, rows):
+    db.execute(delete(StaffScope).where(StaffScope.user_id == staff.id))
+    db.execute(delete(StaffPermission).where(StaffPermission.user_id == staff.id))
+    for a in rows:
+        db.add(StaffScope(user_id=staff.id, account_id=a.id, store_ids=grants.store_ids, menus=grants.permissions))
+        # Foundation read policy must not expose account-wide reads to store-restricted users.
+        if grants.store_ids is None and any("read" in v for v in grants.permissions.values()):
+            db.add(StaffPermission(user_id=staff.id, account_id=a.id, permission="read"))
+
+def staff_view(db, u):
+    return {**user_view(u), "grants": [{"easyboss_account_id": s.account_id, "store_ids": s.store_ids, "permissions": s.menus}
+                                     for s in db.scalars(select(StaffScope).where(StaffScope.user_id == u.id))]}
+
+def staff_target(db, actor, id):
+    u = db.scalar(select(User).where(User.id == id, User.role == "staff").with_for_update())
+    if not u or (actor.role != "super_admin" and u.staff_owner_id != actor.id):
+        fail(404, "Staf tidak ditemukan.")
+    if actor.role != "super_admin" and db.scalar(select(StaffScope.user_id).join(EasyBossAccount, EasyBossAccount.id == StaffScope.account_id)
+        .where(StaffScope.user_id == u.id, EasyBossAccount.owner_id != actor.id)):
+        fail(403, "Staf di luar kewenangan.")
+    return u
+
+@router.get("/staff")
+def staff_list(actor: User = Depends(manager), db: DB = Depends(db_dep)):
+    q = select(User).where(User.role == "staff")
+    if actor.role != "super_admin":
+        q = q.where(User.staff_owner_id == actor.id)
+    return [staff_view(db, u) for u in db.scalars(q) if actor.role == "super_admin" or not db.scalar(
+        select(StaffScope.user_id).join(EasyBossAccount, EasyBossAccount.id == StaffScope.account_id)
+        .where(StaffScope.user_id == u.id, EasyBossAccount.owner_id != actor.id))]
+
+@router.post("/staff", status_code=201)
+def staff_create(payload: StaffCreate, actor: User = Depends(manager), db: DB = Depends(db_dep)):
+    rows = grant_accounts(db, actor, payload)
+    if (db.scalar(select(User.id).where(User.email == payload.email))
+        or db.scalar(select(EasyBossAccount.id).where(EasyBossAccount.login_email == payload.email))
+        or db.scalar(select(AccountRequest.id).where(AccountRequest.login_email == payload.email, AccountRequest.status == "pending"))):
+        fail(409, "Email sudah digunakan.")
+    owners = {a.owner_id for a in rows}
+    staff = User(email=payload.email, full_name=payload.full_name, role="staff", active=True,
+                 password_hash=password_hash(payload.password.get_secret_value()), staff_owner_id=next(iter(owners)) if len(owners) == 1 else None)
+    db.add(staff)
+    db.flush()
+    set_grants(db, staff, payload, rows)
+    audit(db, actor.id, "staff_create")
+    db.commit()
+    return staff_view(db, staff)
+
+@router.get("/staff/{id}")
+def staff_get(id: str, actor: User = Depends(manager), db: DB = Depends(db_dep)):
+    return staff_view(db, staff_target(db, actor, id))
+
+def revoke(db, user):
+    db.execute(delete(DashboardSession).where(DashboardSession.user_id == user.id))
+
+@router.patch("/staff/{id}")
+def staff_patch(id: str, payload: StaffPatch, actor: User = Depends(manager), db: DB = Depends(db_dep)):
+    staff = staff_target(db, actor, id)
+    if payload.grants:
+        rows = grant_accounts(db, actor, payload.grants)
+        set_grants(db, staff, payload.grants, rows)
+        owners = {a.owner_id for a in rows}
+        staff.staff_owner_id = next(iter(owners)) if len(owners) == 1 else None
+    if payload.full_name is not None:
+        staff.full_name = payload.full_name
+    if payload.active is not None:
+        if payload.active and not staff.password_hash:
+            fail(409, "Reset password staf sebelum mengaktifkan kembali.")
+        staff.active = payload.active
+        if not staff.active:
+            revoke(db, staff)
+    audit(db, actor.id, "staff_update")
+    db.commit()
+    return staff_view(db, staff)
+
+@router.delete("/staff/{id}")
+def staff_delete(id: str, actor: User = Depends(manager), db: DB = Depends(db_dep)):
+    staff = staff_target(db, actor, id)
+    staff.active = False
+    staff.password_hash = None
+    revoke(db, staff)
+    db.execute(delete(StaffScope).where(StaffScope.user_id == staff.id))
+    db.execute(delete(StaffPermission).where(StaffPermission.user_id == staff.id))
+    audit(db, actor.id, "staff_delete")
+    db.commit()
+    return {"ok": True}
+
+@router.post("/staff/{id}/reset-password")
+def staff_reset(id: str, payload: Reset, actor: User = Depends(manager), db: DB = Depends(db_dep)):
+    staff = staff_target(db, actor, id)
+    staff.password_hash = password_hash(payload.password.get_secret_value())
+    revoke(db, staff)
+    audit(db, actor.id, "staff_reset")
+    db.commit()
+    return {"ok": True}
+
+def install(app):
+    app.include_router(router)
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        # Pydantic's normal 422 echoes input, potentially including passwords.
+        return JSONResponse(status_code=422, content={"detail": "Data permintaan tidak valid."})
+    @app.middleware("http")
+    async def dashboard_security(request, call_next):
+        if request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = request.headers.get("origin")
+            if request.headers.get("sec-fetch-site") == "cross-site" or (origin and origin != os.getenv("SELLER_BASE_URL", "https://seller.ampelkuning.com")):
+                return JSONResponse(status_code=403, content={"detail": "Origin tidak diizinkan."})
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response

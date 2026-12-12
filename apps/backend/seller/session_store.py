@@ -44,6 +44,7 @@ class SessionStore:
                 if session is None:
                     session = Session(account_id=account_id, cookie_ciphertext=encrypted)
                     db.add(session)
+                account.cookie_ciphertext = encrypted
                 session.cookie_ciphertext = encrypted
                 session.verified_at = now()
                 if identity.source == "form":
@@ -51,12 +52,14 @@ class SessionStore:
                 outcome = "verified"
             except (IdentityMismatch, SecretError) as exc:
                 account.state = "quarantined"
+                account.cookie_ciphertext = None
                 if session:
                     db.delete(session)
                 failure = exc
                 outcome = "quarantined"
             except SessionExpired as exc:
                 account.state = "expired"
+                account.cookie_ciphertext = None
                 if session:
                     db.delete(session)
                 failure = exc

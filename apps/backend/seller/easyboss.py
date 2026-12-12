@@ -155,6 +155,8 @@ class SessionBroker:
                 cookies = self._form.authenticate(cred["email"], cred["password"])
             except FormUnavailable:
                 raise FormUnavailable("reviewed login form contract unavailable") from None
+            except BrokerError:
+                raise
             except Exception:
                 raise BrokerError("form authentication failed") from None
             identity = self._identity(context, cookies, "form")
