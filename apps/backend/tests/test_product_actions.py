@@ -406,3 +406,58 @@ def test_exact_numeric_ids_and_null_skus():
     assert p.sku_snapshot(a)[str(large+4)]=={"item_sku_id":str(large+3),"price":100,"stock":8}
     assert b["skus"] is None
     assert p.detail_view({"result":"success","itemDetail":{"productId":large+1}},"tiktok",str(large+1),[])["productId"]==str(large+1)
+
+
+def test_stage3_staff_product_context(product_mock):
+    from seller.models import AuditLog
+    e, session, state = product_mock
+    staff, admin = session("staff"), session("super")
+    args = {"platform":"shopee","price":135}
+    assert post(staff,**args).status_code == 403
+    with DB(e.db) as d:
+        assert d.query(ProductWriteIntent).count() == 0
+        d.get(StaffScope,("staff","A")).menus={"products":["read","write"]}
+        d.commit()
+    assert admin.patch("/api/admin/accounts/A",json={"write_enabled":False}).status_code == 200
+    assert post(staff,**args).status_code == 403
+    assert admin.patch("/api/admin/accounts/A",json={"write_enabled":True}).status_code == 200
+    assert post(staff,**args,store_id="B").status_code == 403
+    dry=preview(staff,**args)
+    assert post(staff,**args,dry_run=False,confirm=True).status_code == 403
+    assert not state["saves"]
+    assert real(staff,dry,**args)["applied"]
+    assert len(state["saves"]) == 1
+    history=staff.get("/api/activity/changes").json()
+    assert history["total"] == 1
+    assert history["items"][0]["before"] == {"SKU":100}
+    assert history["items"][0]["after"] == {"SKU":135}
+    with DB(e.db) as d:
+        rows=d.query(AuditLog).filter_by(operation="product_price",outcome="started").all()
+        assert len(rows)==1 and rows[0].channel=="dashboard" and rows[0].target_id=="PLATFORM"
+        assert dry["intent_token"] not in str(rows[0].detail)
+
+
+def test_stage3_mcp_product_channel(product_mock):
+    from seller.models import AuditLog
+    e, session, state = product_mock
+    _,tokens=login(e.client)
+    tok=tokens["access_token"]
+    args={**TARGET,"platform":"shopee","price":135}
+    dry=call(e.client,tok,PRODUCT_WRITE,args)["structuredContent"]
+    result=call(e.client,tok,PRODUCT_WRITE,{**args,"dry_run":False,"confirm":True,"intent_token":dry["intent_token"]})
+    assert result["structuredContent"]["applied"]
+    with DB(e.db) as d:
+        rows=d.query(AuditLog).filter(AuditLog.operation.in_([PRODUCT_WRITE,"product_price"])).all()
+        assert {r.operation for r in rows}=={PRODUCT_WRITE,"product_price"}
+        assert all(r.channel=="mcp" and dry["intent_token"] not in str(r.detail) for r in rows)
+
+
+def test_stage3_exact_mcp_directory():
+    assert {t["name"] for t in directory(SCOPE)} == {
+        "easyboss_product_get_detail","easyboss_product_update_price_stock",
+        "easyboss_order_get_shipping_options","easyboss_order_arrange_shipment","easyboss_order_get_shipping_label",
+        "easyboss_list_accounts","easyboss_account_status","easyboss_catalog_search","easyboss_catalog_get",
+        "easyboss_list_stores","easyboss_list_orders","easyboss_get_order_detail","easyboss_list_products",
+        "easyboss_get_product_detail","easyboss_list_collect_box","easyboss_get_reports","easyboss_readonly_xhr_query",
+    }
+    assert len(directory(LEGACY_SCOPE)) == 15
