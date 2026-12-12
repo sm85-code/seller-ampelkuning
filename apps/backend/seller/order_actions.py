@@ -1,10 +1,11 @@
 """Stage 2A: account-bound, single-order, fail-closed shipping operations.
 
-The only write contract proven by the previous adapter is arrangeOpOrderPackages
-for TikTok/Lazada waitProcess. shipPackages is a different (dispatch) action and
-is deliberately NOT exposed. No generic caller-controlled URL or payload.
+Verified shipping contracts only. Dispatch (shipPackages) is not exposed.
+No generic caller-controlled URL or payload.
 """
 import base64
+from hashlib import sha256
+from seller.shipping_contract import OPTIONS, SAVE, PROVIDERS, ShippingInputError, form_fields, shipping_plan, shopee_options, validate_arranged, issue_intent, verify_intent
 import json
 import re
 import time
@@ -27,6 +28,7 @@ ORDER_SEARCH = "/api/order/package/searchOrderPackageList"
 ARRANGE = "/api/order/package/arrangeOpOrderPackages"
 LABEL = "/api/order/waybill/getPackageIdAndWaybillPdfBase64Map"
 LABEL_STATES = {
+    "shopee": {"SHIPPED", "TO_CONFIRM_RECEIVE", "COMPLETED"},
     "tiktok": {"AWAITING_COLLECTION", "IN_TRANSIT", "DELIVERED", "COMPLETED"},
     "lazada": {"packed", "ready_to_ship", "shipped", "delivered"},
 }
@@ -48,9 +50,13 @@ class OrderTarget(Args):
 class ArrangeOrder(OrderTarget):
     dry_run: bool = True
     confirm: bool = False
-    # Only the verified platform-default contract is supported. Do not guess
-    # an extInfoMap for pickup/drop-off or a marketplace-specific carrier.
-    method: Literal["platform_default"] = "platform_default"
+    method: Literal["platform_default", "pickUp", "dropOff"] = "platform_default"
+    pickup_time_id: str | None = Field(None, min_length=1, max_length=100, description="ID slot pickup dari opsi Shopee.")
+    address_id: str | None = Field(None, min_length=1, max_length=100, description="ID alamat pickup dari opsi Shopee.")
+    slug: str | None = Field(None, min_length=1, max_length=100, description="Slug drop-off dari opsi Shopee.")
+    branch_id: str | None = Field(None, min_length=1, max_length=100, description="ID cabang drop-off dari opsi Shopee.")
+    tracking_no: str | None = Field(None, min_length=1, max_length=100, description="Nomor resi Shopee non-integrated.")
+    intent_token: str | None = Field(None, max_length=4096, description="Token dari dry run dengan parameter yang sama; wajib untuk eksekusi nyata.")
 
 def check_access(db, actor_id, target, write):
     user = db.get(User, actor_id, populate_existing=True)
@@ -74,18 +80,25 @@ def check_access(db, actor_id, target, write):
     db.rollback()  # no transaction or row lock during upstream waits
     return context, ciphertext
 
-def binding(key, order_id, package_id=None, tab="all"):
+def binding(key, order_id, package_id=None, tab="all", params=None):
     if key == "search" and tab in ("all", "waitProcess") and re.fullmatch(ID_PATTERN, order_id):
         return ORDER_SEARCH, {"pageSize": "5", "page": "1", "appPackageTab": tab, "platformOrderSns": order_id}
     if package_id and re.fullmatch(ID_PATTERN, package_id):
         if key == "arrange":
-            return ARRANGE, {"opOrderPackageIds[0]": package_id, "opOrderPackageIdAndExtInfoMap": ""}
+            return ARRANGE, {"opOrderPackageIds[0]": package_id, "opOrderPackageIdAndExtInfoMap": "", **(params or {})}
+        if key == "options":
+            return OPTIONS, {"opOrderPackageIds[0]": package_id}
+        if key == "save":
+            return SAVE, params
+        if key == "providers":
+            return PROVIDERS, params
         if key == "label":
             return LABEL, {"opOrderPackageIds[0]": package_id, "type": "requestPrintWaybill"}
     raise Denied("Binding pesanan tidak diizinkan")
 
-def xhr(broker, cookies, key, order_id, package_id=None, tab="all"):
-    path, data = binding(key, order_id, package_id, tab)
+def xhr(broker, cookies, key, order_id, package_id=None, tab="all", params=None):
+    path, data = binding(key, order_id, package_id, tab, params)
+    data = form_fields(data)
     stop = time.monotonic() + 25
     try:
         with httpx.Client(cookies=broker._jar(cookies), transport=broker._transport,
@@ -107,7 +120,12 @@ def xhr(broker, cookies, key, order_id, package_id=None, tab="all"):
         raise
     except Exception:
         raise BrokerError("Permintaan EasyBoss gagal") from None
-    if not isinstance(result, dict) or (result.get("result") is not True and result.get("result") != "success"):
+    if not isinstance(result, dict):
+        raise BrokerError("EasyBoss menolak permintaan")
+    if key == "save":
+        if result.get("errorMap") not in ({}, []) or result.get("result", "success") not in ("success", True):
+            raise BrokerError("Penyimpanan metode tidak terverifikasi")
+    elif result.get("result") is not True and result.get("result") != "success":
         raise BrokerError("EasyBoss menolak permintaan")
     return result
 
@@ -189,10 +207,22 @@ def execute(db, broker, user, action: Action, target):
                         raise Denied("Paket berubah")
                 except Denied:
                     details["supported_methods"] = []
+            if action == "options" and details["supported_methods"]:
+                platform = info.get("platform")
+                if platform == "shopee":
+                    options = shopee_options(xhr(broker, cookies, "options", target.order_id, pid), pid)
+                    details.update(options.public(cookies))
+                elif platform == "tiktok":
+                    details.update(supported_methods=["platform_default", "pickUp", "dropOff"], pickup_dropoff_selection_available=True)
             if action == "arrange":
                 if not details["supported_methods"]:
                     raise Denied("Kontrak pengiriman belum tersedia atau pesanan tidak memenuhi syarat")
+                def read_contract(key, params=None):
+                    return xhr(broker, cookies, key, target.order_id, pid, params=params)
+                save, arrange = shipping_plan(row, info, pid, target, read_contract)
+                plan = [save, arrange, sha256(ciphertext.encode()).hexdigest()]
                 if not target.dry_run:
+                    verify_intent(broker._box, actor_id, target, pid, plan)
                     # Reserve across REST/MCP processes as well as broker threads.
                     # A committed unique key prevents duplicate non-idempotent calls;
                     # the transaction ends before identity recheck and upstream HTTP.
@@ -209,15 +239,17 @@ def execute(db, broker, user, action: Action, target):
                         raise Denied("Sesi berubah")
                     outcome = "unknown"
                     sent = True
-                    result = xhr(broker, cookies, "arrange", target.order_id, pid)
-                    if (result.get("errorMap") or result.get("error") or result.get("failedCount") not in (None, 0, "0")
-                        or not isinstance(result.get("successOpOrderPackageIds"), list)
-                        or [str(x) for x in result["successOpOrderPackageIds"]] != [pid]):
-                        raise BrokerError("Hasil proses tidak terverifikasi; periksa status sebelum mengulang")
+                    if save is not None:
+                        xhr(broker, cookies, "save", target.order_id, pid, params=save)
+                        if check_access(db, actor_id, target, True) != (context, ciphertext):
+                            raise Denied("Sesi berubah setelah penyimpanan metode")
+                    result = xhr(broker, cookies, "arrange", target.order_id, pid, params=arrange)
+                    validate_arranged(result, pid)
                     outcome = "ok"
                     details["arranged"] = True
                 else:
-                    details.update(dry_run=True, arranged=False)
+                    details.update(dry_run=True, arranged=False, method=target.method,
+                                   intent_token=issue_intent(broker._box, actor_id, target, pid, plan))
             elif action == "label":
                 if not details["label_available"]:
                     raise Denied("Resi belum tersedia")

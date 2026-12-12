@@ -14,6 +14,7 @@ from seller.easyboss import BrokerError, Denied
 from seller.mcp_oauth import router, principal, ISSUER, SCOPE, bounded_body, error
 from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CATALOG, metadata, resolve
 from seller.mcp_read import run_account, list_accounts
+from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, OrderNotFound, execute
 
 class Account(Args):
@@ -45,7 +46,7 @@ WRITE_TOOL = "easyboss_order_arrange_shipment"
 
 TOOLS = {
     "easyboss_order_get_shipping_options": (OrderTarget, "Pratinjau kurir dan metode yang terverifikasi untuk satu pesanan. order_id = platformOrderSn (bukan opOrderPackageId), store_id = shopId, keduanya string dari easyboss_list_orders."),
-    WRITE_TOOL: (ArrangeOrder, "Proses satu pesanan TikTok/Lazada dengan metode default platform. Dry run default; eksekusi memerlukan confirm=true dan dry_run=false. Jangan ulangi jika hasil tidak pasti."),
+    WRITE_TOOL: (ArrangeOrder, "Proses satu pesanan Shopee/TikTok/Lazada. Pilih metode dan parameter dari opsi; dry run default menghasilkan intent_token. Eksekusi memerlukan token yang sama, confirm=true dan dry_run=false. Jangan ulangi jika hasil tidak pasti."),
     "easyboss_order_get_shipping_label": (OrderTarget, "Ambil PDF resmi resi pesanan yang memenuhi syarat, tanpa mengubah status."),
     "easyboss_list_accounts":(Empty,"Daftar akun aktif, tanpa kredensial"),
     "easyboss_account_status":(Account,"Verifikasi kesehatan sesi satu akun"),
@@ -113,7 +114,7 @@ def invoke(db,broker,user,name,arguments,scope):
             raise Denied("Akses telah dicabut")
         outcome="ok"
         return {"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False,allow_nan=False)}],"structuredContent":value}
-    except OrderNotFound as e:
+    except (OrderNotFound, ShippingInputError) as e:
         return {"isError":True,"content":[{"type":"text","text":str(e)}]}
     except ValidationError as e:
         # Field names only; never echo caller-supplied values.

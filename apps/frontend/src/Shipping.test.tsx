@@ -12,7 +12,7 @@ beforeEach(()=>{
   if(input.startsWith('/api/dashboard/orders/'))return json({order:row})
   if(input.startsWith('/api/dashboard/orders?'))return json({orders:[row],complete:true,total:1})
   if(input.endsWith('/options'))return json({courier:'JNE',collection_method:'dropoff',supported_methods:['platform_default'],label_available:true})
-  if(input.endsWith('/arrange'))return json({arranged:true})
+  if(input.endsWith('/arrange'))return json(body?.dry_run?{dry_run:true,intent_token:'synthetic-intent'}:{arranged:true})
   if(input==='/api/admin/accounts')return json([account])
   return json([])
  }))
@@ -30,7 +30,7 @@ describe('Stage 2A shipping',()=>{
   fireEvent.click(within(modal).getByRole('button',{name:'Konfirmasi proses'}))
   expect(calls.some(c=>c.path.endsWith('/arrange'))).toBe(false)
   fireEvent.click(within(modal).getByRole('button',{name:'Konfirmasi proses'}))
-  await waitFor(()=>expect(calls.find(c=>c.path.endsWith('/arrange'))?.body).toEqual({account_id:'A',order_id:'ORDER-A',store_id:'A',dry_run:false,confirm:true,method:'platform_default'}))
+  await waitFor(()=>expect(calls.find(c=>c.path.endsWith('/arrange')&&c.body?.dry_run===false)?.body).toEqual({account_id:'A',order_id:'ORDER-A',store_id:'A',dry_run:false,confirm:true,method:'platform_default',intent_token:'synthetic-intent'}))
   confirm.mockRestore()
  })
  it('keeps write disabled in read-only mode',async()=>{
