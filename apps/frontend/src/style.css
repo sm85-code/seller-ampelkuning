@@ -23,3 +23,6 @@ label{display:flex;flex-direction:column;gap:6px;color:var(--text);font-size:12p
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 .activity-card{border-left:3px solid var(--line);position:relative}.activity-card>div:first-child strong{color:var(--accent);font-size:13px}.sku-card{background:var(--panel)}.sku-card>div:first-child{background:var(--surface);border-radius:8px;padding:10px}.sku-card>div:first-child strong{font-size:14px}
+
+/* Keep long chip lists inside the viewport instead of expanding the grid. */
+.order-filter-chips{grid-template-columns:minmax(0,1fr)}.chip-group,.chip-scroll{min-width:0;max-width:100%}
