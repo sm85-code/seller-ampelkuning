@@ -118,7 +118,7 @@ def xhr(broker,cookies,key,arguments,shop_ids=()):
 def account_status(db,a):
     s=db.get(Session,a.id)
     return {"id":a.id,"label":a.alias,"state":a.state,"session_status":"available" if s and not (s.expires_at and expired(s)) else "unavailable",
-            "read_enabled":a.read_enabled,"write_enabled":False,"configured_write_enabled":a.write_enabled}
+            "read_enabled":a.read_enabled,"write_enabled":a.write_enabled,"configured_write_enabled":a.write_enabled}
 
 def list_accounts(db):
     return [account_status(db,a) for a in db.scalars(select(EasyBossAccount).where(EasyBossAccount.state=="active").order_by(EasyBossAccount.id))]

@@ -20,6 +20,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      TZ: UTC
       STAGE1A_TEST_DATABASE_URL: postgresql+psycopg://testuser:synthetic-ci-only@localhost:5432/stage1b_test
     defaults:
       run:

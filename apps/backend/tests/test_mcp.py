@@ -70,11 +70,23 @@ def mcp_env(db,monkeypatch):
             return httpx.Response(200,json={"result":False,"password":"synthetic-A"})
         if path==CATALOG["stores"].path:
             return httpx.Response(200,json={"result":"success","shopList":[{"shopId":a,"shopName":"Store "+a,"password":"hidden","accessToken":"hidden","status":"sid=synthetic-"+a}],"total":1})
+        if path=="/api/order/package/arrangeOpOrderPackages":
+            assert parse_qs(req.content.decode(),keep_blank_values=True)=={"opOrderPackageIds[0]":[a],"opOrderPackageIdAndExtInfoMap":[""]}
+            if mode.get("write_gate"):
+                mode["write_entered"].set()
+                assert mode["write_gate"].wait(10)
+            return httpx.Response(200,json={"result":"success","successOpOrderPackageIds": [] if mode.get("write_fail") else [a]})
+        if path=="/api/order/waybill/getPackageIdAndWaybillPdfBase64Map":
+            assert parse_qs(req.content.decode())=={"opOrderPackageIds[0]":[a],"type":["requestPrintWaybill"]}
+            return httpx.Response(200,json={"result":"success","opPackageIdAndWaybillPdfDataBase64Map":{a:base64.b64encode(b"%PDF-1.4\n").decode()}})
         if path==CATALOG["orders"].path:
             if mode.get("gate"):
                 mode["entered"].set()
                 assert mode["gate"].wait(15)
             orders=[{"opOrderPackageId":a,"shopId":a,"orderInfo":{"platformOrderSn":"ORDER-"+a,"orderAmount":123,"email":"private@example.invalid"},"cookie":"synthetic-"+a}]
+            if mode.get("stage2a"):
+                orders[0].update(isSplit=0, logisticsName="JNE", packageCollectionMethod="dropoff")
+                orders[0]["orderInfo"].update(platform="tiktok",shopId=a,platformOrderStatus="AWAITING_COLLECTION")
             if mode["error"]=="bad-order":
                 del orders[0]["shopId"]
             return httpx.Response(200,json={"result":"success","packageList":orders,"total":1})
@@ -241,9 +253,9 @@ def test_tools_and_isolation(mcp_env):
     _,value=login(c)
     token=value["access_token"]
     items=rpc(c,token,"tools/list").json()["result"]["tools"]
-    assert {x["name"] for x in items}==set(TOOLS) and all(x["annotations"]["readOnlyHint"] for x in items)
+    assert {x["name"] for x in items}==set(TOOLS) and all(x["annotations"]["readOnlyHint"] == (x["name"]!="easyboss_order_arrange_shipment") for x in items)
     data=call(c,token,"easyboss_list_accounts",{})["structuredContent"]
-    assert [a["id"] for a in data["accounts"]]==["A","B"] and all(not a["write_enabled"] for a in data["accounts"])
+    assert [a["id"] for a in data["accounts"]]==["A","B"] and all(a["write_enabled"] for a in data["accounts"])
     assert call(c,token,"easyboss_catalog_search",{"query":"product"})["structuredContent"]["total"]==3
     assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"stores"})["structuredContent"]["method"]=="POST"
     for a in ("A","B"):

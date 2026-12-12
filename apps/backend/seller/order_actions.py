@@ -1,0 +1,224 @@
+"""Stage 2A: account-bound, single-order, fail-closed shipping operations.
+
+The only write contract proven by the previous adapter is arrangeOpOrderPackages
+for TikTok/Lazada waitProcess. shipPackages is a different (dispatch) action and
+is deliberately NOT exposed. No generic caller-controlled URL or payload.
+"""
+import base64
+import json
+import re
+import time
+from types import SimpleNamespace
+from typing import Literal
+import httpx
+from pydantic import Field
+from seller.auth import audit
+from seller.crypto import SecretError
+from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired, ORIGIN
+from seller.mcp_catalog import Args
+from seller.mcp_oauth import expired
+from seller.mcp_read import safe_value
+from seller.models import EasyBossAccount, Session, StaffScope, User
+from seller.policy import may_read_account, may_write_account
+
+ID_PATTERN = r"^[A-Za-z0-9_-]+$"
+ORDER_SEARCH = "/api/order/package/searchOrderPackageList"
+ARRANGE = "/api/order/package/arrangeOpOrderPackages"
+LABEL = "/api/order/waybill/getPackageIdAndWaybillPdfBase64Map"
+LABEL_STATES = {
+    "tiktok": {"AWAITING_COLLECTION", "IN_TRANSIT", "DELIVERED", "COMPLETED"},
+    "lazada": {"packed", "ready_to_ship", "shipped", "delivered"},
+}
+Action = Literal["options", "arrange", "label"]
+class OrderTarget(Args):
+    account_id: str = Field(min_length=1, max_length=36, pattern=ID_PATTERN)
+    order_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN)
+    store_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN)
+
+class ArrangeOrder(OrderTarget):
+    dry_run: bool = True
+    confirm: bool = False
+    # Only the verified platform-default contract is supported. Do not guess
+    # an extInfoMap for pickup/drop-off or a marketplace-specific carrier.
+    method: Literal["platform_default"] = "platform_default"
+
+def check_access(db, actor_id, target, write):
+    user = db.get(User, actor_id, populate_existing=True)
+    a = db.get(EasyBossAccount, target.account_id, populate_existing=True)
+    if not user or not a or not a.upstream_id:
+        raise Denied("Akun tidak tersedia")
+    grants = []
+    if user.role == "staff":
+        scope = db.get(StaffScope, (user.id, a.id), populate_existing=True)
+        if not scope or (scope.store_ids is not None and target.store_id not in scope.store_ids):
+            raise Denied("Toko di luar izin")
+        grants = [SimpleNamespace(user_id=user.id, account_id=a.id, permission=p)
+                  for p in scope.menus.get("orders", [])]
+    if not may_read_account(user, a, grants) or (write and not may_write_account(user, a, grants)):
+        raise Denied("Izin pesanan ditolak")
+    s = db.get(Session, a.id, populate_existing=True)
+    if not s or (s.expires_at and expired(s)):
+        raise SessionExpired("Sesi tidak tersedia")
+    context = AccountContext(a.id, a.login_email, a.upstream_id)
+    ciphertext = s.cookie_ciphertext
+    db.rollback()  # no transaction or row lock during upstream waits
+    return context, ciphertext
+
+def binding(key, order_id, package_id=None, tab="all"):
+    if key == "search" and tab in ("all", "waitProcess") and re.fullmatch(ID_PATTERN, order_id):
+        return ORDER_SEARCH, {"pageSize": "5", "page": "1", "appPackageTab": tab, "platformOrderSns": order_id}
+    if package_id and re.fullmatch(ID_PATTERN, package_id):
+        if key == "arrange":
+            return ARRANGE, {"opOrderPackageIds[0]": package_id, "opOrderPackageIdAndExtInfoMap": ""}
+        if key == "label":
+            return LABEL, {"opOrderPackageIds[0]": package_id, "type": "requestPrintWaybill"}
+    raise Denied("Binding pesanan tidak diizinkan")
+
+def xhr(broker, cookies, key, order_id, package_id=None, tab="all"):
+    path, data = binding(key, order_id, package_id, tab)
+    stop = time.monotonic() + 25
+    try:
+        with httpx.Client(cookies=broker._jar(cookies), transport=broker._transport,
+                          trust_env=False, follow_redirects=False, timeout=10) as client:
+            with client.stream("POST", ORIGIN + path, data=data, headers={
+                "Accept": "application/json", "X-Requested-With": "XMLHttpRequest",
+                "User-Agent": "Mozilla/5.0"}) as res:
+                if res.status_code in (401, 403):
+                    raise SessionExpired("Sesi ditolak")
+                if res.status_code != 200 or "application/json" not in res.headers.get("content-type", "").lower():
+                    raise BrokerError("Respons EasyBoss tidak valid")
+                raw = bytearray()
+                for chunk in res.iter_bytes():
+                    raw.extend(chunk)
+                    if len(raw) > (8_000_000 if key == "label" else 2_000_000) or time.monotonic() >= stop:
+                        raise BrokerError("Batas respons EasyBoss terlampaui")
+                result = json.loads(raw)
+    except BrokerError:
+        raise
+    except Exception:
+        raise BrokerError("Permintaan EasyBoss gagal") from None
+    if not isinstance(result, dict) or (result.get("result") is not True and result.get("result") != "success"):
+        raise BrokerError("EasyBoss menolak permintaan")
+    return result
+
+def exact_order(result, target):
+    items = result.get("packageList")
+    if type(result.get("total")) is not int or result["total"] != 1 or not isinstance(items, list) or len(items) != 1:
+        raise Denied("Pesanan tidak ditemukan atau ambigu")
+    row = items[0]
+    if not isinstance(row, dict) or not isinstance(row.get("orderInfo"), dict):
+        raise BrokerError("Skema pesanan berubah")
+    info = row["orderInfo"]
+    package_id = str(row.get("opOrderPackageId", ""))
+    if (info.get("platformOrderSn") != target.order_id or str(row.get("shopId")) != target.store_id
+        or (info.get("shopId") is not None and str(info["shopId"]) != target.store_id)
+        or not re.fullmatch(ID_PATTERN, package_id) or len(package_id) > 100 or row.get("opOrderPackageId") is None):
+        raise Denied("Identitas pesanan/toko tidak cocok")
+    return row, info, package_id
+
+def blocked(row, info):
+    return (row.get("isSplit") != 0 or any(row.get(k) for k in ("isOnHoldOrder", "isPendingStatus", "cancelOrder", "returnOrder"))
+            or str(row.get("isIsolation")) == "1" or info.get("gmtRefund") or info.get("opOrderReturns")
+            or str(info.get("appRefundStatus") or "0") != "0")
+
+def preview(row, info, package_id, target, cookies):
+    secrets = [c["value"] for c in cookies]
+    return {"order_id": target.order_id, "store_id": target.store_id, "package_id": package_id,
+            "platform": safe_value(info.get("platform"), secrets),
+            "courier": safe_value(row.get("logisticsName") or row.get("shippingMethodName") or row.get("logisticsProductName"), secrets),
+            "collection_method": safe_value(row.get("packageCollectionMethod"), secrets),
+            "supported_methods": ["platform_default"] if info.get("platform") in LABEL_STATES and not blocked(row, info) else [],
+            "pickup_dropoff_selection_available": False,
+            "label_available": label_allowed(row, info)}
+
+def label_allowed(row, info):
+    platform = info.get("platform")
+    return (platform in LABEL_STATES and not blocked(row, info)
+            and info.get("platformOrderStatus") in LABEL_STATES[platform]
+            and (platform != "lazada" or not row.get("platformPackageStatus") or row["platformPackageStatus"] in LABEL_STATES[platform]))
+
+def pdf_label(result, package_id):
+    labels = result.get("opPackageIdAndWaybillPdfDataBase64Map")
+    if result.get("errors") or not isinstance(labels, dict) or set(labels) != {package_id}:
+        raise BrokerError("Resi tidak tersedia")
+    value = labels[package_id]
+    try:
+        if not isinstance(value, str) or len(value) > 6_000_000 or not base64.b64decode(value, validate=True).startswith(b"%PDF-"):
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise BrokerError("PDF resi tidak valid") from None
+    return {"available": True, "pdf_base64": value}
+
+def execute(db, broker, user, action: Action, target):
+    actor_id = user.id
+    account_id = target.account_id if db.get(EasyBossAccount, target.account_id) else None
+    outcome = "denied"
+    operation = "order_" + action
+    if action == "arrange" and target.dry_run:
+        operation += "_dry_run"
+    try:
+        if action == "arrange" and not target.dry_run and not target.confirm:
+            raise Denied("Konfirmasi wajib")
+        check_access(db, actor_id, target, action == "arrange")
+        with broker._locked(target.account_id):
+            context, ciphertext = check_access(db, actor_id, target, action == "arrange")
+            cookies = broker._box.open(ciphertext, purpose="cookie", account_id=target.account_id)
+            broker._identity(context, cookies, "cookie")
+            tab = "waitProcess" if action == "arrange" else "all"
+            row, info, pid = exact_order(xhr(broker, cookies, "search", target.order_id, tab=tab), target)
+            details = preview(row, info, pid, target, cookies)
+            if action == "options" and details["supported_methods"]:
+                try:
+                    pending_row, pending_info, pending_pid = exact_order(
+                        xhr(broker, cookies, "search", target.order_id, tab="waitProcess"), target)
+                    if pending_pid != pid or pending_info.get("platform") != info.get("platform") or blocked(pending_row, pending_info):
+                        raise Denied("Paket berubah")
+                except Denied:
+                    details["supported_methods"] = []
+            if action == "arrange":
+                if not details["supported_methods"]:
+                    raise Denied("Kontrak pengiriman belum tersedia atau pesanan tidak memenuhi syarat")
+                if not target.dry_run:
+                    # Persist intent before the non-idempotent request; never auto retry.
+                    audit(db, actor_id, operation, "started", account=account_id, order_id=target.order_id)
+                    db.commit()
+                    if check_access(db, actor_id, target, True) != (context, ciphertext):
+                        raise Denied("Sesi berubah")
+                    outcome = "unknown"
+                    result = xhr(broker, cookies, "arrange", target.order_id, pid)
+                    if (result.get("errorMap") or result.get("error") or result.get("failedCount") not in (None, 0, "0")
+                        or not isinstance(result.get("successOpOrderPackageIds"), list)
+                        or [str(x) for x in result["successOpOrderPackageIds"]] != [pid]):
+                        raise BrokerError("Hasil proses tidak terverifikasi; periksa status sebelum mengulang")
+                    outcome = "ok"
+                    details["arranged"] = True
+                else:
+                    details.update(dry_run=True, arranged=False)
+            elif action == "label":
+                if not details["label_available"]:
+                    raise Denied("Resi belum tersedia")
+                if check_access(db, actor_id, target, False) != (context, ciphertext):
+                    raise Denied("Sesi berubah")
+                details.update(pdf_label(xhr(broker, cookies, "label", target.order_id, pid), pid))
+            if check_access(db, actor_id, target, action == "arrange") != (context, ciphertext):
+                raise Denied("Sesi berubah")
+            outcome = "ok"
+            return details
+    except (IdentityMismatch, SecretError):
+        db.rollback()
+        a = db.get(EasyBossAccount, account_id, with_for_update=True)
+        a.state = "quarantined"
+        a.cookie_ciphertext = None
+        session = db.get(Session, account_id)
+        if session:
+            db.delete(session)
+        raise Denied("Identitas akun tidak cocok") from None
+    except Denied:
+        raise
+    except BrokerError:
+        if outcome != "unknown":
+            outcome = "failed"
+        raise
+    finally:
+        audit(db, actor_id, operation, outcome, account=account_id, order_id=target.order_id)
+        db.commit()

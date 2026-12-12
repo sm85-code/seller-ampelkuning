@@ -20,7 +20,9 @@ from seller.policy import may_manage_mcp
 router = APIRouter()
 ISSUER = "https://easyboss-mcp.ampelkuning.com"
 RESOURCE = ISSUER + "/mcp"
-SCOPE = "easyboss:read"
+SCOPE = "easyboss:read_write"
+LEGACY_SCOPE = "easyboss:read"
+VALID_SCOPES = (SCOPE, LEGACY_SCOPE)
 MAX_CLIENTS = 1000
 MAX_FLOWS = 256
 MAX_ATTEMPTS = 10
@@ -82,20 +84,20 @@ async def register(request: Request, db: DB = Depends(db_dep)):
             or not CALLBACK.fullmatch(redirects[0]) or data.get("token_endpoint_auth_method","none")!="none"
             or data.get("response_types",["code"])!=["code"]
             or set(data.get("grant_types",["authorization_code","refresh_token"]))!={"authorization_code","refresh_token"}
-            or data.get("scope",SCOPE)!=SCOPE):
+            or data.get("scope",SCOPE) not in VALID_SCOPES):
             return error("invalid_client_metadata")
     except (ValueError, TypeError, KeyError, AttributeError):
         return error("invalid_client_metadata")
-    return await run_in_threadpool(save_client,db,redirects)
+    return await run_in_threadpool(save_client,db,redirects,data.get("scope",SCOPE))
 
-def save_client(db,redirects):
+def save_client(db,redirects,scope):
     if db.scalar(select(func.count()).select_from(Client))>=MAX_CLIENTS:
         return error("temporarily_unavailable",503)
     client = Client(redirect_uri=redirects[0],active=True)
     db.add(client)
     db.commit()
     return JSONResponse({"client_id":client.id,"redirect_uris":redirects,"token_endpoint_auth_method":"none",
-        "grant_types":["authorization_code","refresh_token"],"response_types":["code"],"scope":SCOPE},201)
+        "grant_types":["authorization_code","refresh_token"],"response_types":["code"],"scope":scope},201)
 
 @router.get("/oauth/authorize")
 def authorize(request: Request, db: DB = Depends(db_dep)):
@@ -103,7 +105,7 @@ def authorize(request: Request, db: DB = Depends(db_dep)):
     c = db.get(Client,p.get("client_id",""))
     if (len(request.query_params.multi_items())!=len(p) or not c or not c.active
         or p.get("redirect_uri")!=c.redirect_uri or p.get("resource")!=RESOURCE
-        or p.get("response_type")!="code" or p.get("scope",SCOPE)!=SCOPE
+        or p.get("response_type")!="code" or p.get("scope",SCOPE) not in VALID_SCOPES
         or p.get("code_challenge_method")!="S256" or not PKCE.fullmatch(p.get("code_challenge",""))
         or not 1<=len(p.get("state",""))<=1024):
         return error("invalid_request")
@@ -112,15 +114,19 @@ def authorize(request: Request, db: DB = Depends(db_dep)):
     if db.scalar(select(func.count()).select_from(Flow))>=MAX_FLOWS:
         return error("temporarily_unavailable",503)
     db.add(Flow(id=token_digest(flow),client_id=c.id,csrf_hash=token_digest(csrf),
-        challenge=p["code_challenge"],state=p["state"],expires_at=now()+timedelta(minutes=5)))
+        challenge=p["code_challenge"],state=p["state"],scope=p.get("scope",SCOPE),expires_at=now()+timedelta(minutes=5)))
     db.commit()
+    write_scope = p.get("scope",SCOPE)==SCOPE
+    explanation = ("Akses baca akun aktif dan aksi tulis pesanan terbatas jika diaktifkan per akun, dengan konfirmasi eksplisit."
+                   if write_scope else "Akses baca akun aktif; tidak ada akses tulis.")
+    consent_label = "Izinkan akses baca dan tulis terbatas" if write_scope else "Izinkan akses baca"
     response=HTMLResponse('<!doctype html><html lang="id"><meta charset="utf-8"><title>Persetujuan EasyBoss</title>'
-        '<h1>Hubungkan ChatGPT ke EasyBoss</h1><p>Hanya Super Admin. Akses baca akun aktif; tidak ada akses tulis.</p>'
+        f'<h1>Hubungkan ChatGPT ke EasyBoss</h1><p>Hanya Super Admin. {explanation}</p>'
         '<form method="post" action="/oauth/authorize">'
         f'<input type="hidden" name="flow" value="{html.escape(flow)}"><input type="hidden" name="csrf" value="{html.escape(csrf)}">'
         '<label>Email <input name="email" type="email" required maxlength="320"></label>'
         '<label>Kata sandi <input name="password" type="password" required maxlength="1024" autocomplete="current-password"></label>'
-        '<button type="submit">Izinkan akses baca</button></form></html>')
+        f'<button type="submit">{consent_label}</button></form></html>')
     response.set_cookie(COOKIE,csrf,secure=True,httponly=True,samesite="lax",max_age=300,path="/")
     return response
 
@@ -157,7 +163,7 @@ def approve(db,p,cookie):
         return error("access_denied",403)
     code=opaque()
     db.add(Token(client_id=c.id,owner_id=u.id,token_hash=token_digest(code),audience=RESOURCE,
-        scope=SCOPE,expires_at=now()+timedelta(seconds=60),kind="code",family=uid(),challenge=flow.challenge))
+        scope=flow.scope,expires_at=now()+timedelta(seconds=60),kind="code",family=uid(),challenge=flow.challenge))
     audit(db,u.id,"mcp_consent")
     location=c.redirect_uri+"?"+urlencode({"code":code,"state":flow.state,"iss":ISSUER})
     db.commit()
@@ -178,8 +184,8 @@ def issue(db,row):
     access,refresh=opaque(),opaque()
     for value,kind,seconds in ((access,"access",900),(refresh,"refresh",2592000)):
         db.add(Token(client_id=row.client_id,owner_id=row.owner_id,token_hash=token_digest(value),
-            audience=RESOURCE,scope=SCOPE,expires_at=now()+timedelta(seconds=seconds),kind=kind,family=row.family))
-    return {"access_token":access,"refresh_token":refresh,"token_type":"Bearer","expires_in":900,"scope":SCOPE}
+            audience=RESOURCE,scope=row.scope,expires_at=now()+timedelta(seconds=seconds),kind=kind,family=row.family))
+    return {"access_token":access,"refresh_token":refresh,"token_type":"Bearer","expires_in":900,"scope":row.scope}
 
 @router.post("/oauth/token")
 async def exchange(request: Request, db: DB = Depends(db_dep)):
@@ -187,14 +193,16 @@ async def exchange(request: Request, db: DB = Depends(db_dep)):
     grant=p.get("grant_type")
     if grant not in ("authorization_code","refresh_token"):
         return error("unsupported_grant_type")
-    if p.get("resource")!=RESOURCE or p.get("scope",SCOPE)!=SCOPE:
+    if p.get("resource")!=RESOURCE or p.get("scope",SCOPE) not in VALID_SCOPES:
         return error("invalid_target")
     kind="code" if grant=="authorization_code" else "refresh"
     return await run_in_threadpool(rotate,db,p,kind)
 
 def rotate(db,p,kind):
     row=token_row(db,p.get("code" if kind=="code" else "refresh_token",""))
-    if not row or row.client_id!=p.get("client_id") or row.kind!=kind or expired(row) or row.audience!=RESOURCE or row.scope!=SCOPE or not row.family:
+    if not row or row.client_id!=p.get("client_id") or row.kind!=kind or expired(row) or row.audience!=RESOURCE or row.scope not in VALID_SCOPES or not row.family:
+        return error("invalid_grant")
+    if p.get("scope",row.scope)!=row.scope:
         return error("invalid_grant")
     c=db.get(Client,row.client_id)
     u=db.get(User,row.owner_id)
@@ -240,7 +248,7 @@ def principal(request: Request, db: DB):
     if len(request.headers.getlist("authorization"))!=1 or not header.startswith("Bearer ") or len(header)>256:
         unauthorized()
     row=token_row(db,header[7:],lock=False)
-    if not row or row.kind!="access" or row.revoked or expired(row) or row.audience!=RESOURCE or row.scope!=SCOPE or not row.family:
+    if not row or row.kind!="access" or row.revoked or expired(row) or row.audience!=RESOURCE or row.scope not in VALID_SCOPES or not row.family:
         unauthorized()
     c=db.get(Client,row.client_id)
     u=db.get(User,row.owner_id)
@@ -248,4 +256,5 @@ def principal(request: Request, db: DB):
         unauthorized()
     if not may_manage_mcp(u):
         raise HTTPException(403,"Hanya Super Admin")
+    request.state.mcp_scope = row.scope
     return u

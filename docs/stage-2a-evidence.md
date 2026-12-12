@@ -1,0 +1,15 @@
+# Stage 2A — order actions (isolated implementation)
+Base: 995f32e. No deployment, live mutation, production container or production database changes.
+
+## Contracts and boundaries
+- Super Admin's existing PATCH /api/admin/accounts/{id} controls write_enabled, default false. Read and write grants are independently checked. Staff needs explicit orders read/write grants and matching store scope. The authoritative shop/package/order identity comes from the account-bound search, not from caller-supplied package IDs.
+- REST: POST /api/dashboard/order-actions/options, /arrange and /label; typed strict bodies require account_id, store_id, order_id. Options and label are read-only despite the HTTP POST method.
+- MCP: easyboss_order_get_shipping_options, easyboss_order_arrange_shipment (readOnlyHint false, non-idempotent), easyboss_order_get_shipping_label.
+- Reference: ai-business-tools/catalog/easyboss.json documents the previous MCP process contract. The source-only reviewed prior adapter (server.py and label_read.py under /opt/ai-ops/easyboss-mcp, without accessing its credentials or session files) binds single-package arrangeOpOrderPackages with opOrderPackageIds[0] and an empty extInfoMap. It documents TikTok/Lazada waitProcess only. shipPackages is a separate dispatch action, deliberately excluded. The label binding accepts only verified already-processed TikTok/Lazada packages, exact PDF map key and valid PDF base64.
+- Prior read-only XHR audit observed Shopee getOpOrderPackageIdAndDeliveryOptionInfoMap, but lacks the request body and nested option/arrange contract. No guessed Shopee payload, courier/pickup/drop-off selection, or arbitrary POST is enabled. Options return the available projected courier/method and explicitly identify the unverified selection limitation. Supported arrangement method: platform_default only. Do not consider those missing capabilities production ready.
+- Each operation verifies the upstream account identity, checks active account/user/grants, validates exact package/shop/order, and rechecks permission/session before mutation and result. DB transactions are ended before HTTP. The existing broker lock is bounded, HTTP timeouts are set, and no automatic mutation retry occurs. A started audit record is committed before actual mutation and a final audit records ok/denied/failed/unknown. Unknown means check upstream before retry. No raw upstream errors or credentials in audit.
+- New OAuth consent scope easyboss:read_write is required for the write tool; legacy easyboss:read tokens continue to read and cannot be upgraded by refresh. The scope is persisted in consent flows, including a legacy default for old pending flows.
+- PWA shows account-scoped write controls, preview and explicit confirmation, conditional PDF download, and a single-line session status on mobile. Service worker cache version updated; API responses remain uncached.
+
+## Verification
+CI runs the existing backend SQLite + PostgreSQL test matrix at TZ=UTC with 100% statement coverage gate, and frontend typecheck, Vitest and production build. Live testing/deploy intentionally excluded.
