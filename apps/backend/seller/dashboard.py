@@ -9,6 +9,7 @@ from seller.models import User, EasyBossAccount, StaffScope, MCPOAuthClient, MCP
 from seller.easyboss import Denied, BrokerError
 from seller.mcp_read import run_account, account_status
 from seller.mcp_catalog import Platform
+from seller.order_actions import OrderTarget, ArrangeOrder, execute
 
 router = APIRouter(prefix="/api")
 
@@ -147,3 +148,24 @@ def mcp_status(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
             "active_access_tokens": db.scalar(select(func.count()).select_from(MCPOAuthToken).where(
                 MCPOAuthToken.kind == "access", MCPOAuthToken.revoked == False, MCPOAuthToken.expires_at > now())),
             "live_verified": False}
+
+# POST for typed request bodies; options and label do not mutate upstream.
+def order_action(request, user, db, action, payload):
+    try:
+        return execute(db, request.app.state.broker, user, action, payload)
+    except Denied:
+        fail(403, "Izin, identitas, status pesanan, atau konfirmasi tidak memenuhi syarat.")
+    except BrokerError:
+        fail(503, "Hasil EasyBoss tidak terverifikasi. Periksa status pesanan sebelum mengulang.")
+
+@router.post("/dashboard/order-actions/options")
+def shipping_options(payload: OrderTarget, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
+    return order_action(request, user, db, "options", payload)
+
+@router.post("/dashboard/order-actions/arrange")
+def arrange_shipment(payload: ArrangeOrder, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
+    return order_action(request, user, db, "arrange", payload)
+
+@router.post("/dashboard/order-actions/label")
+def shipping_label(payload: OrderTarget, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
+    return order_action(request, user, db, "label", payload)

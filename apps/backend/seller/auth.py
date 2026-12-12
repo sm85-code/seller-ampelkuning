@@ -168,8 +168,8 @@ def account_admin(user: User = Depends(current)):
         fail(403, "Hanya Admin Akun atau Super Admin.")
     return user
 
-def audit(db, actor, operation, outcome="ok", account=None, request=None):
-    db.add(AuditLog(actor_id=actor, operation=operation, outcome=outcome, account_id=account, request_id=request))
+def audit(db, actor, operation, outcome="ok", account=None, request=None, order_id=None):
+    db.add(AuditLog(actor_id=actor, operation=operation, outcome=outcome, account_id=account, request_id=request, order_id=order_id))
 
 def account_view(a):
     return {"id": a.id, "owner_id": a.owner_id, "account_label": a.alias, "easyboss_email": a.login_email,
@@ -398,7 +398,7 @@ def account_patch(id: str, payload: AccountPatch, user: User = Depends(super_adm
 @router.get("/admin/audit-logs")
 def logs(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
     return [{"id": a.id, "actor_id": a.actor_id, "account_id": a.account_id, "request_id": a.request_id,
-             "operation": a.operation, "outcome": a.outcome, "created_at": a.created_at}
+             "operation": a.operation, "outcome": a.outcome, "order_id": a.order_id, "created_at": a.created_at}
             for a in db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()))]
 
 def grant_accounts(db, actor, grants):

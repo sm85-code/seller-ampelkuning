@@ -14,6 +14,7 @@ from seller.easyboss import BrokerError, Denied
 from seller.mcp_oauth import router, principal, ISSUER, SCOPE, bounded_body, error
 from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CATALOG, metadata, resolve
 from seller.mcp_read import run_account, list_accounts
+from seller.order_actions import OrderTarget, ArrangeOrder, execute
 
 class Account(Args):
     account_id: str = Field(min_length=1,max_length=36)
@@ -37,7 +38,15 @@ class Get(Args):
 class Query(Account,Get):
     arguments: dict = Field(default_factory=dict)
 
+ORDER_ACTIONS = {"easyboss_order_get_shipping_options": "options",
+                 "easyboss_order_arrange_shipment": "arrange",
+                 "easyboss_order_get_shipping_label": "label"}
+WRITE_TOOL = "easyboss_order_arrange_shipment"
+
 TOOLS = {
+    "easyboss_order_get_shipping_options": (OrderTarget, "Pratinjau kurir dan metode yang terverifikasi untuk satu pesanan."),
+    WRITE_TOOL: (ArrangeOrder, "Proses satu pesanan TikTok/Lazada dengan metode default platform. Dry run default; eksekusi memerlukan confirm=true dan dry_run=false. Jangan ulangi jika hasil tidak pasti."),
+    "easyboss_order_get_shipping_label": (OrderTarget, "Ambil PDF resmi resi pesanan yang memenuhi syarat, tanpa mengubah status."),
     "easyboss_list_accounts":(Empty,"Daftar akun aktif, tanpa kredensial"),
     "easyboss_account_status":(Account,"Verifikasi kesehatan sesi satu akun"),
     "easyboss_catalog_search":(Search,"Cari binding read-only yang diizinkan dari 351 XHR teramati"),
@@ -55,22 +64,24 @@ ROUTES={"easyboss_list_stores":"stores","easyboss_list_orders":"orders","easybos
         "easyboss_get_reports":"reports","easyboss_account_status":"status","easyboss_list_collect_box":"collect_box_sources"}
 VERSIONS=("2025-11-25","2025-06-18","2025-03-26")
 
-def directory():
+def directory(scope):
     return [{"name":name,"description":desc,"inputSchema":schema.model_json_schema(),
-             "annotations":{"readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True},
-             "securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],
-             "_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}}
-            for name,(schema,desc) in TOOLS.items()]
+             "annotations":{"readOnlyHint":name!=WRITE_TOOL,"destructiveHint":name==WRITE_TOOL,"idempotentHint":name!=WRITE_TOOL,"openWorldHint":True},
+             "securitySchemes":[{"type":"oauth2","scopes":[scope]}],
+             "_meta":{"securitySchemes":[{"type":"oauth2","scopes":[scope]}]}}
+            for name,(schema,desc) in TOOLS.items() if name!=WRITE_TOOL or scope==SCOPE]
 
-def invoke(db,broker,user,name,arguments):
+def invoke(db,broker,user,name,arguments,scope):
     account_id=None
     outcome="denied"
     operation=name if name in TOOLS else "mcp_unknown_tool"
     try:
-        if name not in TOOLS:
+        if name not in TOOLS or (name==WRITE_TOOL and scope!=SCOPE):
             raise Denied("Tool tidak diizinkan")
         args=TOOLS[name][0].model_validate(arguments)
-        if name=="easyboss_list_accounts":
+        if name in ORDER_ACTIONS:
+            value=execute(db,broker,user,ORDER_ACTIONS[name],args)
+        elif name=="easyboss_list_accounts":
             value={"accounts":list_accounts(db)}
         elif name=="easyboss_catalog_search":
             query=args.query.casefold()
@@ -106,7 +117,7 @@ def invoke(db,broker,user,name,arguments):
         return {"isError":True,"content":[{"type":"text","text":"Tool, akun, atau parameter tidak diizinkan."}]}
     except BrokerError:
         outcome="failed"
-        return {"isError":True,"content":[{"type":"text","text":"Sesi atau data EasyBoss tidak tersedia; tidak ada mutasi."}]}
+        return {"isError":True,"content":[{"type":"text","text":"Hasil EasyBoss tidak terverifikasi. Periksa status sebelum mengulang."}]}
     except OperationalError:
         # Database lock wait or timeout: fail fast instead of queueing behind another call.
         db.rollback()
@@ -185,16 +196,16 @@ async def mcp(request:Request,db:DB=Depends(db_dep)):
         result={"protocolVersion":proposed if proposed in VERSIONS else VERSIONS[0],
                 "capabilities":{"tools":{"listChanged":False}},
                 "serverInfo":{"name":"EasyBoss MCP","version":"0.1.0"},
-                "instructions":"Read-only. Pilih account_id secara eksplisit; tool yang belum memiliki kontrak tidak diekspos."}
+                "instructions":"Pilih account_id dan store_id secara eksplisit untuk aksi pesanan. Tulis hanya jika diizinkan Super Admin, dry_run=false dan confirm=true. Kontrak yang belum terbukti ditolak."}
     elif method=="ping":
         result={}
     elif method=="tools/list":
-        result={"tools":directory()}
+        result={"tools":directory(request.state.mcp_scope)}
     elif method=="tools/call":
         name=params.get("name")
         if not isinstance(name,str):
             name=""
-        result=await run_in_threadpool(invoke,db,request.app.state.broker,user,name,params.get("arguments",{}))
+        result=await run_in_threadpool(invoke,db,request.app.state.broker,user,name,params.get("arguments",{}),request.state.mcp_scope)
     else:
         return rpc_error(-32601,"Method not found")
     return JSONResponse({"jsonrpc":"2.0","id":rid,"result":result})
