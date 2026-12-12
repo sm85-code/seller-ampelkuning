@@ -164,7 +164,7 @@ def approve(db,p,cookie):
     code=opaque()
     db.add(Token(client_id=c.id,owner_id=u.id,token_hash=token_digest(code),audience=RESOURCE,
         scope=flow.scope,expires_at=now()+timedelta(seconds=60),kind="code",family=uid(),challenge=flow.challenge))
-    audit(db,u.id,"mcp_consent")
+    audit(db,u.id,"mcp_consent",channel="mcp")
     location=c.redirect_uri+"?"+urlencode({"code":code,"state":flow.state,"iss":ISSUER})
     db.commit()
     response=RedirectResponse(location,303)

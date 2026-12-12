@@ -258,3 +258,46 @@ def test_chatgpt_argument_shapes_get_actionable_errors(mcp_env):
     tools={x["name"]:x for x in rpc(e.client,tok,"tools/list").json()["result"]["tools"]}
     props=tools["easyboss_order_get_shipping_options"]["inputSchema"]["properties"]
     assert "platformOrderSn" in props["order_id"]["description"] and "shopId" in props["store_id"]["description"]
+
+
+def test_stage3_staff_order_context(dashboard):
+    env, session = dashboard
+    env.mode["stage2a"] = True
+    staff, admin = session("staff"), session("super")
+    path = "/api/dashboard/order-actions/arrange"
+    assert staff.post(path, json=TARGET).status_code == 403
+    with DB(env.db) as d:
+        assert d.get(OrderWriteIntent, ("A","A","ORDER-A")) is None
+        d.get(StaffScope, ("staff","A")).menus = {"orders":["read","write"]}
+        d.commit()
+    assert admin.patch("/api/admin/accounts/A",json={"write_enabled":False}).status_code == 200
+    assert staff.post(path,json=TARGET).status_code == 403
+    assert admin.patch("/api/admin/accounts/A",json={"write_enabled":True}).status_code == 200
+    assert staff.post(path,json={**TARGET,"store_id":"B"}).status_code == 403
+    preview = staff.post(path,json=TARGET).json()
+    assert preview["dry_run"]
+    assert staff.post(path,json={**TARGET,"dry_run":False,"confirm":True}).status_code == 403
+    assert not any(x[2] == ARRANGE for x in env.seen)
+    token = preview["intent_token"]
+    assert staff.post(path,json={**TARGET,"dry_run":False,"confirm":True,"intent_token":token}).json()["arranged"]
+    assert sum(x[2] == ARRANGE for x in env.seen) == 1
+    history = staff.get("/api/activity/changes").json()
+    assert history["total"] == 1 and history["items"][0]["target"] == "ORDER-A"
+    with DB(env.db) as d:
+        rows = d.scalars(select(AuditLog).where(AuditLog.operation=="order_arrange",AuditLog.outcome=="started")).all()
+        assert len(rows)==1 and rows[0].channel=="dashboard" and rows[0].store_id=="A"
+        assert token not in str(rows[0].detail) and "intent_token" not in str(rows[0].detail)
+
+
+def test_stage3_mcp_order_channel(mcp_env):
+    env = mcp_env
+    env.mode["stage2a"] = True
+    _, tokens = login(env.client)
+    tok = tokens["access_token"]
+    name = "easyboss_order_arrange_shipment"
+    preview = call(env.client,tok,name,TARGET)["structuredContent"]
+    assert call(env.client,tok,name,{**TARGET,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]})["structuredContent"]["arranged"]
+    with DB(env.db) as d:
+        rows=d.scalars(select(AuditLog).where(AuditLog.operation.in_([name,"order_arrange","mcp_consent"]))).all()
+        assert {r.operation for r in rows}=={name,"order_arrange","mcp_consent"}
+        assert all(r.channel=="mcp" and preview["intent_token"] not in str(r.detail) for r in rows)

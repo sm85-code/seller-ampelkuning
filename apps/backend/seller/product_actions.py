@@ -271,7 +271,7 @@ def observed(broker,cookies,target,keyword,pid,kind,before,after):
         return "not_applied"
     return "unknown"
 
-def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,plan):
+def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,plan, *, channel="dashboard"):
     kind,before,after = plan["kind"],plan["before"],plan["after"]
     key = (target.account_id,target.store_id,pid,kind,digest([sku,after[sku]]))
     existing = db.get(ProductWriteIntent,key)
@@ -293,9 +293,12 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
     db.rollback()
     if before == after:
         return {"kind":kind,"status":"unchanged","message":"Nilai sudah identik; tidak ada mutasi."}
+    from seller.models import now
+    stamp = now()
     db.add(ProductWriteIntent(account_id=key[0],store_id=key[1],product_id=key[2],kind=key[3],
-                              value_hash=key[4],status="pending",before_value=before,after_value=after))
-    audit(db,actor,"product_"+kind,"started",account=target.account_id)
+                              value_hash=key[4],status="pending",before_value=before,after_value=after,created_at=stamp))
+    audit(db,actor,"product_"+kind,"started",account=target.account_id,channel=channel,created_at=stamp,
+          store_id=target.store_id,target_id=pid,detail={"kind":kind,"sku":sku,"before":before.get(sku),"after":after.get(sku)})
     try:
         db.commit()
     except IntegrityError:
@@ -334,12 +337,13 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
     if success and status != "applied":
         message="Respons sukses tetapi nilai SKU belum terverifikasi; jangan ulangi."
     db.get(ProductWriteIntent,key).status=status
-    audit(db,actor,"product_"+kind,status,account=target.account_id)
+    audit(db,actor,"product_"+kind,status,account=target.account_id,channel=channel,
+          store_id=target.store_id,target_id=pid,detail={"kind":kind,"sku":sku,"before":before.get(sku),"after":after.get(sku)})
     db.commit()
     return {"kind":kind,"status":status,"message":message,"upstream_confirmed":success,
             "reconciled":not success}
 
-def execute_product(db, broker, user, target, write=False):
+def execute_product(db, broker, user, target, write=False, *, channel="dashboard"):
     actor=user.id
     aid=target.account_id if db.get(EasyBossAccount,target.account_id) else None
     operation="product_price_stock" if write else "product_detail"
@@ -394,7 +398,7 @@ def execute_product(db, broker, user, target, write=False):
                         if str(current["platformItemId"]) != pid or values(sku_snapshot(current),plan["kind"]) != plan["before"]:
                             outcomes.append({"kind":plan["kind"],"status":"unknown","message":"Nilai berubah sebelum tulis; ulangi pembacaan."})
                             break
-                        item=save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,plan)
+                        item=save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,plan,channel=channel)
                         outcomes.append(item)
                         if item["status"] not in ("applied","unchanged"):
                             break
@@ -427,5 +431,6 @@ def execute_product(db, broker, user, target, write=False):
         outcome="failed"
         raise
     finally:
-        audit(db,actor,operation,outcome,account=aid)
+        audit(db,actor,operation,outcome,account=aid,channel=channel,store_id=target.store_id,
+              target_id=target.product_id)
         db.commit()

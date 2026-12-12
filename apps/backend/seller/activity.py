@@ -1,0 +1,211 @@
+"""Role-scoped dashboard history; never return raw requests or write tokens."""
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Literal
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select, or_, and_, func, case, literal, union_all
+from sqlalchemy.orm import Session as DB
+from seller.auth import current, db_dep, clean_detail
+from seller.models import AuditLog, User, EasyBossAccount, StaffScope, OrderWriteIntent, ProductWriteIntent
+
+router = APIRouter(prefix="/api/activity")
+WIB = timezone(timedelta(hours=7))
+OPERATIONS = {
+    "order_arrange": ("Proses & atur pengiriman pesanan", "tulis"),
+    "product_price": ("Ubah harga produk", "tulis"),
+    "product_stock": ("Ubah stok produk", "tulis"),
+    "product_price_stock": ("Ubah harga atau stok produk", "tulis"),
+    "easyboss_order_arrange_shipment": ("Proses pengiriman pesanan", "tulis"),
+    "easyboss_product_update_price_stock": ("Ubah harga atau stok produk", "tulis"),
+    "order_arrange_dry_run": ("Pratinjau pengiriman pesanan", "pratinjau"),
+    "order_options": ("Lihat opsi pengiriman", "baca"),
+    "order_label": ("Ambil resi", "baca"),
+    "product_detail": ("Lihat detail produk", "baca"),
+    "staff_create": ("Buat akun staf", "staf"),
+    "staff_update": ("Ubah akses staf", "staf"),
+    "staff_delete": ("Hapus akun staf", "staf"),
+    "staff_reset": ("Reset password staf", "staf"),
+    "staff_change_password": ("Ubah password staf", "staf"),
+    "admin_user_update": ("Ubah status pengguna", "staf"),
+    "account_request": ("Ajukan akun EasyBoss", "akun"),
+    "account_update": ("Ubah akun EasyBoss", "akun"),
+    "request_approve": ("Setujui permintaan akun", "akun"),
+    "request_reject": ("Tolak permintaan akun", "akun"),
+    "dashboard_login": ("Masuk ke dashboard", "akses"),
+    "mcp_consent": ("Izinkan ChatGPT (OAuth)", "akses"),
+    "dashboard_overview": ("Lihat beranda", "baca"),
+    "dashboard_stores": ("Lihat toko", "baca"),
+    "dashboard_orders": ("Lihat pesanan", "baca"),
+    "dashboard_order_detail": ("Lihat detail pesanan", "baca"),
+    "dashboard_reports": ("Lihat laporan", "baca"),
+    "dashboard_status": ("Periksa koneksi EasyBoss", "baca"),
+}
+for platform in ("shopee", "tiktok", "lazada"):
+    OPERATIONS["dashboard_products_" + platform] = ("Lihat produk " + platform.title(), "baca")
+for suffix in ("sources", "quota", "month"):
+    OPERATIONS["dashboard_collect_box_" + suffix] = ("Lihat Collect Box", "baca")
+for name, label in {
+    "list_accounts": "Lihat akun EasyBoss", "account_status": "Periksa koneksi EasyBoss",
+    "catalog_search": "Cari katalog", "catalog_get": "Lihat katalog",
+    "list_stores": "Lihat toko", "list_orders": "Lihat pesanan",
+    "get_order_detail": "Lihat detail pesanan", "list_products": "Lihat produk",
+    "get_product_detail": "Lihat detail produk", "product_get_detail": "Lihat detail produk",
+    "list_collect_box": "Lihat Collect Box", "get_reports": "Lihat laporan",
+    "readonly_xhr_query": "Baca data EasyBoss", "order_get_shipping_options": "Lihat opsi pengiriman",
+    "order_get_shipping_label": "Ambil resi",
+}.items():
+    OPERATIONS["easyboss_" + name] = (label, "baca")
+OUTCOMES = {"ok":"Berhasil","failed":"Gagal","denied":"Ditolak","pending":"Menunggu",
+            "approved":"Disetujui","rejected":"Ditolak","started":"Dimulai","unknown":"Belum pasti",
+            "applied":"Diterapkan","not_applied":"Tidak diterapkan"}
+CHANNELS = {"dashboard":"Dashboard","mcp":"ChatGPT","system":"Sistem"}
+Category = Literal["tulis","pratinjau","baca","staf","akun","akses","lainnya"]
+
+
+def utc(value):
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def account_ids(user):
+    return select(EasyBossAccount.id).where(EasyBossAccount.owner_id == user.id)
+
+
+def scoped(user):
+    if user.role == "super_admin":
+        return literal(True)
+    if user.role == "account_admin":
+        actors = select(User.id).where(or_(User.id == user.id, User.staff_owner_id == user.id))
+        return or_(AuditLog.account_id.in_(account_ids(user)), AuditLog.actor_id.in_(actors))
+    return AuditLog.actor_id == user.id
+
+
+def labels(operation):
+    if operation in OPERATIONS:
+        return OPERATIONS[operation]
+    if operation.startswith("dashboard_"):
+        return ("Baca data dashboard", "baca")
+    return ("Aksi lain (" + operation + ")", "lainnya")
+
+
+def category_expression():
+    return case(
+        *[(AuditLog.operation.in_([key for key, value in OPERATIONS.items() if value[1] == group]), group)
+          for group in ("tulis", "pratinjau", "baca", "staf", "akun", "akses")],
+        (AuditLog.operation.like("dashboard\\_%", escape="\\"), "baca"), else_="lainnya")
+
+
+def channel_value(row):
+    if row.channel is None and row.operation.startswith(("easyboss_", "mcp_")):
+        return "mcp"
+    return row.channel
+
+
+def account_view(account):
+    return {"id": account.id, "label": account.alias} if account else None
+
+
+def view(db, row):
+    actor = db.get(User, row.actor_id) if row.actor_id else None
+    account = db.get(EasyBossAccount, row.account_id) if row.account_id else None
+    operation_label, category = labels(row.operation)
+    channel = channel_value(row)
+    return {"id":row.id, "created_at":utc(row.created_at),
+            "actor":{"id":actor.id,"name":actor.full_name,"email":actor.email,"role":actor.role} if actor else None,
+            "account":account_view(account), "channel":channel,"channel_label":CHANNELS.get(channel,"Tidak diketahui"),
+            "operation":row.operation,"operation_label":operation_label,"category":category,
+            "outcome":row.outcome,"outcome_label":OUTCOMES.get(row.outcome,row.outcome),
+            "store_id":row.store_id,"target_id":row.target_id,"order_id":row.order_id,"detail":clean_detail(row.detail)}
+
+
+@router.get("")
+def activity(actor_id: str | None = None, account_id: str | None = None,
+             channel: Literal["dashboard","mcp","system"] | None = None,
+             category: Category | None = None, outcome: str | None = None,
+             operation: str | None = None, date_from: date | None = None, date_to: date | None = None,
+             include_reads: bool = False, page: int = Query(1,ge=1), page_size: int = Query(25,ge=1,le=100),
+             user: User = Depends(current), db: DB = Depends(db_dep)):
+    scope = scoped(user)
+    q = select(AuditLog).where(scope)
+    actor_query = select(User).where(User.id.in_(select(AuditLog.actor_id).where(scope)))
+    accounts_query = select(EasyBossAccount).where(EasyBossAccount.id.in_(select(AuditLog.account_id).where(scope)))
+    if user.role == "account_admin":
+        accounts_query = accounts_query.where(EasyBossAccount.owner_id == user.id)
+    if actor_id is not None:
+        q = q.where(AuditLog.actor_id == actor_id)
+    if account_id is not None:
+        q = q.where(AuditLog.account_id == account_id,
+                    AuditLog.account_id.in_(accounts_query.with_only_columns(EasyBossAccount.id)))
+    if channel is not None:
+        condition = AuditLog.channel == channel
+        if channel == "mcp":
+            condition = or_(condition, and_(AuditLog.channel.is_(None), or_(
+                AuditLog.operation.like("easyboss\\_%", escape="\\"),
+                AuditLog.operation.like("mcp\\_%", escape="\\"))))
+        q = q.where(condition)
+    expr = category_expression()
+    if not include_reads:
+        q = q.where(expr != "baca")
+    if category is not None:
+        q = q.where(expr == category)
+    if outcome is not None:
+        q = q.where(AuditLog.outcome == outcome)
+    if operation is not None:
+        q = q.where(AuditLog.operation == operation)
+    if date_from is not None:
+        q = q.where(AuditLog.created_at >= datetime.combine(date_from,time.min,WIB).astimezone(timezone.utc))
+    if date_to is not None:
+        q = q.where(AuditLog.created_at < (datetime.combine(date_to,time.min,WIB)+timedelta(days=1)).astimezone(timezone.utc))
+    total = db.scalar(select(func.count()).select_from(q.subquery()))
+    rows = db.scalars(q.order_by(AuditLog.created_at.desc(),AuditLog.id.desc()).offset((page-1)*page_size).limit(page_size))
+    return {"items":[view(db,row) for row in rows],"total":total,"page":page,"page_size":page_size,
+            "actors":[{"id":u.id,"name":u.full_name} for u in db.scalars(actor_query.order_by(User.full_name,User.id))],
+            "accounts":[account_view(a) for a in db.scalars(accounts_query.order_by(EasyBossAccount.alias,EasyBossAccount.id))]}
+
+
+def intent_scope(model, target, user):
+    if user.role == "super_admin":
+        return literal(True)
+    if user.role == "account_admin":
+        return model.account_id.in_(account_ids(user))
+    # Old intents have no actor: staff must have a matching own write audit and current account/store grant.
+    return and_(model.account_id.in_(select(StaffScope.account_id).where(StaffScope.user_id == user.id)),
+                select(AuditLog.id).where(AuditLog.actor_id == user.id, AuditLog.account_id == model.account_id,
+                    AuditLog.store_id == model.store_id, AuditLog.target_id == target,
+                    AuditLog.outcome == "started", AuditLog.created_at == model.created_at,
+                    AuditLog.operation == ("order_arrange" if model is OrderWriteIntent else literal("product_") + model.kind)).exists())
+
+
+@router.get("/changes")
+def changes(page: int = Query(1,ge=1), page_size: int = Query(25,ge=1,le=100),
+            user: User = Depends(current), db: DB = Depends(db_dep)):
+    o, p = OrderWriteIntent, ProductWriteIntent
+    # Page on a single SQL union; fetch only selected intent rows.
+    orders = select(literal("pesanan").label("type"),o.account_id,o.store_id,o.order_id.label("target"),
+                    literal("arrange").label("kind"),literal("").label("key"),o.created_at).where(intent_scope(o,o.order_id,user))
+    products = select(literal("produk").label("type"),p.account_id,p.store_id,p.product_id.label("target"),
+                      p.kind,p.value_hash.label("key"),p.created_at).where(intent_scope(p,p.product_id,user))
+    union = union_all(orders,products).subquery()
+    query = select(union)
+    if user.role == "staff":
+        # Filter store grants before pagination; JSON membership differs across SQLite and Postgres.
+        conditions = []
+        for grant in db.scalars(select(StaffScope).where(StaffScope.user_id == user.id)):
+            condition = union.c.account_id == grant.account_id
+            if grant.store_ids is not None:
+                condition = and_(condition,union.c.store_id.in_(grant.store_ids))
+            conditions.append(condition)
+        query = query.where(or_(literal(False), *conditions))
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    items = []
+    for row in db.execute(query.order_by(union.c.created_at.desc(),union.c.account_id,union.c.store_id,
+                          union.c.target,union.c.kind,union.c.key).offset((page-1)*page_size).limit(page_size)):
+        status, before, after = "unknown", None, None
+        if row.type == "produk":
+            intent = db.get(p,(row.account_id,row.store_id,row.target,row.kind,row.key))
+            status,before,after = intent.status,intent.before_value,intent.after_value
+        items.append({"type":row.type,"account":account_view(db.get(EasyBossAccount,row.account_id)),
+                      "store_id":row.store_id,"target":row.target,"kind":row.kind,"status":status,
+                      "status_label":OUTCOMES[status],"before":clean_detail(before),"after":clean_detail(after),
+                      "created_at":utc(row.created_at)})
+    return {"items":items,"total":total,"page":page,"page_size":page_size}

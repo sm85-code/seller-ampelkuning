@@ -44,7 +44,7 @@ describe('Stage 2A shipping',()=>{
   fireEvent.change(within(modal).getByLabelText('Metode pengiriman'),{target:{value:'pickUp'}})
   const btn=within(modal).getByRole('button',{name:'Konfirmasi proses'})
   expect(btn).toBeDisabled()
-  fireEvent.change(within(modal).getByLabelText('Slot pickup'),{target:{value:JSON.stringify({pickup_time_id:'S1',address_id:'ADDR'})}})
+  fireEvent.change(within(modal).getByLabelText('Jadwal jemput'),{target:{value:JSON.stringify({pickup_time_id:'S1',address_id:'ADDR'})}})
   expect(btn).not.toBeDisabled()
   fireEvent.click(btn)
   await waitFor(()=>expect(calls.filter(c=>c.path.endsWith('/arrange')).map(c=>c.body)).toEqual([
@@ -61,14 +61,22 @@ describe('Stage 2A shipping',()=>{
   expect(screen.queryByRole('button',{name:'Proses & Atur Pengiriman'})).not.toBeInTheDocument()
  })
  it('requires confirmation before admin toggles write',async()=>{
-  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
   render(<Management kind="admin" accounts={[account]} onChanged={async()=>{}}/>)
   fireEvent.click(await screen.findByRole('button',{name:'Akun EasyBoss'}))
   const buttons=await screen.findAllByRole('button',{name:'Matikan Aksi Tulis'})
   fireEvent.click(buttons[0])
   expect(calls.some(c=>c.path==='/api/admin/accounts/A')).toBe(false)
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Batal'}))
   fireEvent.click(buttons[0])
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Konfirmasi'}))
   await waitFor(()=>expect(calls.find(c=>c.path==='/api/admin/accounts/A')?.body).toEqual({write_enabled:false}))
-  confirm.mockRestore()
  })
+})
+
+
+it('does not expose shipping write to read-only staff even when account is writable',async()=>{
+ render(<Dashboard account={{...account,permissions:{orders:['read']}}} menu="orders"/>)
+ fireEvent.click((await screen.findAllByRole('button',{name:'Rincian'}))[0])
+ expect(await screen.findByRole('button',{name:'Periksa pengiriman / resi'})).toBeInTheDocument()
+ expect(screen.queryByRole('button',{name:'Proses & Atur Pengiriman'})).not.toBeInTheDocument()
 })

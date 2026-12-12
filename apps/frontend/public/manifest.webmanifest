@@ -27,5 +27,51 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "description": "Ruang kerja penjual Ampel Kuning untuk pesanan, produk, toko, dan riwayat aksi.",
+  "categories": [
+    "business",
+    "productivity"
+  ],
+  "orientation": "any",
+  "dir": "ltr",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "shortcuts": [
+    {
+      "name": "Pesanan & Kirim",
+      "url": "/#orders",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Produk, Harga & Stok",
+      "url": "/#products",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Riwayat Aksi",
+      "url": "/#activity",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
   ]
 }

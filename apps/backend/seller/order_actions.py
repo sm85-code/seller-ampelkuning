@@ -175,7 +175,7 @@ def pdf_label(result, package_id):
         raise BrokerError("PDF resi tidak valid") from None
     return {"available": True, "pdf_base64": value}
 
-def execute(db, broker, user, action: Action, target):
+def execute(db, broker, user, action: Action, target, *, channel="dashboard"):
     actor_id = user.id
     account_id = target.account_id if db.get(EasyBossAccount, target.account_id) else None
     outcome = "denied"
@@ -224,9 +224,13 @@ def execute(db, broker, user, action: Action, target):
                     # Reserve across REST/MCP processes as well as broker threads.
                     # A committed unique key prevents duplicate non-idempotent calls;
                     # the transaction ends before identity recheck and upstream HTTP.
+                    from seller.models import now
+                    stamp = now()
                     db.add(OrderWriteIntent(account_id=target.account_id, store_id=target.store_id,
-                                            order_id=target.order_id, package_id=pid))
-                    audit(db, actor_id, operation, "started", account=account_id, order_id=target.order_id)
+                                            order_id=target.order_id, package_id=pid, created_at=stamp))
+                    audit(db, actor_id, operation, "started", account=account_id, order_id=target.order_id, channel=channel, created_at=stamp,
+                          store_id=target.store_id, target_id=target.order_id,
+                          detail={"method": getattr(target, "method", None), "dry_run": getattr(target, "dry_run", None)})
                     try:
                         db.commit()
                     except IntegrityError:
@@ -284,5 +288,7 @@ def execute(db, broker, user, action: Action, target):
         # Successful and uncertain sends remain claimed until separately reconciled.
         if claimed and not sent:
             db.delete(db.get(OrderWriteIntent, claim_key))
-        audit(db, actor_id, operation, outcome, account=account_id, order_id=target.order_id)
+        audit(db, actor_id, operation, outcome, account=account_id, order_id=target.order_id, channel=channel,
+                          store_id=target.store_id, target_id=target.order_id,
+                          detail={"method": getattr(target, "method", None), "dry_run": getattr(target, "dry_run", None)})
         db.commit()

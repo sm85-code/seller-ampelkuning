@@ -34,3 +34,10 @@ describe('Product price and stock',()=>{
   expect(screen.queryByRole('button',{name:'Konfirmasi perubahan nyata'})).not.toBeInTheDocument()
  })
 })
+
+
+it('does not expose product writes to read-only staff even when account is writable',()=>{
+ render(<ProductActions account={{...account,permissions:{products:['read']}}} product={product} platform="shopee" status="onsale" refresh={()=>{}}/>)
+ expect(screen.queryByRole('button',{name:'Pratinjau harga / stok'})).not.toBeInTheDocument()
+ expect(screen.getByText('Aksi tulis produk tidak diizinkan untuk akun atau status ini.')).toBeInTheDocument()
+})
