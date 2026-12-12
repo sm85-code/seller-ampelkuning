@@ -1,0 +1,98 @@
+"""Local metadata schema. No plaintext secrets or raw upstream responses."""
+from datetime import datetime, timezone
+from uuid import uuid4
+from sqlalchemy import String, Text, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Boolean, ForeignKeyConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+def now():
+    return datetime.now(timezone.utc)
+
+def uid():
+    return str(uuid4())
+
+class Base(DeclarativeBase):
+    pass
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    role: Mapped[str] = mapped_column(String(20))
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (CheckConstraint("role IN ('super_admin','account_admin','staff')", name="user_role"),)
+
+class EasyBossAccount(Base):
+    __tablename__ = "easyboss_accounts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    alias: Mapped[str] = mapped_column(String(100))
+    upstream_id: Mapped[str | None] = mapped_column(String(128), unique=True)
+    login_email: Mapped[str] = mapped_column(String(320))
+    credential_ciphertext: Mapped[str] = mapped_column(Text, deferred=True)
+    state: Mapped[str] = mapped_column(String(24), default="pending")
+    __table_args__ = (
+        UniqueConstraint("owner_id", "alias"),
+        CheckConstraint("state IN ('pending','active','expired','quarantined','revoked')", name="account_state"),
+        CheckConstraint("state != 'active' OR upstream_id IS NOT NULL", name="active_identity"),
+    )
+
+class AccountRequest(Base):
+    __tablename__ = "account_requests"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    requester_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    login_email: Mapped[str] = mapped_column(String(320))
+    credential_ciphertext: Mapped[str | None] = mapped_column(Text, deferred=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    account_id: Mapped[str | None] = mapped_column(ForeignKey("easyboss_accounts.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("kind IN ('signup','add_account')", name="request_kind"),
+        CheckConstraint("status IN ('pending','accepted','rejected')", name="request_status"),
+        CheckConstraint("(status = 'pending' AND reviewer_id IS NULL AND reviewed_at IS NULL AND account_id IS NULL) OR (status = 'accepted' AND reviewer_id IS NOT NULL AND reviewed_at IS NOT NULL AND account_id IS NOT NULL) OR (status = 'rejected' AND reviewer_id IS NOT NULL AND reviewed_at IS NOT NULL AND account_id IS NULL)", name="request_review"),
+    )
+
+class StaffPermission(Base):
+    __tablename__ = "staff_permissions"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id"), primary_key=True)
+    permission: Mapped[str] = mapped_column(String(80), primary_key=True)
+
+class Session(Base):
+    __tablename__ = "sessions"
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id"), primary_key=True)
+    cookie_ciphertext: Mapped[str] = mapped_column(Text, deferred=True)
+    verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    actor_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    account_id: Mapped[str | None] = mapped_column(ForeignKey("easyboss_accounts.id"))
+    operation: Mapped[str] = mapped_column(String(80))
+    outcome: Mapped[str] = mapped_column(String(24))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class MCPOAuthClient(Base):
+    __tablename__ = "mcp_oauth_clients"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    redirect_uri: Mapped[str] = mapped_column(String(2048))
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+    __table_args__ = (UniqueConstraint("id", "owner_id"),)
+
+class MCPOAuthToken(Base):
+    __tablename__ = "mcp_oauth_tokens"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    client_id: Mapped[str] = mapped_column(String(36))
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, deferred=True)
+    audience: Mapped[str] = mapped_column(String(255))
+    scope: Mapped[str] = mapped_column(String(255))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    __table_args__ = (ForeignKeyConstraint(["client_id","owner_id"], ["mcp_oauth_clients.id","mcp_oauth_clients.owner_id"]),)

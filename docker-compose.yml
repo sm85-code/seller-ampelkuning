@@ -1,0 +1,39 @@
+# Development/staging definition only. No deployment in stage 1A.
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: seller
+      POSTGRES_USER: seller
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set local database password}
+    volumes:
+      - seller_data:/var/lib/postgresql
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U seller -d seller"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  backend:
+    build: ./apps/backend
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set database URL}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?set encryption key}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [private]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+networks:
+  private:
+    internal: true
+volumes:
+  seller_data:
