@@ -1,0 +1,28 @@
+import {render,screen,within,waitFor,fireEvent} from '@testing-library/react'
+import {describe,it,expect,vi,beforeEach} from 'vitest'
+import App from './App'
+import {MENUS,type Role} from './api'
+import {readFileSync} from 'node:fs'
+import vm from 'node:vm'
+const accounts=['a','b'].map(id=>({id,account_label:'Akun '+id.toUpperCase(),state:'active',session_status:'available',read_enabled:true,write_enabled:false,store_ids:null,permissions:Object.fromEntries(Object.keys(MENUS).map(m=>[m,['read']]))}))
+let role:Role|null=null
+let calls:{path:string;body?:Record<string,unknown>}[]=[]
+const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}})
+beforeEach(()=>{role=null;calls=[];vi.stubGlobal('fetch',vi.fn(async(input:string,init:RequestInit)=>{
+ const body=init.body?JSON.parse(String(init.body)):undefined;calls.push({path:input,body})
+ if(input==='/api/auth/me')return role?json({id:'u',email:'u@example.invalid',full_name:'Uji',role,active:true,accounts}):json({detail:'Silakan login'},401)
+ if(input==='/api/auth/login'){role='account_admin';return json({role})}
+ if(input==='/api/auth/signup')return json({status:'pending'},201)
+ if(input==='/api/accounts')return json(accounts)
+ if(input.startsWith('/api/dashboard/summary'))return json({account:{session_status:'verified'},store_count:1,order_count:2,recent_orders:[]})
+ if(input.startsWith('/api/admin/requests'))return json([])
+ return json([])
+}))})
+describe('Seller PWA',()=>{
+ it('switches and persists theme',async()=>{render(<App/>);await screen.findByRole('heading',{name:'Masuk ke Seller'});fireEvent.click(screen.getByRole('button',{name:'Mode gelap'}));expect(document.documentElement).toHaveClass('dark');expect(localStorage.getItem('seller-theme')).toBe('dark');fireEvent.click(screen.getByRole('button',{name:'Mode terang'}));expect(document.documentElement).not.toHaveClass('dark')})
+ it('logs in using cookie API and switches explicit accounts',async()=>{render(<App/>);await screen.findByRole('heading',{name:'Masuk ke Seller'});fireEvent.change(screen.getByLabelText('Email'),{target:{value:'a@example.invalid'}});fireEvent.change(screen.getByLabelText('Password'),{target:{value:'synthetic-only'}});fireEvent.click(screen.getByRole('button',{name:'Masuk'}));await screen.findByRole('heading',{name:'Beranda'});await waitFor(()=>expect(calls.some(c=>c.path.includes('summary?account_id=a'))).toBe(true));fireEvent.change(screen.getByLabelText('Akun aktif'),{target:{value:'b'}});await waitFor(()=>expect(calls.some(c=>c.path.includes('summary?account_id=b'))).toBe(true));expect(calls.find(c=>c.path==='/api/auth/login')?.body?.email).toBe('a@example.invalid')})
+ it('submits signup and shows pending status',async()=>{render(<App/>);await screen.findByRole('heading',{name:'Masuk ke Seller'});fireEvent.click(screen.getByRole('button',{name:'Belum punya akun? Daftar'}));for(const [label,v] of [['Nama lengkap','Uji'],['Label usaha / akun','Toko Uji'],['Email EasyBoss','u@example.invalid'],['Password EasyBoss','synthetic-only']])fireEvent.change(screen.getByLabelText(label),{target:{value:v}});fireEvent.click(screen.getByRole('button',{name:'Kirim pendaftaran'}));expect(await screen.findByText(/Pendaftaran masuk antrean/)).toBeInTheDocument();expect(calls.find(c=>c.path==='/api/auth/signup')?.body?.account_label).toBe('Toko Uji')})
+ it.each(['account_admin','staff'] as Role[])('blocks direct Super Admin route for %s',async r=>{role=r;location.hash='admin';render(<App/>);await screen.findByRole('heading',{name:'Beranda'});expect(screen.queryByText('Panel Super Admin')).not.toBeInTheDocument();expect(calls.some(c=>c.path.startsWith('/api/admin'))).toBe(false)})
+ it('exposes admin only to Super Admin',async()=>{role='super_admin';location.hash='admin';render(<App/>);await screen.findByRole('heading',{name:'Panel Super Admin'});expect(within(screen.getByRole('navigation',{name:'Navigasi desktop'})).getByRole('button',{name:/Panel Super Admin/})).toBeInTheDocument();await screen.findByText('Antrean persetujuan')})
+ it('manifest uses official install icons and service worker never caches API',()=>{const manifest=JSON.parse(readFileSync('public/manifest.webmanifest','utf8'));expect(manifest.display).toBe('standalone');expect(manifest.icons.map((i:{sizes:string})=>i.sizes)).toContain('192x192');expect(manifest.icons.some((i:{purpose:string})=>i.purpose==='maskable')).toBe(true);for(const i of manifest.icons)expect(readFileSync('public'+i.src).length).toBeGreaterThan(1000);const handlers:Record<string,(event:unknown)=>void>={};vm.runInNewContext(readFileSync('public/sw.js','utf8'),{self:{location:{origin:'https://seller.ampelkuning.com'},addEventListener:(name:string,fn:(e:unknown)=>void)=>{handlers[name]=fn}},URL});const respondWith=vi.fn();handlers.fetch({request:{method:'GET',url:'https://seller.ampelkuning.com/api/accounts',mode:'cors'},respondWith});expect(respondWith).not.toHaveBeenCalled();expect(handlers.install).toBeDefined();expect(handlers.activate).toBeDefined()})
+})

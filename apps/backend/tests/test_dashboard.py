@@ -1,0 +1,124 @@
+"""Stage 1D dashboard contract and isolation with real read executor, mocked EasyBoss."""
+from datetime import timedelta
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session as DB
+from seller.auth import COOKIE, token_digest, configure
+from seller.models import User, DashboardSession, StaffScope, EasyBossAccount, AccountRequest, now
+from seller.main import app
+from test_mcp import mcp_env
+from test_foundation import db
+from test_auth import env, client, admin, sign, approved
+
+@pytest.fixture
+def dashboard(mcp_env):
+    configure(app,mcp_env.db,mcp_env.box,mcp_env.broker)
+    with DB(mcp_env.db) as d:
+        d.add(User(id="other",email="other@example.invalid",role="account_admin",active=True))
+        d.flush()
+        d.get(EasyBossAccount,"B").owner_id="other"
+        d.add(StaffScope(user_id="staff",account_id="A",store_ids=["A"],
+                         menus={m:["read"] for m in ("home","stores","orders","products","reports","collect_box")}))
+        for uid in ("admin","other","staff","super"):
+            d.add(DashboardSession(token_hash=token_digest("test-only-"+uid),user_id=uid,expires_at=now()+timedelta(hours=1)))
+        d.commit()
+    def session(uid):
+        c=TestClient(app,base_url="https://seller.ampelkuning.com")
+        c.cookies.set(COOKIE,"test-only-"+uid)
+        return c
+    yield mcp_env, session
+    for attr in ("engine","box","broker"):
+        delattr(app.state,attr)
+
+def get(c,path,aid="A",**kw):
+    return c.get("/api/dashboard/"+path,params={"account_id":aid,**kw})
+
+def test_dashboard_reads(dashboard):
+    env, session=dashboard
+    a,b,s=session("admin"),session("other"),session("super")
+    assert client().get("/api/accounts").status_code==401
+    assert client().get("/api/dashboard/orders?account_id=A").status_code==401
+    assert [x["id"] for x in a.get("/api/accounts").json()]==["A"]
+    assert [x["id"] for x in b.get("/api/accounts").json()]==["B"]
+    assert {x["id"] for x in s.get("/api/accounts").json()}=={"A","B"}
+    assert a.get("/api/accounts").json()[0]["session_status"]=="available"
+    assert get(a,"summary").json()["recent_orders"][0]["platformOrderSn"]=="ORDER-A"
+    assert get(a,"stores").json()["stores"][0]["shopId"]=="A"
+    assert get(a,"orders").json()["orders"][0]["platformOrderSn"]=="ORDER-A"
+    assert get(a,"orders/ORDER-A").json()["order"]["shopId"]=="A"
+    assert get(a,"orders/DOES-NOT-EXIST").status_code==404
+    assert get(a,"products").json()["products"][0]["itemId"]=="A"
+    assert get(a,"products/A").json()["product"]["itemId"]=="A"
+    assert get(a,"products/B").status_code==404
+    assert get(a,"collect-box").json()["quota"]["maxLimit"]==10
+    assert get(a,"reports",date_from="2026-12-01",date_to="2026-12-12").json()["orderCount"]==3
+    assert get(b,"orders","B").json()["orders"][0]["shopId"]=="B"
+    assert get(s,"orders","B").json()["orders"][0]["shopId"]=="B"
+    before=len(env.seen)
+    assert get(a,"orders","B").status_code==403
+    assert get(a,"orders","missing").status_code==403
+    assert len(env.seen)==before
+    assert get(a,"orders",page=0).status_code==403
+    assert get(a,"reports",date_from="2026-12-12",date_to="2026-12-01").status_code==403
+    assert get(a,"stores").headers["cache-control"]=="no-store"
+    assert a.post("/api/dashboard/orders?account_id=A").status_code==405
+    env.mode["error"]="redirect"
+    assert get(a,"orders").status_code==503
+    env.mode["error"]="identity"
+    assert get(a,"orders").status_code==403
+    with DB(env.db) as d:
+        assert d.get(EasyBossAccount,"A").state=="quarantined"
+
+def test_staff_scope(dashboard):
+    env, session=dashboard
+    c=session("staff")
+    assert [x["id"] for x in c.get("/api/accounts").json()]==["A"]
+    assert get(c,"orders","B").status_code==403
+    assert get(c,"orders",store_id="B").status_code==403
+    assert get(c,"stores").json()["stores"][0]["shopId"]=="A"
+    res=get(c,"orders",store_id="A").json()
+    assert res["total"] is None and res["scope_filtered"] and "next_page" not in res
+    assert get(c,"summary").json()["store_count"] is None
+    assert get(c,"products").json()["products"]==[] # no proven shopId in upstream product fixture
+    assert get(c,"orders/ORDER-A").status_code==200
+    assert get(c,"collect-box").status_code==403
+    assert get(c,"reports",date_from="2026-12-01",date_to="2026-12-12").status_code==403
+    with DB(env.db) as d:
+        grant=d.get(StaffScope,("staff","A"))
+        grant.store_ids=["OTHER"]
+        d.commit()
+    assert get(c,"orders").json()["orders"]==[]
+    assert get(c,"orders/ORDER-A").status_code==404
+    assert get(c,"orders/DOES-NOT-EXIST").status_code==404
+    with DB(env.db) as d:
+        grant=d.get(StaffScope,("staff","A"))
+        grant.store_ids=[]
+        d.commit()
+    assert get(c,"orders").status_code==403
+    with DB(env.db) as d:
+        grant=d.get(StaffScope,("staff","A"))
+        grant.store_ids=None
+        grant.menus={"stores":["read"]}
+        d.commit()
+    assert get(c,"stores").status_code==200
+    assert get(c,"orders").status_code==403
+    assert c.get("/api/admin/mcp-status").status_code==403
+    assert c.patch("/api/admin/users/admin",json={"active":False}).status_code==403
+
+def test_admin_controls(env):
+    s=admin(); c=client()
+    aid=approved(c,s)
+    uid=c.get("/api/auth/me").json()["id"]
+    assert c.get("/api/admin/mcp-status").status_code==403
+    assert s.get("/api/admin/mcp-status").json()["active_clients"]==0
+    assert s.get("/api/admin/mcp-status").json()["live_verified"] is False
+    assert s.patch("/api/admin/users/missing",json={"active":False}).status_code==404
+    assert s.patch("/api/admin/users/"+s.get("/api/auth/me").json()["id"],json={"active":False}).status_code==403
+    assert s.patch("/api/admin/users/"+uid,json={"active":False}).json()["active"] is False
+    assert c.get("/api/auth/me").status_code==401
+    assert s.patch("/api/admin/users/"+uid,json={"active":True}).json()["active"] is True
+    pending=sign(client(),"pending@example.invalid").json()["requester_id"]
+    assert s.patch("/api/admin/users/"+pending,json={"active":True}).status_code==409
+    staff=s.post("/api/staff",json={"full_name":"Staff","email":"staff@example.invalid","password":"synthetic-only-123","easyboss_account_ids":[aid],"permissions":{"home":["read"]}}).json()["id"]
+    assert s.delete("/api/staff/"+staff).status_code==200
+    assert s.patch("/api/admin/users/"+staff,json={"active":True}).status_code==409

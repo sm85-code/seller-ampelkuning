@@ -1,0 +1,149 @@
+"""Cookie-authenticated dashboard, strictly read-only upstream."""
+from datetime import date
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session as DB
+from seller.auth import (current, db_dep, me, authorize, fail, audit, super_admin,
+                         Input, user_view, revoke)
+from seller.models import User, EasyBossAccount, StaffScope, MCPOAuthClient, MCPOAuthToken, AccountRequest, now
+from seller.easyboss import Denied, BrokerError
+from seller.mcp_read import run_account, account_status
+from seller.mcp_catalog import Platform
+
+router = APIRouter(prefix="/api")
+
+@router.get("/accounts")
+def accounts(user: User = Depends(current), db: DB = Depends(db_dep)):
+    return [{**a, "session_status": account_status(db, db.get(EasyBossAccount, a["id"]))["session_status"]}
+            for a in me(user, db)["accounts"]]
+
+def scope_for(db, user, aid, menu, store_id=None):
+    scope = db.get(StaffScope, (user.id, aid)) if user.role == "staff" else None
+    allowed = scope.store_ids if scope else None
+    if allowed is not None:
+        if not allowed or (store_id is not None and store_id not in allowed):
+            fail(403, "Toko di luar izin.")
+        if menu in ("reports", "collect_box"):
+            fail(403, "Data agregat tidak dapat dipisahkan per toko.")
+        authorize(db, user, aid, menu, store_id=store_id or allowed[0])
+    else:
+        authorize(db, user, aid, menu)
+    return [store_id] if store_id is not None else allowed
+
+def read(db, request, user, aid, menu, key, args, store_id=None):
+    allowed = scope_for(db, user, aid, menu, store_id)
+    outcome = "failed"
+    try:
+        result = run_account(db, request.app.state.broker, aid, key, args)
+        db.refresh(user)
+        # Flush quarantine/session changes before rechecking grants.
+        db.flush()
+        db.expire_all()
+        allowed = scope_for(db, user, aid, menu, store_id)
+        if allowed is not None and key != "status":
+            field = "stores" if key == "stores" else "products" if key.startswith("products_") else "orders"
+            result[field] = [r for r in result[field] if r.get("shopId") is not None and str(r["shopId"]) in allowed]
+            # Never return counts, completeness or next-page hints derived from other stores.
+            result = {field: result[field], "total": None, "complete": False,
+                      "page": args.get("page", 1), "scope_filtered": True}
+        outcome = "ok"
+        return result
+    except Denied:
+        fail(403, "Akun atau parameter tidak diizinkan.")
+    except BrokerError as exc:
+        if key == "order_detail" and str(exc) == "Pesanan tidak ditemukan atau nomor ambigu":
+            fail(404, "Pesanan tidak ditemukan.")
+        fail(503, "Sesi atau data EasyBoss tidak tersedia. Tidak ada perubahan data.")
+    finally:
+        audit(db, user.id, "dashboard_" + key, outcome, account=aid)
+        db.commit()
+
+@router.get("/dashboard/summary")
+def summary(request: Request, account_id: str, platform: Platform = "shopee",
+            user: User = Depends(current), db: DB = Depends(db_dep)):
+    allowed = scope_for(db, user, account_id, "home")
+    account = read(db, request, user, account_id, "home", "status", {})
+    stores = read(db, request, user, account_id, "home", "stores", {"platform": platform})
+    orders = read(db, request, user, account_id, "home", "orders",
+                  {"platform": platform, "page": 1, "page_size": 5})
+    return {"account": account, "store_count": stores["total"], "order_count": orders["total"],
+            "recent_orders": orders["orders"], "scope_filtered": allowed is not None}
+
+@router.get("/dashboard/stores")
+def stores(request: Request, account_id: str, platform: Platform = "shopee",
+           user: User = Depends(current), db: DB = Depends(db_dep)):
+    return read(db, request, user, account_id, "stores", "stores", {"platform": platform})
+
+@router.get("/dashboard/orders")
+def orders(request: Request, account_id: str, platform: str = "", tab: str = "all",
+           page: int = 1, page_size: int = 20, store_id: str | None = None,
+           user: User = Depends(current), db: DB = Depends(db_dep)):
+    return read(db, request, user, account_id, "orders", "orders",
+                {"platform": platform, "tab": tab, "page": page, "page_size": page_size}, store_id)
+
+@router.get("/dashboard/orders/{order_id}")
+def order_detail(request: Request, account_id: str, order_id: str, store_id: str | None = None,
+                 user: User = Depends(current), db: DB = Depends(db_dep)):
+    result = read(db, request, user, account_id, "orders", "order_detail", {"order_number": order_id}, store_id)
+    if not result["orders"]:
+        fail(404, "Pesanan tidak ditemukan.")
+    return {"order": result["orders"][0], "detail_level": "list_projection"}
+
+@router.get("/dashboard/products")
+def products(request: Request, account_id: str, platform: Platform = "shopee", status: str = "onsale",
+             keyword: str = "", page: int = 1, page_size: int = 20, store_id: str | None = None,
+             user: User = Depends(current), db: DB = Depends(db_dep)):
+    return read(db, request, user, account_id, "products", "products_" + platform,
+                {"platform": platform, "status": status, "keyword": keyword, "page": page, "page_size": page_size}, store_id)
+
+@router.get("/dashboard/products/{product_id}")
+def product_detail(request: Request, account_id: str, product_id: str, platform: Platform = "shopee",
+                   status: str = "onsale", keyword: str = "", page: int = 1, page_size: int = 20,
+                   store_id: str | None = None, user: User = Depends(current), db: DB = Depends(db_dep)):
+    result = products(request, account_id, platform, status, keyword, page, page_size, store_id, user, db)
+    matches = [p for p in result["products"] if product_id in (str(p.get("itemId", "")), str(p.get("platformItemId", "")))]
+    if len(matches) != 1:
+        fail(404, "Produk tidak ditemukan atau ID ambigu pada halaman ini.")
+    return {"product": matches[0], "detail_level": "list_projection"}
+
+@router.get("/dashboard/collect-box")
+def collect_box(request: Request, account_id: str, user: User = Depends(current), db: DB = Depends(db_dep)):
+    return {key: read(db, request, user, account_id, "collect_box", "collect_box_" + key, {})
+            for key in ("sources", "quota", "month")}
+
+@router.get("/dashboard/reports")
+def reports(request: Request, account_id: str, date_from: date, date_to: date,
+            platform: Platform = "shopee", basis: str = "start",
+            user: User = Depends(current), db: DB = Depends(db_dep)):
+    return read(db, request, user, account_id, "reports", "reports",
+                {"platform": platform, "date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "basis": basis})
+
+class UserPatch(Input):
+    active: bool
+
+@router.patch("/admin/users/{id}")
+def update_user(id: str, payload: UserPatch, actor: User = Depends(super_admin), db: DB = Depends(db_dep)):
+    u = db.get(User, id, with_for_update=True)
+    if not u:
+        fail(404, "User tidak ditemukan.")
+    if u.role == "super_admin":
+        fail(403, "Super Admin tidak dapat dinonaktifkan dari panel.")
+    if payload.active and u.role == "account_admin" and not db.scalar(
+        select(AccountRequest.id).where(AccountRequest.requester_id == id, AccountRequest.status == "approved")):
+        fail(409, "Pendaftaran harus disetujui terlebih dahulu.")
+    if payload.active and u.role == "staff" and not u.password_hash:
+        fail(409, "Reset password staf terlebih dahulu.")
+    u.active = payload.active
+    if not u.active:
+        revoke(db, u)
+    audit(db, actor.id, "admin_user_update")
+    db.commit()
+    return user_view(u)
+
+@router.get("/admin/mcp-status")
+def mcp_status(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
+    return {"endpoint": "https://easyboss-mcp.ampelkuning.com/mcp",
+            "active_clients": db.scalar(select(func.count()).select_from(MCPOAuthClient).where(MCPOAuthClient.active)),
+            "active_access_tokens": db.scalar(select(func.count()).select_from(MCPOAuthToken).where(
+                MCPOAuthToken.kind == "access", MCPOAuthToken.revoked == False, MCPOAuthToken.expires_at > now())),
+            "live_verified": False}

@@ -2,6 +2,7 @@ import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from seller.auth import configure, install
+from seller.dashboard import router as dashboard_router
 
 @asynccontextmanager
 async def lifespan(app):
@@ -11,6 +12,7 @@ async def lifespan(app):
 
 app = FastAPI(title="Seller Ampel Kuning", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 install(app)
+app.include_router(dashboard_router)
 
 @app.get("/health")
 def health():
