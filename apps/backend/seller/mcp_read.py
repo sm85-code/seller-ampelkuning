@@ -1,0 +1,154 @@
+"""Account-bound read executor. No password fallback, raw upstream response or arbitrary URL."""
+import json
+import math
+import re
+import httpx
+from sqlalchemy import select
+from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, IdentityMismatch, SessionExpired, ORIGIN, MAX_BYTES
+from seller.crypto import SecretError
+from seller.models import EasyBossAccount, Session, now
+from seller.mcp_oauth import expired
+from seller.mcp_catalog import resolve
+
+STORE_FIELDS=("shopId","shopName","platformShopName","platform","site","status")
+PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status","price","stock","currency")
+SOURCE_FIELDS=("source","sourceName","platform","site","name")
+ORDER_FIELDS=("opOrderPackageId","shopId","appPackageOperateStatus","gmtLastDelivery")
+ORDER_INFO_FIELDS=("platformOrderSn","platform","orderAmount","gmtOrderStart","gmtLastDelivery")
+REPORT_FIELDS=("orderCount","exchangedOrderAmount","exchangedOrderProfit","exchangedOrderAlreadySettledAmountTotal",
+               "exchangedOrderUnSettledAmountTotal","exchangedCostAmount","exchangedRefundAmount","exchangedEscrowAmount")
+QUOTA_FIELDS={"collect_box_quota":("currentCnt","maxLimit"),"collect_box_month":("totalNum","usedNum"),
+              "lazada_choice_count":("count",),"warehouse_unauthorized_count":("unauthorizedCount",)}
+
+def safe_value(value,secrets):
+    if value is None or type(value) in (int,bool) or (type(value) is float and math.isfinite(value)):
+        return value
+    if isinstance(value,str) and len(value)<=512 and not any(v and v in value for v in secrets) and not any(0xD800<=ord(c)<=0xDFFF for c in value):
+        if not re.search(r"(?i)(bearer\s|(?:password|passwd|cookie|token|secret|authorization|api[_-]?key)\s*[:=])",value):
+            return value
+    return None
+
+def project(row,fields,secrets):
+    if not isinstance(row,dict):
+        raise BrokerError("Skema upstream berubah")
+    return {k:safe_value(row[k],secrets) for k in fields if k in row}
+
+def rows(result,key):
+    value=result.get(key)
+    if not isinstance(value,list) or len(value)>1000:
+        raise BrokerError("Skema upstream berubah")
+    return value
+
+def page_info(total,a):
+    complete=type(total) is int and a.page*a.page_size>=total
+    return {"page":a.page,"page_size":a.page_size,"complete":complete,
+            "next_page":a.page+1 if not complete and a.page<1000 else None}
+
+def output(key,result,a,secrets):
+    if key=="stores":
+        stores=[project(r,STORE_FIELDS,secrets) for r in rows(result,"shopList")]
+        total=safe_value(result.get("total"),secrets)
+        return {"stores":stores,"total":total,"complete":type(total) is int and total==len(stores)}
+    if key in ("orders","order_detail"):
+        data=[]
+        for r in rows(result,"packageList"):
+            item=project(r,ORDER_FIELDS,secrets)
+            info=project(r.get("orderInfo"),ORDER_INFO_FIELDS,secrets)
+            if key=="order_detail" and info.get("platformOrderSn")!=a.order_number:
+                continue
+            item.update(info)
+            if item.get("platformOrderSn") is None or item.get("shopId") is None:
+                raise BrokerError("Skema pesanan berubah")
+            data.append(item)
+        if key=="order_detail" and len(data)!=1:
+            raise BrokerError("Pesanan tidak ditemukan atau nomor ambigu")
+        if key=="order_detail":
+            return {"orders":data,"total":len(data),"detail_level":"list_projection"}
+        total=safe_value(result.get("total"),secrets)
+        return {"orders":data,"total":total,**page_info(total,a)}
+    if key.startswith("products_"):
+        products=[project(r,PRODUCT_FIELDS,secrets) for r in rows(result,"itemList")]
+        if any(p.get("itemId") is None and p.get("platformItemId") is None for p in products):
+            raise BrokerError("Skema produk berubah")
+        total=safe_value(result.get("total"),secrets)
+        return {"products":products,"total":total,**page_info(total,a)}
+    if key=="collect_box_sources":
+        values=rows(result,"collectedSourceList")
+        return {"sources":[project(v,SOURCE_FIELDS,secrets) if isinstance(v,dict) else safe_value(v,secrets) for v in values],
+                "source_count":len(values),"item_listing_available":False}
+    fields=REPORT_FIELDS if key=="reports" else QUOTA_FIELDS[key]
+    result=project(result,fields,secrets)
+    if not result:
+        raise BrokerError("Skema upstream berubah")
+    return result
+
+def xhr(broker,cookies,key,arguments,shop_ids=()):
+    binding,a=resolve(key,arguments)
+    data=ReadGuard.check_mcp(key,binding.method,binding.path,arguments,shop_ids)
+    jar=broker._jar(cookies)
+    if data is not None:
+        data={name:str(item) for k,v in data.items() for name,item in ([(f"{k}[{i}]",x) for i,x in enumerate(v)] if isinstance(v,list) else [(k,v)])}
+    try:
+        with httpx.Client(cookies=jar,transport=broker._transport,trust_env=False,follow_redirects=False,timeout=20) as client:
+            with client.stream(binding.method,ORIGIN+binding.path,data=data,headers={
+                "Accept":"application/json","X-Requested-With":"XMLHttpRequest","User-Agent":"Mozilla/5.0"}) as res:
+                if res.status_code in (401,403):
+                    raise SessionExpired("Sesi kedaluwarsa")
+                if res.status_code!=200 or "application/json" not in res.headers.get("content-type","").lower():
+                    raise BrokerError("EasyBoss tidak tersedia")
+                raw=bytearray()
+                for part in res.iter_bytes():
+                    raw.extend(part)
+                    if len(raw)>MAX_BYTES:
+                        raise BrokerError("Respons terlalu besar")
+                result=json.loads(raw)
+    except BrokerError:
+        raise
+    except Exception:
+        raise BrokerError("Permintaan EasyBoss gagal") from None
+    if not isinstance(result,dict) or (result.get("result") is not True and result.get("result")!="success"):
+        raise BrokerError("EasyBoss menolak query")
+    return output(key,result,a,[c["value"] for c in cookies])
+
+def account_status(db,a):
+    s=db.get(Session,a.id)
+    return {"id":a.id,"label":a.alias,"state":a.state,"session_status":"available" if s and not (s.expires_at and expired(s)) else "unavailable",
+            "read_enabled":a.read_enabled,"write_enabled":False,"configured_write_enabled":a.write_enabled}
+
+def list_accounts(db):
+    return [account_status(db,a) for a in db.scalars(select(EasyBossAccount).where(EasyBossAccount.state=="active").order_by(EasyBossAccount.id))]
+
+def run_account(db,broker,account_id,key,arguments):
+    a=db.get(EasyBossAccount,account_id,with_for_update=True)
+    if not a or a.state!="active" or not a.read_enabled or not a.upstream_id:
+        raise Denied("Akun tidak tersedia")
+    s=db.get(Session,a.id)
+    if not s or (s.expires_at and expired(s)):
+        raise SessionExpired("Sesi tidak tersedia")
+    with broker._locked(a.id):
+        try:
+            cookies=broker._box.open(s.cookie_ciphertext,purpose="cookie",account_id=a.id)
+            broker._identity(AccountContext(a.id,a.login_email,a.upstream_id),cookies,"cookie")
+            if key=="status":
+                s.verified_at=now()
+                return {**account_status(db,a),"session_status":"verified"}
+            _,args=resolve(key,arguments)
+            if key.startswith("products_"):
+                shop_data=xhr(broker,cookies,"stores",{"platform":args.platform})
+                if not shop_data["complete"] or any(row.get("shopId") is None for row in shop_data["stores"]):
+                    raise BrokerError("Daftar toko belum lengkap")
+                ids=[str(row["shopId"]) for row in shop_data["stores"]]
+                if not ids:
+                    return {"products":[],"total":0,**page_info(0,args)}
+                return xhr(broker,cookies,key,arguments,ids)
+            return xhr(broker,cookies,key,arguments)
+        except (IdentityMismatch,SecretError):
+            a.state="quarantined"
+            a.cookie_ciphertext=None
+            db.delete(s)
+            raise Denied("Identitas akun tidak cocok") from None
+        except SessionExpired:
+            a.state="expired"
+            a.cookie_ciphertext=None
+            db.delete(s)
+            raise

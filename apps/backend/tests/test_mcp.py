@@ -1,0 +1,413 @@
+"""Offline Stage 1C protocol, OAuth and account-bound upstream regression."""
+import base64
+import os
+import re
+from datetime import timedelta
+from hashlib import sha256
+from types import SimpleNamespace
+from urllib.parse import parse_qs,urlsplit
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session as DB
+from seller.auth import configure,password_hash,token_digest
+from seller.crypto import SecretBox
+from seller.easyboss import IDENTITY,ORIGIN,ReadGuard,Denied
+from seller.models import User,EasyBossAccount,Session,MCPOAuthClient,MCPOAuthToken,MCPOAuthFlow,AuditLog,now
+from seller.real_login import RealLoginBroker
+from seller.mcp_main import app,TOOLS
+from seller.mcp_oauth import ISSUER,RESOURCE,SCOPE
+from seller.mcp_catalog import CATALOG
+from test_foundation import db,cookies
+
+PW="synthetic-only-password"
+REDIRECT="https://chatgpt.com/connector/oauth/test"
+V="v"*43
+CH=base64.urlsafe_b64encode(sha256(V.encode()).digest()).decode().rstrip("=")
+
+@pytest.fixture
+def mcp_env(db,monkeypatch):
+    for key in ("SUPER_ADMIN_EMAIL","SUPER_ADMIN_PASSWORD","SUPER_ADMIN_PASSWORD_HASH"):
+        monkeypatch.delenv(key,raising=False)
+    box=SecretBox(os.urandom(32))
+    seen=[]
+    mode={"error":None}
+    def handler(req):
+        cookie=req.headers.get("cookie")
+        assert cookie in ("sid=synthetic-A","sid=synthetic-B")
+        a=cookie[-1]
+        path=req.url.path
+        seen.append((a,req.method,path,parse_qs(req.content.decode())))
+        assert req.url.host=="www.easyboss.com" and "authorization" not in req.headers
+        if path==IDENTITY:
+            if mode["error"]=="identity":
+                a="B" if a=="A" else "A"
+            return httpx.Response(200,json={"result":"success","accountInfo":{"accountId":"up-"+a,"email":a.lower()+"@example.invalid"}})
+        if mode["error"]=="redirect":
+            return httpx.Response(302,headers={"location":"https://evil.invalid/"})
+        if mode["error"]=="expired":
+            return httpx.Response(401)
+        if mode["error"]=="huge":
+            return httpx.Response(200,content=b"x"*(2*1024*1024+1),headers={"content-type":"application/json"})
+        if mode["error"]=="bad-rows":
+            return httpx.Response(200,json={"result":True,"shopList":{}})
+        if mode["error"]=="bad-row":
+            return httpx.Response(200,json={"result":True,"shopList":[1]})
+        if mode["error"]=="partial-shops":
+            return httpx.Response(200,json={"result":True,"shopList":[{"shopId":a}],"total":2})
+        if mode["error"]=="empty-shops":
+            return httpx.Response(200,json={"result":True,"shopList":[],"total":0})
+        if mode["error"]=="empty-fields":
+            return httpx.Response(200,json={"result":True})
+        if mode["error"]=="bad-json":
+            return httpx.Response(200,content=b"not-json",headers={"content-type":"application/json"})
+        if mode["error"]=="failed":
+            return httpx.Response(200,json={"result":False,"password":"synthetic-A"})
+        if path==CATALOG["stores"].path:
+            return httpx.Response(200,json={"result":"success","shopList":[{"shopId":a,"shopName":"Store "+a,"password":"hidden","accessToken":"hidden","status":"sid=synthetic-"+a}],"total":1})
+        if path==CATALOG["orders"].path:
+            orders=[{"opOrderPackageId":a,"shopId":a,"orderInfo":{"platformOrderSn":"ORDER-"+a,"orderAmount":123,"email":"private@example.invalid"},"cookie":"synthetic-"+a}]
+            if mode["error"]=="bad-order":
+                del orders[0]["shopId"]
+            return httpx.Response(200,json={"result":"success","packageList":orders,"total":1})
+        if path in [CATALOG[k].path for k in CATALOG if k.startswith("products_")]:
+            assert parse_qs(req.content.decode())["shopId[0]"]==[a]
+            items=[{"itemId":a,"title":"Product "+a,"password":"hidden"}]
+            if mode["error"]=="bad-product":
+                del items[0]["itemId"]
+            if mode["error"]=="duplicate-product":
+                items=items+items
+            return httpx.Response(200,json={"result":True,"itemList":items,"total":len(items)})
+        if path==CATALOG["reports"].path:
+            return httpx.Response(200,json={"result":True,"orderCount":3,"exchangedOrderAmount":100,"token":"hidden"})
+        if path==CATALOG["collect_box_sources"].path:
+            return httpx.Response(200,json={"result":True,"collectedSourceList":["shopee",{"sourceName":"TikTok","password":"hidden","cookie":"synthetic-A"}]})
+        return httpx.Response(200,json={"result":True,"currentCnt":1,"maxLimit":10,"totalNum":10,"usedNum":1,"count":1,"unauthorizedCount":0})
+    broker=RealLoginBroker(box,transport=httpx.MockTransport(handler))
+    configure(app,db,box,broker)
+    with DB(db) as d:
+        d.add_all([User(id="super",email="super@example.invalid",role="super_admin",active=True,password_hash=password_hash(PW)),
+                   User(id="admin",email="admin@example.invalid",role="account_admin",active=True,password_hash=password_hash(PW)),
+                   User(id="staff",email="staff@example.invalid",role="staff",active=True,password_hash=password_hash(PW)),
+                   User(id="inactive",email="inactive@example.invalid",role="super_admin",active=False,password_hash=password_hash(PW))])
+        d.flush()
+        for a in ("A","B"):
+            enc=broker.seal_cookies(a,cookies("synthetic-"+a))
+            d.add(EasyBossAccount(id=a,owner_id="admin",alias="Account "+a,login_email=a.lower()+"@example.invalid",upstream_id="up-"+a,
+                credential_ciphertext=box.seal({"email":a.lower()+"@example.invalid","password":PW},purpose="credential",account_id=a),
+                cookie_ciphertext=enc,state="active",write_enabled=True))
+            d.flush()
+            d.add(Session(account_id=a,cookie_ciphertext=enc))
+        d.commit()
+    c=TestClient(app,base_url=ISSUER)
+    yield SimpleNamespace(db=db,client=c,seen=seen,mode=mode,box=box,broker=broker)
+    for attr in ("engine","box","broker"):
+        delattr(app.state,attr)
+
+def register(c):
+    r=c.post("/oauth/register",json={"redirect_uris":[REDIRECT],"token_endpoint_auth_method":"none"})
+    assert r.status_code==201,r.text
+    return r.json()["client_id"]
+
+def authorize(c,cid,**changes):
+    return c.get("/oauth/authorize",params={"client_id":cid,"redirect_uri":REDIRECT,"resource":RESOURCE,"response_type":"code",
+             "scope":SCOPE,"code_challenge":CH,"code_challenge_method":"S256","state":"synthetic-state",**changes})
+
+def consent(c,cid,email="super@example.invalid",pw=PW,**changes):
+    r=authorize(c,cid)
+    assert r.status_code==200,r.text
+    flow=re.search('name="flow" value="([^"]+)"',r.text)[1]
+    csrf=re.search('name="csrf" value="([^"]+)"',r.text)[1]
+    return c.post("/oauth/authorize",data={"flow":flow,"csrf":csrf,"email":email,"password":pw,**changes},
+                  headers={"Origin":ISSUER},follow_redirects=False)
+
+def code(c,cid):
+    r=consent(c,cid)
+    assert r.status_code==303,r.text
+    q=parse_qs(urlsplit(r.headers["location"]).query)
+    assert q["state"]==["synthetic-state"] and q["iss"]==[ISSUER]
+    return q["code"][0]
+
+def exchange(c,cid,code_value,**changes):
+    return c.post("/oauth/token",data={"grant_type":"authorization_code","client_id":cid,"code":code_value,
+                  "redirect_uri":REDIRECT,"code_verifier":V,"resource":RESOURCE,**changes})
+
+def refresh(c,cid,value,**changes):
+    return c.post("/oauth/token",data={"grant_type":"refresh_token","client_id":cid,"refresh_token":value,"resource":RESOURCE,**changes})
+
+def login(c):
+    cid=register(c)
+    r=exchange(c,cid,code(c,cid))
+    assert r.status_code==200,r.text
+    return cid,r.json()
+
+def rpc(c,token,method,params=None,**changes):
+    return c.post("/mcp",headers={"Authorization":"Bearer "+token},json={"jsonrpc":"2.0","id":1,"method":method,"params":params or {},**changes})
+
+def call(c,token,name,args):
+    return rpc(c,token,"tools/call",{"name":name,"arguments":args}).json()["result"]
+
+def test_oauth_lifecycle(mcp_env):
+    c=mcp_env.client
+    for path in ("/.well-known/oauth-protected-resource","/.well-known/oauth-protected-resource/mcp"):
+        assert c.get(path).json()["resource"]==RESOURCE
+    assert c.get("/.well-known/oauth-authorization-server").json()["code_challenge_methods_supported"]==["S256"]
+    assert c.get("/health").json()=={"status":"ok"}
+    assert c.get("/api/auth/me").status_code==404
+    for verb in ("get","post","delete"):
+        r=getattr(c,verb)("/mcp")
+        assert r.status_code==401 and "resource_metadata" in r.headers["www-authenticate"]
+    assert rpc(c,"wrong","tools/list").status_code==401
+    cid=register(c)
+    for changes in ({"resource":"https://other.invalid"},{"code_challenge_method":"plain"},{"redirect_uri":"https://evil.invalid"},{"state":""},{"client_id":"unknown"}):
+        assert authorize(c,cid,**changes).status_code==400
+    for role in ("admin","staff","inactive","missing"):
+        assert consent(c,cid,role+"@example.invalid").status_code==403
+    assert consent(c,cid,pw="wrong").status_code==403
+    assert consent(c,cid,csrf="wrong").status_code==403
+    assert c.post("/oauth/authorize",data={}).status_code==403
+    co=code(c,cid)
+    for changes in ({"code_verifier":"x"*43},{"code_verifier":"short"},{"redirect_uri":"https://evil.invalid"},{"client_id":"other"},{"resource":"bad"}):
+        assert exchange(c,cid,co,**changes).status_code==400
+    r=exchange(c,cid,co)
+    assert r.status_code==200
+    value=r.json()
+    assert exchange(c,cid,co).status_code==400
+    access=value["access_token"]
+    assert rpc(c,access,"initialize",{"protocolVersion":"2025-03-26"}).json()["result"]["protocolVersion"]=="2025-03-26"
+    assert c.get("/mcp",headers={"Authorization":"Bearer "+access}).status_code==405
+    assert c.delete("/mcp",headers={"Authorization":"Bearer "+access}).status_code==405
+    r=refresh(c,cid,value["refresh_token"])
+    assert r.status_code==200
+    updated=r.json()
+    assert rpc(c,access,"tools/list").status_code==401
+    assert rpc(c,updated["access_token"],"ping").status_code==200
+    assert refresh(c,cid,value["refresh_token"]).status_code==400
+    assert rpc(c,updated["access_token"],"ping").status_code==401
+    cid,value=login(c)
+    with DB(mcp_env.db) as d:
+        all_rows=d.scalars(select(MCPOAuthToken)).all()
+        assert all(len(row.token_hash)==64 and row.token_hash not in value.values() for row in all_rows)
+        assert d.get(MCPOAuthClient,cid).owner_id=="super"
+    assert c.post("/oauth/revoke",data={"client_id":cid,"token":value["refresh_token"]}).status_code==200
+    assert rpc(c,value["access_token"],"ping").status_code==401
+
+def test_forbidden_roles_and_expiry(mcp_env):
+    c=mcp_env.client
+    cid,value=login(c)
+    token=value["access_token"]
+    for role in ("account_admin","staff"):
+        with DB(mcp_env.db) as d:
+            d.get(User,"super").role=role
+            d.commit()
+        assert rpc(c,token,"tools/list").status_code==403
+        assert refresh(c,cid,value["refresh_token"]).status_code==400
+    with DB(mcp_env.db) as d:
+        u=d.get(User,"super")
+        u.role="super_admin"
+        row=d.scalar(select(MCPOAuthToken).where(MCPOAuthToken.token_hash==token_digest(token)))
+        row.expires_at=now()-timedelta(seconds=1)
+        d.commit()
+    assert rpc(c,token,"tools/list").status_code==401
+    cid,value=login(c)
+    with DB(mcp_env.db) as d:
+        d.get(User,"super").active=False
+        d.commit()
+    assert rpc(c,value["access_token"],"tools/list").status_code==401
+
+def test_tools_and_isolation(mcp_env):
+    c=mcp_env.client
+    _,value=login(c)
+    token=value["access_token"]
+    items=rpc(c,token,"tools/list").json()["result"]["tools"]
+    assert {x["name"] for x in items}==set(TOOLS) and all(x["annotations"]["readOnlyHint"] for x in items)
+    data=call(c,token,"easyboss_list_accounts",{})["structuredContent"]
+    assert [a["id"] for a in data["accounts"]]==["A","B"] and all(not a["write_enabled"] for a in data["accounts"])
+    assert call(c,token,"easyboss_catalog_search",{"query":"product"})["structuredContent"]["total"]==3
+    assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"stores"})["structuredContent"]["method"]=="POST"
+    for a in ("A","B"):
+        result=call(c,token,"easyboss_account_status",{"account_id":a})
+        assert result["structuredContent"]["session_status"]=="verified"
+        result=call(c,token,"easyboss_list_stores",{"account_id":a})
+        assert result["structuredContent"]["stores"][0]["shopId"]==a and "synthetic-" not in str(result) and "hidden" not in str(result)
+        result=call(c,token,"easyboss_list_orders",{"account_id":a})
+        assert result["structuredContent"]["orders"][0]["platformOrderSn"]=="ORDER-"+a and "private@" not in str(result)
+        result=call(c,token,"easyboss_get_order_detail",{"account_id":a,"order_number":"ORDER-"+a})
+        assert result["structuredContent"]["orders"][0]["shopId"]==a
+        for platform in ("shopee","tiktok","lazada"):
+            result=call(c,token,"easyboss_list_products",{"account_id":a,"platform":platform})
+            assert result["structuredContent"]["products"][0]["itemId"]==a
+            detail=call(c,token,"easyboss_get_product_detail",{"account_id":a,"platform":platform,"item_id":a})["structuredContent"]
+            assert detail["found"] and detail["product"]["itemId"]==a and detail["detail_level"]=="list_projection"
+        sources=call(c,token,"easyboss_list_collect_box",{"account_id":a})["structuredContent"]
+        assert sources["source_count"]==2 and not sources["item_listing_available"] and "hidden" not in str(sources)
+        result=call(c,token,"easyboss_get_reports",{"account_id":a,"date_from":"2026-12-01","date_to":"2026-12-02"})
+        assert result["structuredContent"]["orderCount"]==3
+        for key in ("collect_box_quota","collect_box_month","lazada_choice_count","warehouse_unauthorized_count"):
+            assert not call(c,token,"easyboss_readonly_xhr_query",{"account_id":a,"endpoint_id":key}).get("isError")
+    before=len(mcp_env.seen)
+    for key in ("https://evil.invalid","/api/order/package/shipPackages","status","not-in-catalog"):
+        assert call(c,token,"easyboss_readonly_xhr_query",{"account_id":"A","endpoint_id":key})["isError"]
+    assert call(c,token,"easyboss_list_orders",{"account_id":"A","page_size":100})["isError"]
+    assert call(c,token,"easyboss_list_orders",{})["isError"]
+    assert call(c,token,"easyboss_readonly_xhr_query",{"account_id":"A","endpoint_id":"products_tiktok","arguments":{"platform":"shopee"}})["isError"]
+    assert call(c,token,"easyboss_readonly_xhr_query",{"account_id":"A","endpoint_id":"stores","arguments":{"url":"https://evil.invalid"}})["isError"]
+    assert call(c,token,"easyboss_unknown",{"account_id":"A"})["isError"]
+    assert len(mcp_env.seen)==before
+    for method,path in (("POST","https://evil.invalid"),("GET",CATALOG["stores"].path),("POST","/api/order/package/shipPackages")):
+        with pytest.raises(Denied):
+            ReadGuard.check_mcp("stores",method,path,{})
+    with DB(mcp_env.db) as d:
+        logs=d.scalars(select(AuditLog)).all()
+        assert len(logs)>20
+        assert all("synthetic" not in str((r.operation,r.outcome,r.account_id)) for r in logs)
+        assert {r.account_id for r in logs}>={"A","B"}
+
+def test_upstream_fail_closed(mcp_env):
+    c=mcp_env.client
+    _,value=login(c)
+    token=value["access_token"]
+    for mode in ("redirect","bad-json","failed"):
+        mcp_env.mode["error"]=mode
+        assert call(c,token,"easyboss_list_stores",{"account_id":"A"})["isError"]
+    mcp_env.mode["error"]="expired"
+    assert call(c,token,"easyboss_list_stores",{"account_id":"A"})["isError"]
+    mcp_env.mode["error"]="identity"
+    assert call(c,token,"easyboss_account_status",{"account_id":"B"})["isError"]
+    with DB(mcp_env.db) as d:
+        assert d.get(EasyBossAccount,"A").state=="expired"
+        assert d.get(EasyBossAccount,"B").state=="quarantined"
+        assert d.get(Session,"A") is None and d.get(Session,"B") is None
+    before=len(mcp_env.seen)
+    assert call(c,token,"easyboss_list_stores",{"account_id":"A"})["isError"]
+    assert len(mcp_env.seen)==before
+
+def test_boundary_and_protocol(mcp_env):
+    c=mcp_env.client
+    _,value=login(c)
+    token=value["access_token"]
+    for redirects in ([],["https://evil.invalid"],[REDIRECT,"https://evil.invalid"]):
+        assert c.post("/oauth/register",json={"redirect_uris":redirects}).status_code==400
+    assert c.post("/oauth/register",content=b"{").status_code==400
+    assert c.post("/oauth/register",json={}).status_code==400
+    assert c.post("/oauth/token",data={"grant_type":"unsupported"}).status_code==400
+    assert c.post("/oauth/token",json={}).status_code==415
+    assert c.post("/oauth/token",content="x=1&x=2",headers={"content-type":"application/x-www-form-urlencoded"}).status_code==400
+    assert c.post("/oauth/token",content="x="+"a"*17000,headers={"content-type":"application/x-www-form-urlencoded"}).status_code==413
+    assert c.get("/health",headers={"host":"evil.invalid"}).status_code==403
+    assert c.get("/health",headers={"origin":"https://evil.invalid"}).status_code==403
+    assert c.options("/mcp",headers={"origin":"https://chatgpt.com"}).status_code==204
+    headers={"Authorization":"Bearer "+token}
+    assert c.post("/mcp",headers=headers,content="{}").status_code==415
+    assert c.post("/mcp",headers={**headers,"mcp-protocol-version":"unknown"},json={}).status_code==400
+    assert c.post("/mcp",headers={**headers,"content-type":"application/json"},content="{").status_code==400
+    assert c.post("/mcp",headers=headers,json=[]).status_code==400
+    assert c.post("/mcp",headers=headers,json={"jsonrpc":"2.0","method":"notifications/initialized"}).status_code==202
+    assert rpc(c,token,"ping",id=None).status_code==400
+    assert rpc(c,token,"ping",params="invalid").json()["error"]["code"]==-32602
+    assert rpc(c,token,"unknown").json()["error"]["code"]==-32601
+    assert rpc(c,token,"initialize",{"protocolVersion":"unknown"}).json()["result"]["protocolVersion"]=="2025-11-25"
+    assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"unknown"})["isError"]
+    assert rpc(c,token,"tools/call",{"name":1}).json()["result"]["isError"]
+
+def test_more_negative_paths(mcp_env):
+    c=mcp_env.client
+    _,value=login(c)
+    token=value["access_token"]
+    for mode in ("huge","bad-rows","bad-row"):
+        mcp_env.mode["error"]=mode
+        assert call(c,token,"easyboss_list_stores",{"account_id":"A"})["isError"]
+    mcp_env.mode["error"]="empty-fields"
+    assert call(c,token,"easyboss_readonly_xhr_query",{"account_id":"A","endpoint_id":"collect_box_quota"})["isError"]
+    mcp_env.mode["error"]="bad-order"
+    assert call(c,token,"easyboss_list_orders",{"account_id":"A"})["isError"]
+    mcp_env.mode["error"]="bad-product"
+    assert call(c,token,"easyboss_list_products",{"account_id":"A"})["isError"]
+    mcp_env.mode["error"]="partial-shops"
+    assert call(c,token,"easyboss_list_products",{"account_id":"A"})["isError"]
+    mcp_env.mode["error"]="duplicate-product"
+    assert call(c,token,"easyboss_get_product_detail",{"account_id":"A","item_id":"A"})["isError"]
+    mcp_env.mode["error"]="empty-shops"
+    assert call(c,token,"easyboss_list_products",{"account_id":"A"})["structuredContent"]["total"]==0
+    mcp_env.mode["error"]=None
+    assert call(c,token,"easyboss_get_order_detail",{"account_id":"A","order_number":"ORDER-B"})["isError"]
+    assert not call(c,token,"easyboss_get_product_detail",{"account_id":"A","item_id":"B"})["structuredContent"]["found"]
+    assert call(c,token,"easyboss_get_reports",{"account_id":"A","date_from":"2026-01-01","date_to":"2026-03-01"})["isError"]
+    with DB(mcp_env.db) as d:
+        d.get(Session,"A").expires_at=now()-timedelta(seconds=1)
+        d.commit()
+    assert call(c,token,"easyboss_account_status",{"account_id":"A"})["isError"]
+    assert c.get("/mcp?bad=1").status_code==403
+
+def test_lifespan(monkeypatch):
+    import seller.mcp_main as main
+    called=[]
+    monkeypatch.setenv("DATABASE_URL","sqlite:///synthetic-only")
+    monkeypatch.setattr(main,"configure",lambda app:called.append(app))
+    with TestClient(main.app,base_url=ISSUER) as c:
+        assert c.get("/health").status_code==200
+    assert called==[main.app]
+
+def test_oauth_limits(mcp_env,monkeypatch):
+    import seller.mcp_oauth as oauth
+    c=mcp_env.client
+    cid=register(c)
+    monkeypatch.setattr(oauth,"MAX_CLIENTS",0)
+    assert c.post("/oauth/register",json={"redirect_uris":[REDIRECT]}).status_code==503
+    monkeypatch.setattr(oauth,"MAX_FLOWS",0)
+    assert authorize(c,cid).status_code==503
+    monkeypatch.setattr(oauth,"MAX_FLOWS",256)
+    monkeypatch.setattr(oauth,"MAX_ATTEMPTS",0)
+    assert consent(c,cid).status_code==429
+
+@pytest.mark.parametrize("target",["flow","client","code","refresh"])
+def test_atomic_conflict(mcp_env,monkeypatch,target):
+    # Simulate a losing conditional UPDATE (concurrent consumption/revocation).
+    from sqlalchemy.sql.dml import Update
+    c=mcp_env.client
+    cid=register(c)
+    if target=="code":
+        co=code(c,cid)
+    if target=="refresh":
+        value=exchange(c,cid,code(c,cid)).json()
+    original=DB.execute
+    expected={"flow":"mcp_oauth_flows","client":"mcp_oauth_clients","code":"mcp_oauth_tokens","refresh":"mcp_oauth_tokens"}[target]
+    def execute(self,statement,*args,**kwargs):
+        if isinstance(statement,Update) and statement.table.name==expected and (target!="refresh" or "mcp_oauth_tokens.id =" in str(statement)):
+            return SimpleNamespace(rowcount=0)
+        return original(self,statement,*args,**kwargs)
+    monkeypatch.setattr(DB,"execute",execute)
+    if target in ("flow","client"):
+        assert consent(c,cid).status_code==403
+    elif target=="code":
+        assert exchange(c,cid,co).status_code==400
+    else:
+        assert refresh(c,cid,value["refresh_token"]).status_code==400
+        assert rpc(c,value["access_token"],"ping").status_code==401
+
+def test_role_change_before_output(mcp_env,monkeypatch):
+    from seller import mcp_main
+    c=mcp_env.client
+    _,value=login(c)
+    def changed(db):
+        db.get(User,"super").active=False
+        db.flush()
+        return []
+    monkeypatch.setattr(mcp_main,"list_accounts",changed)
+    assert call(c,value["access_token"],"easyboss_list_accounts",{})["isError"]
+
+def test_ciphertext_cannot_cross_accounts(mcp_env):
+    c=mcp_env.client
+    _,value=login(c)
+    before=len(mcp_env.seen)
+    with DB(mcp_env.db) as d:
+        d.get(Session,"B").cookie_ciphertext=d.get(Session,"A").cookie_ciphertext
+        d.commit()
+    assert call(c,value["access_token"],"easyboss_list_stores",{"account_id":"B"})["isError"]
+    assert len(mcp_env.seen)==before
+    with DB(mcp_env.db) as d:
+        assert d.get(EasyBossAccount,"B").state=="quarantined"
+        assert d.get(Session,"A") is not None
+    assert call(c,value["access_token"],"easyboss_list_stores",{"account_id":"A"})["structuredContent"]["stores"][0]["shopId"]=="A"
+    assert call(c,value["access_token"],"easyboss_list_stores",{"account_id":["A","B"]})["isError"]

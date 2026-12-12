@@ -1,0 +1,116 @@
+"""Explicit, reviewed read bindings. No inference from HTTP verb or route name.
+
+Observed XHR source sha256: 12990c545c2eb92c9465a87bf840aa189df267dbdbe05027606e3ef935091237.
+POST payload contracts: source-only Gio /opt/ai-ops/easyboss-mcp/server.py,
+_shops, eb_pesanan_list/detail, eb_produk_list, _bill.
+All other observed endpoints are held until typed replay evidence exists.
+"""
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from seller.easyboss import Denied
+
+class Args(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+class Empty(Args):
+    pass
+
+Platform = Literal["shopee","tiktok","lazada"]
+class Stores(Args):
+    platform: Platform = "shopee"
+
+class Page(Args):
+    page: int = Field(1,ge=1,le=1000)
+    page_size: int = Field(20,ge=1,le=50)
+
+class Orders(Page):
+    platform: Literal["","shopee","tiktok","lazada"] = ""
+    tab: Literal["waitProcess","waitShip","submitPlatform","waitReceiverConfirm","finished","closed","all"] = "all"
+
+class OrderDetail(Args):
+    order_number: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
+
+class Products(Page):
+    platform: Platform = "shopee"
+    status: Literal["onsale","offline"] = "onsale"
+    keyword: str = Field("",max_length=100)
+
+class Reports(Args):
+    platform: Platform = "shopee"
+    date_from: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    basis: Literal["start","settlement"] = "start"
+
+    @model_validator(mode="after")
+    def check_range(self):
+        start,end = date.fromisoformat(self.date_from),date.fromisoformat(self.date_to)
+        if end==date.max or not 0 <= (end-start).days <= 31:
+            raise ValueError("Rentang tanggal maksimal 32 hari")
+        return self
+
+@dataclass(frozen=True)
+class Binding:
+    method: str
+    path: str
+    args: type[Args]
+    domain: str
+    description: str
+
+CATALOG = {
+    "stores":Binding("POST","/api/auth/shop/getShopList",Stores,"stores","Daftar toko per platform"),
+    "orders":Binding("POST","/api/order/package/searchOrderPackageList",Orders,"orders","Daftar pesanan per tab"),
+    "order_detail":Binding("POST","/api/order/package/searchOrderPackageList",OrderDetail,"orders","Cari nomor pesanan persis"),
+    "products_shopee":Binding("POST","/api/platform/shopee/item/item/searchItemList",Products,"products","Daftar produk Shopee"),
+    "products_tiktok":Binding("POST","/api/platform/tiktok/item/item/searchItemList",Products,"products","Daftar produk TikTok"),
+    "products_lazada":Binding("POST","/api/platform/lazada/item/item/searchItemList",Products,"products","Daftar produk Lazada"),
+    "reports":Binding("POST","/api/order/bill/getOrderTotalBillStat",Reports,"reports","Ringkasan profit atau settlement per tanggal"),
+    "collect_box_sources":Binding("GET","/api/move/common_collect_box/getCollectedSourceList",Empty,"collect_box","Daftar sumber koleksi; bukan daftar item"),
+    "collect_box_quota":Binding("GET","/api/move/common_collect_box/getCommonCollectBoxCurrentCntAndMaxLimit",Empty,"collect_box","Jumlah produk dan kapasitas Collect Box"),
+    "collect_box_month":Binding("GET","/api/move/common_collect_box/getCurrMonthCollectInfo",Empty,"collect_box","Kuota Collect Box bulan berjalan"),
+    "lazada_choice_count":Binding("GET","/api/order/package/getWaitProcessLazadaChoiceOrderCount",Empty,"orders","Jumlah pesanan Lazada Choice menunggu proses"),
+    "warehouse_unauthorized_count":Binding("GET","/api/warehouse/third_warehouse/getProviderAuthUserAuthStatusUnauthorizedCount",Empty,"warehouse","Jumlah otorisasi gudang pihak ketiga bermasalah"),
+}
+
+def metadata(key):
+    b=CATALOG[key]
+    return {"endpoint_id":key,"method":b.method,"host":"www.easyboss.com","path":b.path,
+            "domain":b.domain,"description":b.description,"input_schema":b.args.model_json_schema(),
+            "evidence":"source_and_mock_pending_live"}
+
+def resolve(key, arguments):
+    if key not in CATALOG:
+        raise Denied("Endpoint tidak diizinkan")
+    b=CATALOG[key]
+    try:
+        a=b.args.model_validate(arguments)
+    except ValidationError:
+        raise Denied("Parameter tidak valid") from None
+    if isinstance(a,Products) and key!="products_"+a.platform:
+        raise Denied("Platform tidak sesuai binding")
+    return b,a
+
+def payload(key,a,shop_ids=()):
+    if key=="stores":
+        return {"platform":a.platform,"pageNo":1,"pageSize":1000}
+    if key=="orders":
+        return {"pageSize":a.page_size,"page":a.page,"appPackageTab":a.tab,"platform":a.platform,
+                "sortField":"gmtOrderStart","sortType":"desc"}
+    if key=="order_detail":
+        return {"pageSize":5,"page":1,"appPackageTab":"all","platformOrderSns":a.order_number}
+    if key.startswith("products_"):
+        return {"status":a.status,"sortType":"desc","sortField":"platformCreate","keywordType":"title",
+                "keywordContent":a.keyword,"shopId":list(shop_ids),"pageNo":a.page,"pageSize":a.page_size}
+    if key=="reports":
+        return {"platform":a.platform,"currency":"IDR","orderGmtType":a.basis,"dataDimension":"order",
+                "gmtStartFrom":a.date_from+" 01:00:00",
+                "gmtStartTo":(date.fromisoformat(a.date_to)+timedelta(days=1)).isoformat()+" 01:00:00",
+                "page":1,"pageSize":20}
+    return None
+
+def check_binding(key, method, path, arguments, shop_ids=()):
+    b,a=resolve(key,arguments)
+    if method!=b.method or path!=b.path:
+        raise Denied("Metode atau path tidak diizinkan")
+    return payload(key,a,shop_ids)
