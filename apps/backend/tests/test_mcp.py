@@ -93,6 +93,8 @@ def mcp_env(db,monkeypatch):
         if path in [CATALOG[k].path for k in CATALOG if k.startswith("products_")]:
             assert parse_qs(req.content.decode())["shopId[0]"]==[a]
             items=[{"itemId":a,"title":"Product "+a,"password":"hidden"}]
+            if mode.get("stage2b"):
+                items[0].update(shopId=a, price=100, stock=5)
             if mode["error"]=="bad-product":
                 del items[0]["itemId"]
             if mode["error"]=="duplicate-product":
@@ -253,7 +255,7 @@ def test_tools_and_isolation(mcp_env):
     _,value=login(c)
     token=value["access_token"]
     items=rpc(c,token,"tools/list").json()["result"]["tools"]
-    assert {x["name"] for x in items}==set(TOOLS) and all(x["annotations"]["readOnlyHint"] == (x["name"]!="easyboss_order_arrange_shipment") for x in items)
+    assert {x["name"] for x in items}==set(TOOLS) and all(x["annotations"]["readOnlyHint"] == (x["name"] not in {"easyboss_order_arrange_shipment","easyboss_product_update_price_stock"}) for x in items)
     data=call(c,token,"easyboss_list_accounts",{})["structuredContent"]
     assert [a["id"] for a in data["accounts"]]==["A","B"] and all(a["write_enabled"] for a in data["accounts"])
     assert call(c,token,"easyboss_catalog_search",{"query":"product"})["structuredContent"]["total"]==3

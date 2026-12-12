@@ -216,6 +216,8 @@ def test_legacy_oauth_remains_read_only(mcp_env):
     tok=value["access_token"]
     tools=rpc(c,tok,"tools/list").json()["result"]["tools"]
     assert "easyboss_order_arrange_shipment" not in {t["name"] for t in tools}
+    assert "easyboss_product_update_price_stock" not in {t["name"] for t in tools}
+    assert call(c,tok,"easyboss_product_update_price_stock",{"account_id":"A","store_id":"A","product_id":"A","price":1})["isError"]
     assert call(c,tok,"easyboss_list_accounts",{})["structuredContent"]["accounts"]
     assert call(c,tok,"easyboss_order_arrange_shipment",TARGET)["isError"]
     assert refresh(c,cid,value["refresh_token"],scope=SCOPE).status_code==400

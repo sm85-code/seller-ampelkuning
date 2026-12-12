@@ -16,15 +16,17 @@ from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Product
 from seller.mcp_read import run_account, list_accounts
 from seller.order_actions import OrderTarget, ArrangeOrder, OrderNotFound, execute
 
+from seller.product_actions import ProductTarget, PriceStock, ProductDenied, execute_product
+
 class Account(Args):
-    account_id: str = Field(min_length=1,max_length=36)
+    account_id: str = Field(min_length=1,max_length=36,description="String field id dari easyboss_list_accounts.")
 
 class AccountStores(Stores,Account): pass
 class AccountOrders(Orders,Account): pass
 class AccountOrderDetail(OrderDetail,Account): pass
 class AccountProducts(Products,Account): pass
 class AccountProductDetail(AccountProducts):
-    item_id: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
+    item_id: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$",description="String field itemId atau platformItemId dari easyboss_list_products.")
 class AccountReports(Reports,Account): pass
 
 class Search(Args):
@@ -43,7 +45,13 @@ ORDER_ACTIONS = {"easyboss_order_get_shipping_options": "options",
                  "easyboss_order_get_shipping_label": "label"}
 WRITE_TOOL = "easyboss_order_arrange_shipment"
 
+PRODUCT_WRITE = "easyboss_product_update_price_stock"
+PRODUCT_DETAIL = "easyboss_product_get_detail"
+WRITE_TOOLS = {WRITE_TOOL, PRODUCT_WRITE}
+
 TOOLS = {
+    PRODUCT_DETAIL: (ProductTarget, "Proyeksi produk satu toko; SKU lengkap belum terverifikasi."),
+    PRODUCT_WRITE: (PriceStock, "Pratinjau harga/stok saja; eksekusi nyata ditolak sampai kontrak terverifikasi."),
     "easyboss_order_get_shipping_options": (OrderTarget, "Pratinjau kurir dan metode yang terverifikasi untuk satu pesanan. order_id = platformOrderSn (bukan opOrderPackageId), store_id = shopId, keduanya string dari easyboss_list_orders."),
     WRITE_TOOL: (ArrangeOrder, "Proses satu pesanan TikTok/Lazada dengan metode default platform. Dry run default; eksekusi memerlukan confirm=true dan dry_run=false. Jangan ulangi jika hasil tidak pasti."),
     "easyboss_order_get_shipping_label": (OrderTarget, "Ambil PDF resmi resi pesanan yang memenuhi syarat, tanpa mengubah status."),
@@ -66,20 +74,22 @@ VERSIONS=("2025-11-25","2025-06-18","2025-03-26")
 
 def directory(scope):
     return [{"name":name,"description":desc,"inputSchema":schema.model_json_schema(),
-             "annotations":{"readOnlyHint":name!=WRITE_TOOL,"destructiveHint":name==WRITE_TOOL,"idempotentHint":name!=WRITE_TOOL,"openWorldHint":True},
+             "annotations":{"readOnlyHint":name not in WRITE_TOOLS,"destructiveHint":name in WRITE_TOOLS,"idempotentHint":name not in WRITE_TOOLS,"openWorldHint":True},
              "securitySchemes":[{"type":"oauth2","scopes":[scope]}],
              "_meta":{"securitySchemes":[{"type":"oauth2","scopes":[scope]}]}}
-            for name,(schema,desc) in TOOLS.items() if name!=WRITE_TOOL or scope==SCOPE]
+            for name,(schema,desc) in TOOLS.items() if name not in WRITE_TOOLS or scope==SCOPE]
 
 def invoke(db,broker,user,name,arguments,scope):
     account_id=None
     outcome="denied"
     operation=name if name in TOOLS else "mcp_unknown_tool"
     try:
-        if name not in TOOLS or (name==WRITE_TOOL and scope!=SCOPE):
+        if name not in TOOLS or (name in WRITE_TOOLS and scope!=SCOPE):
             raise Denied("Tool tidak diizinkan")
         args=TOOLS[name][0].model_validate(arguments)
-        if name in ORDER_ACTIONS:
+        if name in (PRODUCT_DETAIL, PRODUCT_WRITE):
+            value=execute_product(db,broker,user,args,name==PRODUCT_WRITE)
+        elif name in ORDER_ACTIONS:
             value=execute(db,broker,user,ORDER_ACTIONS[name],args)
         elif name=="easyboss_list_accounts":
             value={"accounts":list_accounts(db)}
@@ -113,12 +123,12 @@ def invoke(db,broker,user,name,arguments,scope):
             raise Denied("Akses telah dicabut")
         outcome="ok"
         return {"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False,allow_nan=False)}],"structuredContent":value}
-    except OrderNotFound as e:
+    except (OrderNotFound, ProductDenied) as e:
         return {"isError":True,"content":[{"type":"text","text":str(e)}]}
     except ValidationError as e:
         # Field names only; never echo caller-supplied values.
         fields=", ".join(sorted({".".join(map(str,x["loc"])) or "argumen" for x in e.errors()}))
-        return {"isError":True,"content":[{"type":"text","text":"Argumen tidak valid ("+fields+"). Semua ID harus berupa string persis seperti pada easyboss_list_orders."}]}
+        return {"isError":True,"content":[{"type":"text","text":"Argumen tidak valid ("+fields+"). Semua ID harus berupa string persis seperti pada "+("easyboss_list_products (itemId, shopId) / easyboss_list_stores (shopId)." if name in (PRODUCT_DETAIL, PRODUCT_WRITE) else "easyboss_list_orders.")}]}
     except Denied:
         return {"isError":True,"content":[{"type":"text","text":"Tool, akun, atau parameter tidak diizinkan."}]}
     except BrokerError:
