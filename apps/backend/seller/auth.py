@@ -3,13 +3,15 @@ from datetime import timedelta, timezone
 from hashlib import sha256, scrypt
 from hmac import compare_digest
 import os
+import json
+import math
 import secrets
 from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, SecretStr, field_validator, ConfigDict
-from sqlalchemy import select, delete
+from pydantic import BaseModel, Field, SecretStr, field_validator, ConfigDict, model_validator
+from sqlalchemy import select, delete, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DB
 from seller.crypto import SecretBox, SecretError
@@ -66,10 +68,48 @@ class AccountPatch(Input):
     read_enabled: bool | None = None
     write_enabled: bool | None = None
 
+StoreIds = Annotated[list[Annotated[str, Field(min_length=1, max_length=100)]], Field(max_length=500)]
+Permissions = dict[Menu, list[Action]]
+INVALID_PERMISSIONS = "Izin tidak valid: izin tulis memerlukan izin baca dan hanya untuk Pesanan atau Produk."
+
+
+def validate_permissions(permissions):
+    for menu, actions in permissions.items():
+        if "write" in actions and ("read" not in actions or menu not in ("orders", "products")):
+            raise ValueError(INVALID_PERMISSIONS)
+    return permissions
+
+
+class AccountGrant(Input):
+    easyboss_account_id: Annotated[str, Field(min_length=1, max_length=100)]
+    store_ids: StoreIds | None = None
+    permissions: Permissions
+    _permissions = field_validator("permissions")(validate_permissions)
+
+
 class StaffGrants(Input):
-    easyboss_account_ids: Annotated[list[str], Field(min_length=1, max_length=100)]
-    store_ids: Annotated[list[Annotated[str, Field(min_length=1,max_length=100)]], Field(max_length=500)] | None = None
-    permissions: dict[Menu, list[Action]]
+    easyboss_account_ids: Annotated[list[str], Field(min_length=1, max_length=100)] | None = None
+    store_ids: StoreIds | None = None
+    permissions: Permissions | None = None
+    per_account: Annotated[list[AccountGrant], Field(min_length=1, max_length=100)] | None = None
+
+    @model_validator(mode="after")
+    def validate_grants(self):
+        if self.per_account is not None:
+            if self.model_fields_set & {"easyboss_account_ids", "store_ids", "permissions"}:
+                raise ValueError("Gunakan satu bentuk izin saja.")
+            if len({g.easyboss_account_id for g in self.per_account}) != len(self.per_account):
+                raise ValueError("Akun tidak boleh berulang.")
+        else:
+            if self.easyboss_account_ids is None or self.permissions is None:
+                raise ValueError("Akun dan izin wajib diisi.")
+            validate_permissions(self.permissions)
+        return self
+
+    def by_account(self):
+        if self.per_account is not None:
+            return {g.easyboss_account_id: g for g in self.per_account}
+        return {aid: self for aid in self.easyboss_account_ids}
 
 class StaffCreate(StaffGrants):
     full_name: Name
@@ -168,8 +208,37 @@ def account_admin(user: User = Depends(current)):
         fail(403, "Hanya Admin Akun atau Super Admin.")
     return user
 
-def audit(db, actor, operation, outcome="ok", account=None, request=None, order_id=None):
-    db.add(AuditLog(actor_id=actor, operation=operation, outcome=outcome, account_id=account, request_id=request, order_id=order_id))
+SENSITIVE_KEYS = ("password", "cookie", "token", "secret", "authorization", "ciphertext", "credential")
+
+
+def clean_detail(detail):
+    """Accept only bounded JSON primitives from deliberately selected audit fields."""
+    def clean(value, depth=0):
+        if depth > 5:
+            return None
+        if isinstance(value, dict):
+            return {k[:100]: clean(v, depth+1) for k, v in list(value.items())[:30]
+                    if isinstance(k, str) and not any(part in k.casefold() for part in SENSITIVE_KEYS)}
+        if isinstance(value, (list, tuple)):
+            return [clean(v, depth+1) for v in value[:30]]
+        if isinstance(value, str):
+            return value[:200]
+        if value is None or isinstance(value, (bool, int)):
+            return value
+        if isinstance(value, float) and math.isfinite(value):
+            return value
+        return None
+    result = clean(detail)
+    if len(json.dumps(result, ensure_ascii=True)) > 2048:
+        return {"truncated": True}
+    return result
+
+
+def audit(db, actor, operation, outcome="ok", account=None, request=None, order_id=None,
+          *, channel="dashboard", store_id=None, target_id=None, detail=None):
+    db.add(AuditLog(actor_id=actor, operation=operation, outcome=outcome, account_id=account,
+                    request_id=request, order_id=order_id, channel=channel, store_id=store_id,
+                    target_id=target_id, detail=clean_detail(detail)))
 
 def account_view(a):
     return {"id": a.id, "owner_id": a.owner_id, "account_label": a.alias, "easyboss_email": a.login_email,
@@ -178,8 +247,10 @@ def account_view(a):
 def user_view(u):
     return {"id": u.id, "email": u.email, "full_name": u.full_name, "whatsapp": u.whatsapp, "role": u.role, "active": u.active}
 
-def request_view(r):
-    return {"id": r.id, "requester_id": r.requester_id, "kind": r.kind, "easyboss_email": r.login_email,
+def request_view(db, r):
+    requester = db.get(User, r.requester_id)
+    return {"id": r.id, "requester_id": r.requester_id, "requester_name": requester.full_name,
+            "requester_whatsapp": requester.whatsapp, "kind": r.kind, "easyboss_email": r.login_email,
             "account_label": r.account_label, "status": r.status, "note": r.note, "reason": r.rejection_reason,
             "account_id": r.account_id, "reviewer_id": r.reviewer_id, "created_at": r.created_at, "reviewed_at": r.reviewed_at}
 
@@ -196,7 +267,7 @@ def add_request(db, box, user, payload, kind):
     db.flush()
     audit(db, user.id, "account_request", "pending", request=r.id)
     db.commit()
-    return request_view(r)
+    return request_view(db, r)
 
 @router.post("/auth/signup", status_code=201)
 def signup(payload: Signup, request: Request, db: DB = Depends(db_dep)):
@@ -252,6 +323,7 @@ def login(payload: Login, request: Request, response: Response, db: DB = Depends
         db.execute(delete(DashboardSession).where(DashboardSession.token_hash == token_digest(old)))
     token = secrets.token_urlsafe(32)
     db.add(DashboardSession(token_hash=token_digest(token), user_id=u.id, expires_at=now()+timedelta(hours=12)))
+    u.last_login_at = now()
     audit(db, u.id, "dashboard_login")
     db.commit()
     response.set_cookie(COOKIE, token, max_age=43200, secure=True, httponly=True, samesite="strict", path="/")
@@ -316,7 +388,7 @@ def requests(status: Status | None = None, user: User = Depends(super_admin), db
     q = select(AccountRequest).order_by(AccountRequest.created_at.desc())
     if status:
         q = q.where(AccountRequest.status == status)
-    return [request_view(r) for r in db.scalars(q)]
+    return [request_view(db, r) for r in db.scalars(q)]
 
 def pending(db, id):
     r = db.scalar(select(AccountRequest).where(AccountRequest.id == id).with_for_update())
@@ -357,7 +429,7 @@ def approve(id: str, request: Request, user: User = Depends(super_admin), db: DB
     r.status, r.reviewer_id, r.reviewed_at, r.account_id, r.credential_ciphertext = "approved", user.id, now(), aid, None
     audit(db, user.id, "request_approve", "approved", account=aid, request=r.id)
     db.commit()
-    return request_view(r)
+    return request_view(db, r)
 
 @router.post("/admin/requests/{id}/reject")
 def reject(id: str, payload: Reject = Reject(), user: User = Depends(super_admin), db: DB = Depends(db_dep)):
@@ -366,11 +438,14 @@ def reject(id: str, payload: Reject = Reject(), user: User = Depends(super_admin
     r.rejection_reason = payload.reason
     audit(db, user.id, "request_reject", "rejected", request=r.id)
     db.commit()
-    return request_view(r)
+    return request_view(db, r)
 
 @router.get("/admin/users")
 def users(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
-    return [user_view(u) for u in db.scalars(select(User))]
+    return [{**user_view(u), "created_at": u.created_at, "last_login_at": u.last_login_at,
+             "staff_owner_id": u.staff_owner_id, "owned_account_count": db.scalar(
+                 select(func.count()).select_from(EasyBossAccount).where(EasyBossAccount.owner_id == u.id))}
+            for u in db.scalars(select(User))]
 
 @router.get("/admin/accounts")
 def accounts(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
@@ -391,7 +466,7 @@ def account_patch(id: str, payload: AccountPatch, user: User = Depends(super_adm
         value = getattr(payload, field)
         if value is not None:
             setattr(a, field, value)
-    audit(db, user.id, "account_update", account=a.id)
+    audit(db, user.id, "account_update", account=a.id, detail={"changes": payload.model_dump(exclude_none=True)})
     db.commit()
     return account_view(a)
 
@@ -402,7 +477,7 @@ def logs(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
             for a in db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()))]
 
 def grant_accounts(db, actor, grants):
-    ids = set(grants.easyboss_account_ids)
+    ids = set(grants.by_account())
     rows = list(db.scalars(select(EasyBossAccount).where(EasyBossAccount.id.in_(ids))))
     if len(rows) != len(ids) or any(a.state != "active" or (actor.role != "super_admin" and a.owner_id != actor.id) for a in rows):
         fail(403, "Akun EasyBoss di luar kewenangan.")
@@ -411,15 +486,30 @@ def grant_accounts(db, actor, grants):
 def set_grants(db, staff, grants, rows):
     db.execute(delete(StaffScope).where(StaffScope.user_id == staff.id))
     db.execute(delete(StaffPermission).where(StaffPermission.user_id == staff.id))
+    by_account = grants.by_account()
     for a in rows:
-        db.add(StaffScope(user_id=staff.id, account_id=a.id, store_ids=grants.store_ids, menus=grants.permissions))
+        grant = by_account[a.id]
+        db.add(StaffScope(user_id=staff.id, account_id=a.id, store_ids=grant.store_ids, menus=grant.permissions))
         # Foundation read policy must not expose account-wide reads to store-restricted users.
-        if grants.store_ids is None and any("read" in v for v in grants.permissions.values()):
+        if grant.store_ids is None and any("read" in v for v in grant.permissions.values()):
             db.add(StaffPermission(user_id=staff.id, account_id=a.id, permission="read"))
 
 def staff_view(db, u):
-    return {**user_view(u), "grants": [{"easyboss_account_id": s.account_id, "store_ids": s.store_ids, "permissions": s.menus}
-                                     for s in db.scalars(select(StaffScope).where(StaffScope.user_id == u.id))]}
+    grants = []
+    for s in db.scalars(select(StaffScope).where(StaffScope.user_id == u.id)):
+        account = db.get(EasyBossAccount, s.account_id)
+        writable = any("write" in actions for actions in s.menus.values())
+        grants.append({"easyboss_account_id": s.account_id, "store_ids": s.store_ids, "permissions": s.menus,
+                       "access_level": "baca_tulis" if writable else "baca",
+                       "account_label": account.alias, "account_write_enabled": account.write_enabled})
+    if any(g["access_level"] == "baca_tulis" for g in grants):
+        summary = "Baca & Tulis"
+    elif any("read" in actions for g in grants for actions in g["permissions"].values()):
+        summary = "Baca saja"
+    else:
+        summary = "Tanpa akses"
+    return {**user_view(u), "grants": grants, "last_login_at": u.last_login_at,
+            "created_at": u.created_at, "access_summary": summary}
 
 def staff_target(db, actor, id):
     u = db.scalar(select(User).where(User.id == id, User.role == "staff").with_for_update())
@@ -452,7 +542,7 @@ def staff_create(payload: StaffCreate, actor: User = Depends(manager), db: DB = 
     db.add(staff)
     db.flush()
     set_grants(db, staff, payload, rows)
-    audit(db, actor.id, "staff_create")
+    audit(db, actor.id, "staff_create", target_id=staff.id, detail={"staff_id": staff.id})
     db.commit()
     return staff_view(db, staff)
 
@@ -479,7 +569,7 @@ def staff_patch(id: str, payload: StaffPatch, actor: User = Depends(manager), db
         staff.active = payload.active
         if not staff.active:
             revoke(db, staff)
-    audit(db, actor.id, "staff_update")
+    audit(db, actor.id, "staff_update", target_id=staff.id, detail={"staff_id": staff.id})
     db.commit()
     return staff_view(db, staff)
 
@@ -491,7 +581,7 @@ def staff_delete(id: str, actor: User = Depends(manager), db: DB = Depends(db_de
     revoke(db, staff)
     db.execute(delete(StaffScope).where(StaffScope.user_id == staff.id))
     db.execute(delete(StaffPermission).where(StaffPermission.user_id == staff.id))
-    audit(db, actor.id, "staff_delete")
+    audit(db, actor.id, "staff_delete", target_id=staff.id, detail={"staff_id": staff.id})
     db.commit()
     return {"ok": True}
 
@@ -500,9 +590,29 @@ def staff_reset(id: str, payload: Reset, actor: User = Depends(manager), db: DB 
     staff = staff_target(db, actor, id)
     staff.password_hash = password_hash(payload.password.get_secret_value())
     revoke(db, staff)
-    audit(db, actor.id, "staff_reset")
+    audit(db, actor.id, "staff_reset", target_id=staff.id, detail={"staff_id": staff.id})
     db.commit()
     return {"ok": True}
+
+class ChangePassword(Input):
+    current_password: Password
+    new_password: LocalPassword
+
+
+@router.post("/auth/change-password")
+def change_password(payload: ChangePassword, request: Request, user: User = Depends(current),
+                    db: DB = Depends(db_dep)):
+    if user.role != "staff":
+        fail(409, "Password akun ini dikelola di EasyBoss/Super Admin.")
+    if not password_matches(payload.current_password.get_secret_value(), user.password_hash):
+        fail(403, "Password saat ini salah.")
+    user.password_hash = password_hash(payload.new_password.get_secret_value())
+    db.execute(delete(DashboardSession).where(DashboardSession.user_id == user.id,
+        DashboardSession.token_hash != token_digest(request.cookies[COOKIE])))
+    audit(db, user.id, "staff_change_password", target_id=user.id)
+    db.commit()
+    return {"ok": True}
+
 
 def install(app):
     app.include_router(router)
@@ -511,6 +621,10 @@ def install(app):
         # Pydantic's normal 422 echoes input, potentially including passwords.
         if request.url.path.startswith("/api/dashboard/product-actions/"):
             return JSONResponse(status_code=422,content={"detail":"Parameter produk tidak valid; gunakan itemId, shopId, dan ID SKU sebagai string."})
+        if request.url.path.startswith("/api/staff") and any(
+            INVALID_PERMISSIONS in error.get("msg", "") for error in exc.errors()
+        ):
+            return JSONResponse(status_code=422, content={"detail": INVALID_PERMISSIONS})
         return JSONResponse(status_code=422, content={"detail": "Data permintaan tidak valid."})
     @app.middleware("http")
     async def dashboard_security(request, call_next):

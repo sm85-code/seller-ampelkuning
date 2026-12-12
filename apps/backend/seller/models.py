@@ -24,6 +24,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20))
     active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     __table_args__ = (CheckConstraint("role IN ('super_admin','account_admin','staff')", name="user_role"),)
 
 class EasyBossAccount(Base):
@@ -100,6 +101,11 @@ class AuditLog(Base):
     account_id: Mapped[str | None] = mapped_column(ForeignKey("easyboss_accounts.id"))
     request_id: Mapped[str | None] = mapped_column(ForeignKey("account_requests.id"))
     order_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    channel: Mapped[str | None] = mapped_column(String(16))
+    store_id: Mapped[str | None] = mapped_column(String(100))
+    target_id: Mapped[str | None] = mapped_column(String(100))
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    __table_args__ = tuple(Index("ix_audit_logs_" + name, name) for name in ("created_at", "actor_id", "account_id"))
     operation: Mapped[str] = mapped_column(String(80))
     outcome: Mapped[str] = mapped_column(String(24))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

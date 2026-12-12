@@ -87,9 +87,9 @@ def invoke(db,broker,user,name,arguments,scope):
             raise Denied("Tool tidak diizinkan")
         args=TOOLS[name][0].model_validate(arguments)
         if name in ORDER_ACTIONS:
-            value=execute(db,broker,user,ORDER_ACTIONS[name],args)
+            value=execute(db,broker,user,ORDER_ACTIONS[name],args,channel="mcp")
         elif name in (PRODUCT_DETAIL, PRODUCT_WRITE):
-            value=execute_product(db,broker,user,args,write=name==PRODUCT_WRITE)
+            value=execute_product(db,broker,user,args,write=name==PRODUCT_WRITE,channel="mcp")
         elif name=="easyboss_list_accounts":
             value={"accounts":list_accounts(db)}
         elif name=="easyboss_catalog_search":
@@ -144,7 +144,7 @@ def invoke(db,broker,user,name,arguments,scope):
         outcome="failed"
         return {"isError":True,"content":[{"type":"text","text":"Akun sedang sibuk; coba lagi sebentar lagi."}]}
     finally:
-        audit(db,user.id,operation,outcome,account=account_id)
+        audit(db,user.id,operation,outcome,account=account_id,channel="mcp")
         db.commit()
 
 @asynccontextmanager
