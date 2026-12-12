@@ -9,6 +9,7 @@ from seller.models import User, EasyBossAccount, StaffScope, MCPOAuthClient, MCP
 from seller.easyboss import Denied, BrokerError
 from seller.mcp_read import run_account, account_status
 from seller.mcp_catalog import Platform
+from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
 
 router = APIRouter(prefix="/api")
@@ -153,6 +154,8 @@ def mcp_status(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
 def order_action(request, user, db, action, payload):
     try:
         return execute(db, request.app.state.broker, user, action, payload)
+    except ShippingInputError as exc:
+        fail(403, str(exc))
     except Denied:
         fail(403, "Izin, identitas, status pesanan, atau konfirmasi tidak memenuhi syarat.")
     except BrokerError:
