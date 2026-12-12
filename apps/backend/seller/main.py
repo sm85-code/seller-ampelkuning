@@ -13,6 +13,8 @@ async def lifespan(app):
 app = FastAPI(title="Seller Ampel Kuning", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 install(app)
 app.include_router(dashboard_router)
+from seller.activity import router as activity_router
+app.include_router(activity_router)
 
 @app.get("/health")
 def health():

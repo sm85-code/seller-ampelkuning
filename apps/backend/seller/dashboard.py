@@ -1,6 +1,6 @@
 """Cookie-authenticated dashboard, strictly read-only upstream."""
 from datetime import date
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, HTTPException
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session as DB
 from seller.auth import (current, db_dep, me, authorize, fail, audit, super_admin,
@@ -33,7 +33,7 @@ def scope_for(db, user, aid, menu, store_id=None):
         authorize(db, user, aid, menu)
     return [store_id] if store_id is not None else allowed
 
-def read(db, request, user, aid, menu, key, args, store_id=None):
+def read(db, request, user, aid, menu, key, args, store_id=None, *, record_audit=True):
     allowed = scope_for(db, user, aid, menu, store_id)
     outcome = "failed"
     try:
@@ -58,7 +58,8 @@ def read(db, request, user, aid, menu, key, args, store_id=None):
             fail(404, "Pesanan tidak ditemukan.")
         fail(503, "Sesi atau data EasyBoss tidak tersedia. Tidak ada perubahan data.")
     finally:
-        audit(db, user.id, "dashboard_" + key, outcome, account=aid)
+        if record_audit:
+            audit(db, user.id, "dashboard_" + key, outcome, account=aid)
         db.commit()
 
 @router.get("/dashboard/summary")
@@ -71,6 +72,58 @@ def summary(request: Request, account_id: str, platform: Platform = "shopee",
                   {"platform": platform, "page": 1, "page_size": 5})
     return {"account": account, "store_count": stores["total"], "order_count": orders["total"],
             "recent_orders": orders["orders"], "scope_filtered": allowed is not None}
+
+@router.get("/dashboard/overview")
+def overview(request: Request, account_id: str, user: User = Depends(current), db: DB = Depends(db_dep)):
+    allowed = scope_for(db, user, account_id, "home")
+    a = db.get(EasyBossAccount, account_id)
+    account = {"id":a.id,"label":a.alias,"session_status":"unavailable",
+               "connection":"tidak_diketahui","connection_label":"Tidak diketahui"}
+    grant = db.get(StaffScope,(user.id,account_id)) if user.role == "staff" else None
+    def can_write(menu):
+        return a.write_enabled and a.read_enabled and (grant is None or
+            {"read","write"}.issubset(grant.menus.get(menu,[])))
+    write_mode = {"account_write_enabled":a.write_enabled,
+                  "user_can_write_orders":can_write("orders"),"user_can_write_products":can_write("products")}
+    error = "Tidak dapat memuat data EasyBoss. Coba lagi."
+    platforms = []
+    totals = {"store_count":0,"active_store_count":0,"orders_to_process":0}
+    partial = False
+    try:
+        try:
+            status = read(db,request,user,account_id,"home","status",{},record_audit=False)
+            account.update(session_status=status["session_status"],connection="terhubung",connection_label="Terhubung")
+        except HTTPException:
+            partial = True
+            account.update(connection="bermasalah",connection_label="Bermasalah")
+        for platform in ("shopee","tiktok","lazada"):
+            item = {"platform":platform,"store_count":None,"active_store_count":None,"orders_to_process":None,"error":None}
+            try:
+                data = read(db,request,user,account_id,"home","stores",{"platform":platform},record_audit=False)
+                item["store_count"] = data["total"]
+                if allowed is None and data.get("complete") and all(r.get("status") is not None for r in data["stores"]):
+                    item["active_store_count"] = sum(str(r["status"]).lower() in ("active","enabled","true","1") for r in data["stores"])
+            except HTTPException:
+                item["error"] = error
+                partial = True
+            try:
+                data = read(db,request,user,account_id,"home","orders",{"platform":platform,"tab":"waitProcess","page":1,"page_size":1},record_audit=False)
+                item["orders_to_process"] = data["total"]
+            except HTTPException:
+                item["error"] = error
+                partial = True
+            for key in totals:
+                if item[key] is None or totals[key] is None:
+                    totals[key] = None
+                else:
+                    totals[key] += item[key]
+            platforms.append(item)
+        return {"account":account,"platforms":platforms,"totals":totals,"write_mode":write_mode,
+                "scope_filtered":allowed is not None,"generated_at":now()}
+    finally:
+        audit(db,user.id,"dashboard_overview","failed" if partial else "ok",account=account_id)
+        db.commit()
+
 
 @router.get("/dashboard/stores")
 def stores(request: Request, account_id: str, platform: Platform = "shopee",
