@@ -1,0 +1,197 @@
+"""Separate MCP-only ingress. Legacy stateless Streamable HTTP, JSON responses."""
+from contextlib import asynccontextmanager
+import json
+import os
+from fastapi import FastAPI, Request, Depends
+from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
+from pydantic import Field, ValidationError
+from sqlalchemy.orm import Session as DB
+from seller.auth import configure, db_dep, audit
+from seller.models import EasyBossAccount
+from seller.easyboss import BrokerError, Denied
+from seller.mcp_oauth import router, principal, ISSUER, SCOPE, bounded_body, error
+from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CATALOG, metadata, resolve
+from seller.mcp_read import run_account, list_accounts
+
+class Account(Args):
+    account_id: str = Field(min_length=1,max_length=36)
+
+class AccountStores(Stores,Account): pass
+class AccountOrders(Orders,Account): pass
+class AccountOrderDetail(OrderDetail,Account): pass
+class AccountProducts(Products,Account): pass
+class AccountProductDetail(AccountProducts):
+    item_id: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
+class AccountReports(Reports,Account): pass
+
+class Search(Args):
+    query: str = Field("",max_length=100)
+    offset: int = Field(0,ge=0,le=1000)
+    limit: int = Field(20,ge=1,le=50)
+
+class Get(Args):
+    endpoint_id: str = Field(min_length=1,max_length=100)
+
+class Query(Account,Get):
+    arguments: dict = Field(default_factory=dict)
+
+TOOLS = {
+    "easyboss_list_accounts":(Empty,"Daftar akun aktif, tanpa kredensial"),
+    "easyboss_account_status":(Account,"Verifikasi kesehatan sesi satu akun"),
+    "easyboss_catalog_search":(Search,"Cari binding read-only yang diizinkan dari 351 XHR teramati"),
+    "easyboss_catalog_get":(Get,"Detail binding dan schema input read-only"),
+    "easyboss_list_stores":(AccountStores,"Daftar toko per akun dan platform"),
+    "easyboss_list_orders":(AccountOrders,"Daftar pesanan per akun; pagination terbatas"),
+    "easyboss_get_order_detail":(AccountOrderDetail,"Cari satu nomor pesanan persis; proyeksi tanpa data pembeli"),
+    "easyboss_list_products":(AccountProducts,"Daftar produk dari toko pada akun yang dipilih"),
+    "easyboss_get_product_detail":(AccountProductDetail,"Cari ID produk persis dalam halaman hasil pencarian; hanya proyeksi field yang tersedia, bukan detail lengkap."),
+    "easyboss_list_collect_box":(Account,"Daftar sumber Collect Box (bukan item produk; kontrak POST listing belum terbukti)."),
+    "easyboss_get_reports":(AccountReports,"Ringkasan laporan profit atau settlement"),
+    "easyboss_readonly_xhr_query":(Query,"Jalankan binding katalog yang persis diizinkan; tidak menerima URL, header, atau body mentah"),
+}
+ROUTES={"easyboss_list_stores":"stores","easyboss_list_orders":"orders","easyboss_get_order_detail":"order_detail",
+        "easyboss_get_reports":"reports","easyboss_account_status":"status","easyboss_list_collect_box":"collect_box_sources"}
+VERSIONS=("2025-11-25","2025-06-18","2025-03-26")
+
+def directory():
+    return [{"name":name,"description":desc,"inputSchema":schema.model_json_schema(),
+             "annotations":{"readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True},
+             "securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],
+             "_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}}
+            for name,(schema,desc) in TOOLS.items()]
+
+def invoke(db,broker,user,name,arguments):
+    account_id=None
+    outcome="denied"
+    operation=name if name in TOOLS else "mcp_unknown_tool"
+    try:
+        if name not in TOOLS:
+            raise Denied("Tool tidak diizinkan")
+        args=TOOLS[name][0].model_validate(arguments)
+        if name=="easyboss_list_accounts":
+            value={"accounts":list_accounts(db)}
+        elif name=="easyboss_catalog_search":
+            query=args.query.casefold()
+            matches=[metadata(k) for k,b in CATALOG.items() if query in (k+" "+b.path+" "+b.domain+" "+b.description).casefold()]
+            value={"observed":351,"runtime_bindings":len(CATALOG),"matches":matches[args.offset:args.offset+args.limit],
+                   "total":len(matches),"held_capabilities":["collect_box_item_list","product_full_detail"]}
+        elif name=="easyboss_catalog_get":
+            if args.endpoint_id not in CATALOG:
+                raise Denied("Endpoint tidak diizinkan")
+            value=metadata(args.endpoint_id)
+        else:
+            account_id=args.account_id if db.get(EasyBossAccount,args.account_id) else None
+            if name=="easyboss_readonly_xhr_query":
+                key,params=args.endpoint_id,args.arguments
+            else:
+                key="products_"+args.platform if name in ("easyboss_list_products","easyboss_get_product_detail") else ROUTES[name]
+                params=args.model_dump(exclude={"account_id","item_id"})
+            if key!="status" or name!="easyboss_account_status":
+                resolve(key,params)
+            value=run_account(db,broker,args.account_id,key,params)
+            if name=="easyboss_get_product_detail":
+                matches=[p for p in value["products"] if args.item_id in (str(p.get("itemId","")),str(p.get("platformItemId","")))]
+                if len(matches)>1:
+                    raise Denied("ID produk ambigu")
+                value={"product":matches[0] if matches else None,"found":bool(matches),"searched_page":args.page,
+                       "total":value["total"],"detail_level":"list_projection","complete":False}
+        db.refresh(user)
+        if not user.active or user.role!="super_admin":
+            raise Denied("Akses telah dicabut")
+        outcome="ok"
+        return {"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False,allow_nan=False)}],"structuredContent":value}
+    except (Denied,ValidationError):
+        return {"isError":True,"content":[{"type":"text","text":"Tool, akun, atau parameter tidak diizinkan."}]}
+    except BrokerError:
+        outcome="failed"
+        return {"isError":True,"content":[{"type":"text","text":"Sesi atau data EasyBoss tidak tersedia; tidak ada mutasi."}]}
+    finally:
+        audit(db,user.id,operation,outcome,account=account_id)
+        db.commit()
+
+@asynccontextmanager
+async def lifespan(app):
+    if os.getenv("DATABASE_URL") or os.getenv("SECRET_ENCRYPTION_KEY"):
+        configure(app)
+    yield
+
+app=FastAPI(title="EasyBoss MCP",docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
+app.include_router(router)
+
+@app.middleware("http")
+async def boundary(request,call_next):
+    host=request.headers.getlist("host")
+    origin=request.headers.getlist("origin")
+    path=request.url.path
+    if host!=["easyboss-mcp.ampelkuning.com"] or len(origin)>1 or (request.url.query and path!="/oauth/authorize"):
+        return error("access_denied",403)
+    allowed=ISSUER if path=="/oauth/authorize" else "https://chatgpt.com"
+    if origin and origin[0]!=allowed:
+        return error("access_denied",403)
+    if request.method=="OPTIONS" and origin and path!="/oauth/authorize":
+        res=Response(status_code=204)
+        res.headers["Access-Control-Allow-Methods"]="GET, POST, DELETE, OPTIONS"
+        res.headers["Access-Control-Allow-Headers"]="Authorization, Content-Type, Accept, MCP-Protocol-Version, MCP-Session-Id"
+    else:
+        res=await call_next(request)
+    if origin and path!="/oauth/authorize":
+        res.headers["Access-Control-Allow-Origin"]=origin[0]
+        res.headers["Access-Control-Expose-Headers"]="WWW-Authenticate, MCP-Protocol-Version"
+        res.headers["Vary"]="Origin"
+    res.headers["Cache-Control"]="no-store"
+    res.headers["Referrer-Policy"]="same-origin" if path=="/oauth/authorize" else "no-referrer"
+    res.headers["Content-Security-Policy"]="default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    res.headers["X-Content-Type-Options"]="nosniff"
+    return res
+
+@app.api_route("/mcp",methods=["POST","GET","DELETE"])
+async def mcp(request:Request,db:DB=Depends(db_dep)):
+    user=principal(request,db)
+    if request.method!="POST":
+        # Stateless HTTP has no session or server-initiated stream.
+        return Response(status_code=405,headers={"Allow":"POST"})
+    if request.headers.get("content-type","").split(";")[0]!="application/json":
+        return Response(status_code=415)
+    version=request.headers.get("mcp-protocol-version","2025-03-26")
+    if version not in VERSIONS:
+        return Response(status_code=400)
+    try:
+        p=json.loads(await bounded_body(request))
+    except (ValueError,UnicodeError):
+        return JSONResponse({"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}},400)
+    if not isinstance(p,dict) or p.get("jsonrpc")!="2.0" or not isinstance(p.get("method"),str):
+        return JSONResponse({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid request"}},400)
+    method=p["method"]
+    if "id" not in p:
+        return Response(status_code=202)
+    rid=p["id"]
+    if type(rid) not in (int,str):
+        return JSONResponse({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid request"}},400)
+    params=p.get("params",{})
+    def rpc_error(code,msg):
+        return JSONResponse({"jsonrpc":"2.0","id":rid,"error":{"code":code,"message":msg}})
+    if not isinstance(params,dict):
+        return rpc_error(-32602,"Invalid params")
+    if method=="initialize":
+        proposed=params.get("protocolVersion")
+        result={"protocolVersion":proposed if proposed in VERSIONS else VERSIONS[0],
+                "capabilities":{"tools":{"listChanged":False}},
+                "serverInfo":{"name":"EasyBoss MCP","version":"0.1.0"},
+                "instructions":"Read-only. Pilih account_id secara eksplisit; tool yang belum memiliki kontrak tidak diekspos."}
+    elif method=="ping":
+        result={}
+    elif method=="tools/list":
+        result={"tools":directory()}
+    elif method=="tools/call":
+        name=params.get("name")
+        if not isinstance(name,str):
+            name=""
+        result=await run_in_threadpool(invoke,db,request.app.state.broker,user,name,params.get("arguments",{}))
+    else:
+        return rpc_error(-32601,"Method not found")
+    return JSONResponse({"jsonrpc":"2.0","id":rid,"result":result})
+
+@app.get("/health")
+def health():
+    return {"status":"ok"}

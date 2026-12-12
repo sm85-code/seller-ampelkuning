@@ -106,7 +106,7 @@ class AuditLog(Base):
 class MCPOAuthClient(Base):
     __tablename__ = "mcp_oauth_clients"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     redirect_uri: Mapped[str] = mapped_column(String(2048))
     active: Mapped[bool] = mapped_column(Boolean, default=False)
     __table_args__ = (UniqueConstraint("id", "owner_id"),)
@@ -121,4 +121,17 @@ class MCPOAuthToken(Base):
     scope: Mapped[str] = mapped_column(String(255))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    kind: Mapped[str] = mapped_column(String(16), default="access")
+    family: Mapped[str | None] = mapped_column(String(36), index=True)
+    challenge: Mapped[str | None] = mapped_column(String(43))
     __table_args__ = (ForeignKeyConstraint(["client_id","owner_id"], ["mcp_oauth_clients.id","mcp_oauth_clients.owner_id"]),)
+
+class MCPOAuthFlow(Base):
+    __tablename__ = "mcp_oauth_flows"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(ForeignKey("mcp_oauth_clients.id"))
+    csrf_hash: Mapped[str] = mapped_column(String(64))
+    challenge: Mapped[str] = mapped_column(String(43))
+    state: Mapped[str] = mapped_column(String(1024))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

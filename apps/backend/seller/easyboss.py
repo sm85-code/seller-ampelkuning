@@ -34,6 +34,11 @@ class ReadGuard:
         if method != "GET" or path != IDENTITY or query is not None or body is not None:
             raise Denied("read binding denied")
 
+    @staticmethod
+    def check_mcp(endpoint_id, method, path, arguments, shop_ids=()):
+        from seller.mcp_catalog import check_binding
+        return check_binding(endpoint_id, method, path, arguments, shop_ids)
+
 @dataclass(frozen=True)
 class AccountContext:
     account_id: str
