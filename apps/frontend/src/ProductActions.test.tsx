@@ -1,0 +1,36 @@
+import {render,screen,fireEvent,waitFor} from '@testing-library/react'
+import {describe,it,expect,vi,beforeEach} from 'vitest'
+import {ProductActions} from './Pages'
+import type {Account} from './api'
+const account:Account={id:'A',account_label:'Uji',state:'active',session_status:'verified',read_enabled:true,write_enabled:true,store_ids:null,permissions:{products:['read','write']}}
+const product={itemId:'ITEM',shopId:'A',title:'Product',skus:[{platformSkuId:'SKU',itemSkuId:'LOCAL',originalPrice:100,stock:8}]}
+let calls:Record<string,unknown>[]=[]
+beforeEach(()=>{
+ calls=[]
+ vi.stubGlobal('fetch',vi.fn(async(_input:string,init:RequestInit)=>{
+  const body=JSON.parse(String(init.body));calls.push(body)
+  return new Response(JSON.stringify(body.dry_run?{intent_token:'synthetic-intent',changes:[{kind:'price',before:{SKU:100},after:{SKU:200}}]}:{applied:true}),{status:200,headers:{'Content-Type':'application/json'}})
+ }))
+})
+describe('Product price and stock',()=>{
+ it('requires preview and explicit confirmation with identical SKU and values',async()=>{
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  const refresh=vi.fn()
+  render(<ProductActions account={account} product={product} platform="shopee" status="onsale" refresh={refresh}/>)
+  fireEvent.change(screen.getByLabelText('Harga baru (Rp)'),{target:{value:'200'}})
+  fireEvent.click(screen.getByRole('button',{name:'Pratinjau harga / stok'}))
+  expect(await screen.findByText('Sebelum / sesudah')).toBeInTheDocument()
+  const button=screen.getByRole('button',{name:'Konfirmasi perubahan nyata'})
+  fireEvent.click(button);expect(calls.length).toBe(1)
+  fireEvent.click(button)
+  await waitFor(()=>expect(refresh).toHaveBeenCalled())
+  expect(calls[0]).toMatchObject({account_id:'A',store_id:'A',product_id:'ITEM',platform_sku_id:'SKU',price:200,dry_run:true,confirm:false})
+  expect(calls[1]).toMatchObject({account_id:'A',store_id:'A',product_id:'ITEM',platform_sku_id:'SKU',price:200,dry_run:false,confirm:true,intent_token:'synthetic-intent'})
+  confirm.mockRestore()
+ })
+ it('does not expose execution when account writing is disabled',()=>{
+  render(<ProductActions account={{...account,write_enabled:false}} product={product} platform="shopee" status="onsale" refresh={()=>{}}/>)
+  expect(screen.getByText('Aksi tulis produk tidak diizinkan untuk akun atau status ini.')).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'Konfirmasi perubahan nyata'})).not.toBeInTheDocument()
+ })
+})
