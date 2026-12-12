@@ -1,0 +1,85 @@
+# Isolated production stack; no external network or shared database.
+name: seller-ampelkuning
+x-app: &app
+  image: seller-ampelkuning-backend:local
+  build: ./apps/backend
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:size=256m
+  shm_size: 256m
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment:
+    DATABASE_URL: ${DATABASE_URL:?required}
+    SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?required}
+    SELLER_BASE_URL: https://seller.ampelkuning.com
+    MCP_BASE_URL: https://easyboss-mcp.ampelkuning.com
+    SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:?required}
+    SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:?required}
+  depends_on:
+    db:
+      condition: service_healthy
+  networks: [private, egress]
+services:
+  db:
+    container_name: seller-db
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: seller
+      POSTGRES_USER: seller
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - seller_data:/var/lib/postgresql
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U seller -d seller"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  backend:
+    <<: *app
+    container_name: seller-backend
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn seller.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  mcp:
+    <<: *app
+    container_name: seller-mcp
+    command: ["uvicorn", "seller.mcp_main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${SELLER_INGRESS_BIND:-127.0.0.1}:8782:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/health',headers={'Host':'easyboss-mcp.ampelkuning.com'}))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  frontend:
+    container_name: seller-frontend
+    build: ./apps/frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [private, ingress]
+    ports:
+      - "${SELLER_INGRESS_BIND:-127.0.0.1}:8781:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+networks:
+  private:
+    internal: true
+  egress: {}
+  ingress: {}
+volumes:
+  seller_data:
