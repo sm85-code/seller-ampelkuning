@@ -2,6 +2,7 @@
 import json
 import math
 import re
+import time
 import httpx
 from sqlalchemy import select
 from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, IdentityMismatch, SessionExpired, ORIGIN, MAX_BYTES
@@ -17,6 +18,7 @@ ORDER_FIELDS=("opOrderPackageId","shopId","appPackageOperateStatus","gmtLastDeli
 ORDER_INFO_FIELDS=("platformOrderSn","platform","orderAmount","gmtOrderStart","gmtLastDelivery")
 REPORT_FIELDS=("orderCount","exchangedOrderAmount","exchangedOrderProfit","exchangedOrderAlreadySettledAmountTotal",
                "exchangedOrderUnSettledAmountTotal","exchangedCostAmount","exchangedRefundAmount","exchangedEscrowAmount")
+DEADLINE=25.0  # wall-clock seconds for one upstream read, however slowly the body trickles in
 QUOTA_FIELDS={"collect_box_quota":("currentCnt","maxLimit"),"collect_box_month":("totalNum","usedNum"),
               "lazada_choice_count":("count",),"warehouse_unauthorized_count":("unauthorizedCount",)}
 
@@ -88,6 +90,7 @@ def xhr(broker,cookies,key,arguments,shop_ids=()):
     jar=broker._jar(cookies)
     if data is not None:
         data={name:str(item) for k,v in data.items() for name,item in ([(f"{k}[{i}]",x) for i,x in enumerate(v)] if isinstance(v,list) else [(k,v)])}
+    stop=time.monotonic()+DEADLINE
     try:
         with httpx.Client(cookies=jar,transport=broker._transport,trust_env=False,follow_redirects=False,timeout=20) as client:
             with client.stream(binding.method,ORIGIN+binding.path,data=data,headers={
@@ -101,6 +104,8 @@ def xhr(broker,cookies,key,arguments,shop_ids=()):
                     raw.extend(part)
                     if len(raw)>MAX_BYTES:
                         raise BrokerError("Respons terlalu besar")
+                    if time.monotonic()>=stop:
+                        raise BrokerError("Respons terlalu lambat")
                 result=json.loads(raw)
     except BrokerError:
         raise
@@ -119,7 +124,8 @@ def list_accounts(db):
     return [account_status(db,a) for a in db.scalars(select(EasyBossAccount).where(EasyBossAccount.state=="active").order_by(EasyBossAccount.id))]
 
 def run_account(db,broker,account_id,key,arguments):
-    a=db.get(EasyBossAccount,account_id,with_for_update=True)
+    # No row lock across the upstream call; calls per account are serialised by the broker lock instead.
+    a=db.get(EasyBossAccount,account_id)
     if not a or a.state!="active" or not a.read_enabled or not a.upstream_id:
         raise Denied("Akun tidak tersedia")
     s=db.get(Session,a.id)
@@ -143,11 +149,13 @@ def run_account(db,broker,account_id,key,arguments):
                 return xhr(broker,cookies,key,arguments,ids)
             return xhr(broker,cookies,key,arguments)
         except (IdentityMismatch,SecretError):
+            db.refresh(a,with_for_update=True)  # short lock, released by the caller's commit
             a.state="quarantined"
             a.cookie_ciphertext=None
             db.delete(s)
             raise Denied("Identitas akun tidak cocok") from None
         except SessionExpired:
+            db.refresh(a,with_for_update=True)
             a.state="expired"
             a.cookie_ciphertext=None
             db.delete(s)

@@ -10,6 +10,7 @@ from hmac import compare_digest
 from urllib.parse import parse_qsl, urlencode
 from fastapi import APIRouter, Depends, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select, update, delete, func
 from sqlalchemy.orm import Session as DB
 from seller.auth import db_dep, password_matches, token_digest, audit
@@ -85,6 +86,9 @@ async def register(request: Request, db: DB = Depends(db_dep)):
             return error("invalid_client_metadata")
     except (ValueError, TypeError, KeyError, AttributeError):
         return error("invalid_client_metadata")
+    return await run_in_threadpool(save_client,db,redirects)
+
+def save_client(db,redirects):
     if db.scalar(select(func.count()).select_from(Client))>=MAX_CLIENTS:
         return error("temporarily_unavailable",503)
     client = Client(redirect_uri=redirects[0],active=True)
@@ -125,9 +129,12 @@ async def consent(request: Request, db: DB = Depends(db_dep)):
     if request.headers.get("origin")!=ISSUER:
         return error("access_denied",403)
     p=await form(request)
+    return await run_in_threadpool(approve,db,p,request.cookies.get(COOKIE,""))
+
+def approve(db,p,cookie):
     flow=db.get(Flow,token_digest(p.get("flow","")),with_for_update=True)
     csrf=p.get("csrf","")
-    if (not flow or flow.attempted_at is not None or expired(flow) or not csrf or not compare_digest(csrf,request.cookies.get(COOKIE,""))
+    if (not flow or flow.attempted_at is not None or expired(flow) or not csrf or not compare_digest(csrf,cookie)
         or not compare_digest(token_digest(csrf),flow.csrf_hash)):
         return error("access_denied",403)
     stamp=now()
@@ -158,8 +165,11 @@ async def consent(request: Request, db: DB = Depends(db_dep)):
     response.delete_cookie(COOKIE,secure=True,httponly=True,samesite="lax",path="/")
     return response
 
-def token_row(db, value):
-    return db.scalar(select(Token).where(Token.token_hash==token_digest(value)).with_for_update())
+def token_row(db, value, lock=True):
+    # Only rotation and revocation lock the row. A plain bearer check must never hold a lock for the
+    # whole request: concurrent calls with one access token would otherwise queue on each other.
+    query=select(Token).where(Token.token_hash==token_digest(value))
+    return db.scalar(query.with_for_update() if lock else query)
 
 def revoke_family(db,row):
     db.execute(update(Token).where(Token.family==row.family,Token.client_id==row.client_id).values(revoked=True))
@@ -180,6 +190,9 @@ async def exchange(request: Request, db: DB = Depends(db_dep)):
     if p.get("resource")!=RESOURCE or p.get("scope",SCOPE)!=SCOPE:
         return error("invalid_target")
     kind="code" if grant=="authorization_code" else "refresh"
+    return await run_in_threadpool(rotate,db,p,kind)
+
+def rotate(db,p,kind):
     row=token_row(db,p.get("code" if kind=="code" else "refresh_token",""))
     if not row or row.client_id!=p.get("client_id") or row.kind!=kind or expired(row) or row.audience!=RESOURCE or row.scope!=SCOPE or not row.family:
         return error("invalid_grant")
@@ -211,6 +224,9 @@ async def exchange(request: Request, db: DB = Depends(db_dep)):
 @router.post("/oauth/revoke")
 async def revoke(request: Request, db: DB = Depends(db_dep)):
     p=await form(request)
+    return await run_in_threadpool(drop,db,p)
+
+def drop(db,p):
     row=token_row(db,p.get("token",""))
     if row and row.client_id==p.get("client_id") and row.family:
         revoke_family(db,row)
@@ -223,7 +239,7 @@ def principal(request: Request, db: DB):
         raise HTTPException(401,"Token OAuth tidak valid",headers={"WWW-Authenticate":CHALLENGE})
     if len(request.headers.getlist("authorization"))!=1 or not header.startswith("Bearer ") or len(header)>256:
         unauthorized()
-    row=token_row(db,header[7:])
+    row=token_row(db,header[7:],lock=False)
     if not row or row.kind!="access" or row.revoked or expired(row) or row.audience!=RESOURCE or row.scope!=SCOPE or not row.family:
         unauthorized()
     c=db.get(Client,row.client_id)

@@ -11,6 +11,7 @@ from seller.crypto import SecretBox
 ORIGIN = "https://www.easyboss.com"
 IDENTITY = "/api/auth/account/getAccountInfo"
 MAX_BYTES = 2 * 1024 * 1024
+LOCK_TIMEOUT = 30.0
 
 class BrokerError(RuntimeError):
     pass
@@ -73,8 +74,12 @@ class SessionBroker:
             raise Denied("account required")
         with self._index_lock:
             lock = self._locks.setdefault(account_id, Lock())
-        with lock:
+        if not lock.acquire(timeout=LOCK_TIMEOUT):
+            raise BrokerError("account busy")
+        try:
             yield
+        finally:
+            lock.release()
 
     def seal_credentials(self, account_id, email, password):
         if not account_id or not email or not password:

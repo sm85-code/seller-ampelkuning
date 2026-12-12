@@ -1,6 +1,9 @@
 """Offline Stage 1C protocol, OAuth and account-bound upstream regression."""
+import asyncio
 import base64
 import os
+import threading
+import time
 import re
 from datetime import timedelta
 from hashlib import sha256
@@ -10,6 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session as DB
 from seller.auth import configure,password_hash,token_digest
 from seller.crypto import SecretBox
@@ -67,6 +71,9 @@ def mcp_env(db,monkeypatch):
         if path==CATALOG["stores"].path:
             return httpx.Response(200,json={"result":"success","shopList":[{"shopId":a,"shopName":"Store "+a,"password":"hidden","accessToken":"hidden","status":"sid=synthetic-"+a}],"total":1})
         if path==CATALOG["orders"].path:
+            if mode.get("gate"):
+                mode["entered"].set()
+                assert mode["gate"].wait(15)
             orders=[{"opOrderPackageId":a,"shopId":a,"orderInfo":{"platformOrderSn":"ORDER-"+a,"orderAmount":123,"email":"private@example.invalid"},"cookie":"synthetic-"+a}]
             if mode["error"]=="bad-order":
                 del orders[0]["shopId"]
@@ -424,3 +431,125 @@ def test_ciphertext_cannot_cross_accounts(mcp_env):
         assert d.get(Session,"A") is not None
     assert call(c,value["access_token"],"easyboss_list_stores",{"account_id":"A"})["structuredContent"]["stores"][0]["shopId"]=="A"
     assert call(c,value["access_token"],"easyboss_list_stores",{"account_id":["A","B"]})["isError"]
+
+
+# --- Regression: seller-mcp froze (even /health) after one slow easyboss_list_orders call -------------
+# Root cause: the bearer check ran synchronously on the event loop with SELECT ... FOR UPDATE on the access
+# token row, and that row lock stayed held until the request finished. A second request with the same token
+# blocked the whole event loop waiting for that lock, so the first request could never resume to finish.
+
+def test_bearer_check_runs_off_event_loop_and_without_row_lock(mcp_env,monkeypatch):
+    import seller.mcp_main as main
+    c=mcp_env.client
+    _,value=login(c)
+    on_loop=[]
+    real=main.principal
+    def spy(request,db):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real(request,db)
+    monkeypatch.setattr(main,"principal",spy)
+    statements=[]
+    from sqlalchemy import event
+    def grab(conn,cursor,statement,*rest):
+        statements.append(statement)
+    event.listen(mcp_env.db,"before_cursor_execute",grab)
+    try:
+        assert rpc(c,value["access_token"],"tools/list").status_code==200
+    finally:
+        event.remove(mcp_env.db,"before_cursor_execute",grab)
+    assert on_loop==[False]
+    token_selects=[s for s in statements if "FROM mcp_oauth_tokens" in s and s.lstrip().startswith("SELECT")]
+    assert token_selects and not any("FOR UPDATE" in s for s in token_selects)
+
+def test_database_lock_error_returns_busy_not_500(mcp_env,monkeypatch):
+    import seller.mcp_main as main
+    c=mcp_env.client
+    _,value=login(c)
+    def boom(*a,**k):
+        raise OperationalError("select 1",{},Exception("lock timeout"))
+    monkeypatch.setattr(main,"run_account",boom)
+    r=call(c,value["access_token"],"easyboss_list_orders",{"account_id":"A"})
+    assert r["isError"] and "sibuk" in r["content"][0]["text"]
+    with DB(mcp_env.db) as d:
+        assert d.scalars(select(AuditLog).where(AuditLog.operation=="easyboss_list_orders").order_by(AuditLog.created_at)).all()[-1].outcome=="failed"
+
+def test_slow_upstream_hits_deadline(mcp_env,monkeypatch):
+    import seller.mcp_read as read
+    c=mcp_env.client
+    _,value=login(c)
+    monkeypatch.setattr(read,"DEADLINE",-1.0)
+    r=call(c,value["access_token"],"easyboss_list_stores",{"account_id":"A"})
+    assert r["isError"]
+
+def test_account_lock_wait_is_bounded(mcp_env,monkeypatch):
+    import seller.easyboss as easyboss
+    from seller.easyboss import BrokerError
+    monkeypatch.setattr(easyboss,"LOCK_TIMEOUT",0.05)
+    broker=mcp_env.broker
+    with broker._locked("A"):
+        with pytest.raises(BrokerError):
+            with broker._locked("A"):
+                pytest.fail("lock must not be re-entered")
+    with broker._locked("A"):
+        pass
+
+def test_concurrent_calls_never_freeze_service(mcp_env):
+    """A slow list_orders must not stop /health, other tool calls or a second call on the same token."""
+    if mcp_env.db.dialect.name!="postgres" and mcp_env.db.dialect.name!="postgresql":
+        pytest.skip("row-lock behaviour needs postgres")
+    c=mcp_env.client
+    _,value=login(c)
+    token=value["access_token"]
+    gate,entered=threading.Event(),threading.Event()
+    mcp_env.mode.update(gate=gate,entered=entered)
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url=ISSUER) as ac:
+            hdr={"Authorization":"Bearer "+token}
+            def body(method,params=None):
+                return {"jsonrpc":"2.0","id":1,"method":method,"params":params or {}}
+            slow=asyncio.create_task(ac.post("/mcp",headers=hdr,json=body("tools/call",{"name":"easyboss_list_orders","arguments":{"account_id":"A"}})))
+            assert await asyncio.to_thread(entered.wait,10)
+            t0=time.monotonic()
+            health=await asyncio.wait_for(ac.get("/health"),3)
+            listing=await asyncio.wait_for(ac.post("/mcp",headers=hdr,json=body("tools/list")),3)
+            stores=await asyncio.wait_for(ac.post("/mcp",headers=hdr,json=body("tools/call",{"name":"easyboss_list_stores","arguments":{"account_id":"B"}})),3)
+            assert health.status_code==200 and listing.status_code==200 and "result" in stores.json()
+            assert not stores.json()["result"].get("isError")
+            assert time.monotonic()-t0<3
+            gate.set()
+            done=await asyncio.wait_for(slow,10)
+            assert done.json()["result"]["structuredContent"]["orders"]
+    asyncio.run(scenario())
+    mcp_env.mode.pop("gate")
+
+def test_same_account_second_call_fails_fast_when_busy(mcp_env,monkeypatch):
+    import seller.easyboss as easyboss
+    monkeypatch.setattr(easyboss,"LOCK_TIMEOUT",0.5)
+    c=mcp_env.client
+    _,value=login(c)
+    token=value["access_token"]
+    gate,entered=threading.Event(),threading.Event()
+    mcp_env.mode.update(gate=gate,entered=entered)
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url=ISSUER) as ac:
+            hdr={"Authorization":"Bearer "+token}
+            def req(name):
+                return ac.post("/mcp",headers=hdr,json={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":{"account_id":"A"}}})
+            slow=asyncio.create_task(req("easyboss_list_orders"))
+            assert await asyncio.to_thread(entered.wait,10)
+            t0=time.monotonic()
+            second=await asyncio.wait_for(req("easyboss_list_stores"),15)
+            health=await asyncio.wait_for(ac.get("/health"),3)
+            assert time.monotonic()-t0<5
+            assert health.status_code==200
+            assert second.status_code==200 and second.json()["result"]["isError"]
+            gate.set()
+            assert not (await asyncio.wait_for(slow,10)).json()["result"].get("isError")
+    asyncio.run(scenario())
+    mcp_env.mode.pop("gate")
+    with DB(mcp_env.db) as d:
+        assert "failed" in [r.outcome for r in d.scalars(select(AuditLog).where(AuditLog.operation=="easyboss_list_stores"))]

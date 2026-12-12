@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request, Depends
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field, ValidationError
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session as DB
 from seller.auth import configure, db_dep, audit
 from seller.models import EasyBossAccount
@@ -106,6 +107,11 @@ def invoke(db,broker,user,name,arguments):
     except BrokerError:
         outcome="failed"
         return {"isError":True,"content":[{"type":"text","text":"Sesi atau data EasyBoss tidak tersedia; tidak ada mutasi."}]}
+    except OperationalError:
+        # Database lock wait or timeout: fail fast instead of queueing behind another call.
+        db.rollback()
+        outcome="failed"
+        return {"isError":True,"content":[{"type":"text","text":"Akun sedang sibuk; coba lagi sebentar lagi."}]}
     finally:
         audit(db,user.id,operation,outcome,account=account_id)
         db.commit()
@@ -147,7 +153,8 @@ async def boundary(request,call_next):
 
 @app.api_route("/mcp",methods=["POST","GET","DELETE"])
 async def mcp(request:Request,db:DB=Depends(db_dep)):
-    user=principal(request,db)
+    # Blocking DB work stays off the event loop so /health and other requests always answer.
+    user=await run_in_threadpool(principal,request,db)
     if request.method!="POST":
         # Stateless HTTP has no session or server-initiated stream.
         return Response(status_code=405,headers={"Allow":"POST"})
@@ -193,5 +200,5 @@ async def mcp(request:Request,db:DB=Depends(db_dep)):
     return JSONResponse({"jsonrpc":"2.0","id":rid,"result":result})
 
 @app.get("/health")
-def health():
+async def health():
     return {"status":"ok"}
