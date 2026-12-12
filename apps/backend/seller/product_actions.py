@@ -94,7 +94,8 @@ def search(broker, cookies, target, keyword):
             "platform":target.platform, "status":target.status, "keyword":keyword[:100],
             "page":page, "page_size":50}, [target.store_id])
         matches.extend(p for p in data["products"]
-                       if str(p.get("itemId")) == target.product_id and str(p.get("shopId")) == target.store_id)
+                       if valid_id(p.get("itemId")) and valid_id(p.get("shopId"))
+                       and str(p["itemId"]) == target.product_id and str(p["shopId"]) == target.store_id)
         if len(matches) > 1:
             raise ProductDenied(HINT)
         if data["complete"]:
@@ -156,6 +157,11 @@ def batch_values(result, target, pid, kind, sku, snapshot, value):
     old = items[0].get("oldValue")
     if not isinstance(old,dict):
         raise ProductDenied(INCOMPLETE)
+    # Reject non-JSON values before a durable claim or any write.
+    try:
+        json.dumps(old,allow_nan=False)
+    except (ValueError,TypeError):
+        raise ProductDenied(INCOMPLETE) from None
     new = deepcopy(old)
     platform = target.platform
     skus = object_rows(new.get("skuList" if platform == "tiktok" else "skus"))
@@ -174,8 +180,6 @@ def batch_values(result, target, pid, kind, sku, snapshot, value):
         if len(candidates) != 1 or candidates[0] in mapping:
             raise ProductDenied(INCOMPLETE)
         mapping[candidates[0]] = s
-    if set(mapping) != set(snapshot):
-        raise ProductDenied(INCOMPLETE)
     field = "originalPrice" if platform == "tiktok" and kind == "price" else kind
     for k,s in mapping.items():
         if number(s.get(field)) != snapshot[k][kind]:
@@ -197,7 +201,7 @@ def batch_values(result, target, pid, kind, sku, snapshot, value):
                 if len(locations) != 1:
                     raise ProductDenied("Stok multi-gudang memerlukan alokasi eksplisit; tidak ada tulis.")
                 set_value(locations[0],stock_field,value)
-            elif platform == "tiktok":
+            elif platform == "tiktok" or selected.get("isItem") not in (1,"1"):
                 raise ProductDenied(INCOMPLETE)
             if platform == "shopee" and len(snapshot) == 1:
                 for s in skus:
@@ -215,6 +219,11 @@ def strict_success(result):
     return (result.get("result") == "success" and type(result.get("successNum")) is int
             and result["successNum"] == 1 and type(result.get("failNum")) is int
             and result["failNum"] == 0 and result.get("errReasonMap") in ([],{}))
+
+def explicit_rejection(result):
+    return ((type(result.get("failNum")) is int and result["failNum"] > 0)
+            or (isinstance(result.get("errReasonMap"),(dict,list)) and bool(result["errReasonMap"]))
+            or result.get("result") in ("error","fail","failure"))
 
 def upstream_error(result):
     # Never pass arbitrary upstream error text through to clients or audit.
@@ -264,7 +273,7 @@ def observed(broker,cookies,target,keyword,pid,kind,before,after):
 
 def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,plan):
     kind,before,after = plan["kind"],plan["before"],plan["after"]
-    key = (target.account_id,target.store_id,target.product_id,kind,digest([sku,after[sku]]))
+    key = (target.account_id,target.store_id,pid,kind,digest([sku,after[sku]]))
     existing = db.get(ProductWriteIntent,key)
     if existing:
         status = existing.status
@@ -274,7 +283,11 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
             # Reconcile only; NEVER send another mutation for a previously claimed value.
             status=observed(broker,cookies,target,keyword,pid,kind,old_before,old_after)
             db.get(ProductWriteIntent,key).status=status
-            db.commit()
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                status="unknown"
         return {"kind":kind,"status":"unknown" if status=="pending" else status,"replayed":False,
                 "message":"Intent sudah ada; hanya rekonsiliasi, tidak dikirim ulang."}
     db.rollback()
@@ -291,27 +304,40 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
     try:
         if access(db,actor,target,True) != (context,ciphertext):
             raise ProductDenied("Sesi berubah; tidak ada mutasi.")
+        # The durable reservation also protects this recheck across REST/MCP processes.
+        current=search(broker,cookies,target,keyword)
+        snapshot=sku_snapshot(current)
+        if str(current["platformItemId"]) != pid or values(snapshot,kind) != before:
+            raise ProductDenied("Nilai SKU berubah setelah reservasi; tidak ada mutasi.")
+        old,new=batch_values(product_xhr(broker,cookies,target,"build",pid,kind),
+                             target,pid,kind,sku,snapshot,after[sku])
+        if access(db,actor,target,True) != (context,ciphertext):
+            raise ProductDenied("Sesi berubah; tidak ada mutasi.")
     except BrokerError:
         db.delete(db.get(ProductWriteIntent,key))
         db.commit()
         raise
     # Claim committed before any mutation. No database lock across HTTP.
-    status,message = "unknown","Respons tulis tidak pasti; rekonsiliasi tanpa retry."
+    message="Respons tulis tidak pasti; rekonsiliasi tanpa retry."
+    rejected=success=False
     try:
-        response=product_xhr(broker,cookies,target,"save",pid,kind,plan["old"],plan["new"])
+        response=product_xhr(broker,cookies,target,"save",pid,kind,old,new)
         success=strict_success(response)
-        message="Respons tulis sukses." if success else upstream_error(response)
+        rejected=explicit_rejection(response)
+        if success or rejected:
+            message="Respons tulis sukses." if success else upstream_error(response)
     except BrokerError:
-        success=None
+        pass  # no retry; always reconcile before any subsequent decision
     status=observed(broker,cookies,target,keyword,pid,kind,before,after)
-    if success is False and status == "applied":
+    if rejected and status == "applied":
         status="unknown"
-    if success is True and status != "applied":
+    if success and status != "applied":
         message="Respons sukses tetapi nilai SKU belum terverifikasi; jangan ulangi."
     db.get(ProductWriteIntent,key).status=status
     audit(db,actor,"product_"+kind,status,account=target.account_id)
     db.commit()
-    return {"kind":kind,"status":status,"message":message}
+    return {"kind":kind,"status":status,"message":message,"upstream_confirmed":success,
+            "reconciled":not success}
 
 def execute_product(db, broker, user, target, write=False):
     actor=user.id
@@ -333,7 +359,7 @@ def execute_product(db, broker, user, target, write=False):
             broker._identity(context,cookies,"cookie")
             pause(target.platform)
             stores=xhr(broker,cookies,"stores",{"platform":target.platform})
-            if not stores["complete"] or sum(str(s.get("shopId"))==target.store_id for s in stores["stores"])!=1:
+            if not stores["complete"] or sum(valid_id(s.get("shopId")) and str(s["shopId"])==target.store_id for s in stores["stores"])!=1:
                 raise ProductDenied("shopId tidak ditemukan atau ambigu pada platform/akun ini.")
             row=search(broker,cookies,target,target.title or target.keyword)
             pid=str(row["platformItemId"])
@@ -372,7 +398,9 @@ def execute_product(db, broker, user, target, write=False):
                         outcomes.append(item)
                         if item["status"] not in ("applied","unchanged"):
                             break
-                    result.update(outcomes=outcomes,applied=len(outcomes)==len(plans) and all(o["status"]=="applied" for o in outcomes))
+                    result.update(outcomes=outcomes,applied=len(outcomes)==len(plans)
+                                  and all(o["status"] in ("applied","unchanged") for o in outcomes)
+                                  and any(o["status"]=="applied" for o in outcomes))
             if access(db,actor,target,write)!=(context,ciphertext):
                 raise ProductDenied("Sesi berubah; periksa hasil sebelum mengulang.")
             outcome="ok" if not write or target.dry_run or result["applied"] else "not_applied"

@@ -162,7 +162,7 @@ class ProductWriteIntent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (
         CheckConstraint("status IN ('pending','applied','not_applied','unknown')", name="product_intent_status"),
-        Index("uq_product_pending_write", "account_id", "store_id", "product_id", "kind", unique=True,
+        Index("uq_product_pending_write", "account_id", "store_id", "product_id", unique=True,
               sqlite_where=text("status IN ('pending','unknown')"),
               postgresql_where=text("status IN ('pending','unknown')")),
     )

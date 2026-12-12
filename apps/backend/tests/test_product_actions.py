@@ -7,11 +7,12 @@ import pytest
 from sqlalchemy.orm import Session as DB
 from sqlalchemy.exc import IntegrityError, OperationalError
 from seller import product_actions as p
-from seller.easyboss import BrokerError, Denied
+from seller.easyboss import BrokerError, Denied, SessionExpired
 from seller.mcp_catalog import product_action_binding
+from seller.mcp_read import request_json
 from seller.mcp_main import PRODUCT_DETAIL, PRODUCT_WRITE, directory
 from seller.mcp_oauth import SCOPE, LEGACY_SCOPE
-from seller.models import EasyBossAccount, ProductWriteIntent, StaffScope, Session
+from seller.models import EasyBossAccount, ProductWriteIntent, StaffScope, Session, User
 from seller.shipping_contract import form_fields
 from test_dashboard import dashboard
 from test_mcp import mcp_env, login, call
@@ -91,10 +92,15 @@ def product_mock(dashboard,monkeypatch):
         assert old["packageLength"]==new["packageLength"]==25
         if state["mode"]=="reject":
             return httpx.Response(200,json={"result":"success","successNum":0,"failNum":1,"errReasonMap":{"A":{"PLATFORM":"seller is inactived"}}})
+        if state["mode"]=="reject_after":
+            state[kind]=int(next(s[field] for s in new[key] if s["skuId"]=="SKU"))
+            return httpx.Response(200,json={"result":"success","successNum":0,"failNum":1,"errReasonMap":{"A":{"PLATFORM":"seller is inactived"}}})
         if state["mode"] not in ("nochange","timeout_before"):
             state[kind]=int(next(s[field] for s in new[key] if s["skuId"]=="SKU"))
         if state["mode"].startswith("timeout"):
             raise httpx.ReadTimeout("synthetic")
+        if state["mode"]=="malformed":
+            return httpx.Response(200,json={"result":"success"})
         return httpx.Response(200,json={"result":"success","successNum":1,"failNum":0,"errReasonMap":[]})
     monkeypatch.setattr(e.broker,"_transport",httpx.MockTransport(handler))
     return e,session,state
@@ -146,7 +152,7 @@ def test_real_contract(product_mock,platform,kind,value):
     assert real(c,preview(c,**args),**args)["outcomes"][0]["status"]=="applied"
     assert len(state["saves"])==1
 
-@pytest.mark.parametrize("mode,status",[("reject","not_applied"),("timeout_before","not_applied"),("timeout_after","applied"),("nochange","not_applied"),("readfail","unknown")])
+@pytest.mark.parametrize("mode,status",[("reject","not_applied"),("reject_after","unknown"),("timeout_before","not_applied"),("timeout_after","applied"),("malformed","applied"),("nochange","not_applied"),("readfail","unknown")])
 def test_reconcile(product_mock,mode,status):
     e,session,state=product_mock
     c=session("admin")
@@ -156,8 +162,10 @@ def test_reconcile(product_mock,mode,status):
     result=real(c,dry,**args)
     assert result["outcomes"][0]["status"]==status
     assert result["applied"]==(status=="applied")
-    if mode=="reject":
+    if mode in ("reject","reject_after"):
         assert "seller is inactived" in result["outcomes"][0]["message"]
+    if mode in ("malformed","timeout_after"):
+        assert result["outcomes"][0]["reconciled"] and not result["outcomes"][0]["upstream_confirmed"]
     with DB(e.db) as d:
         assert d.query(ProductWriteIntent).one().status==status
     assert len(state["saves"])==1
@@ -211,8 +219,13 @@ def test_null_lazada_and_mcp(product_mock):
     assert call(e.client,token,PRODUCT_DETAIL,TARGET)["structuredContent"]["sku_available"]
     assert call(e.client,token,PRODUCT_WRITE,{**TARGET,"price":4})["structuredContent"]["dry_run"]
     assert call(e.client,token,PRODUCT_WRITE,{**TARGET,"price":4,"dry_run":False})["isError"]
+    assert "itemId" in call(e.client,token,PRODUCT_WRITE,{**TARGET,"product_id":1,"price":4})["content"][0]["text"]
     assert call(e.client,token,"easyboss_readonly_xhr_query",{"account_id":"A","endpoint_id":"saveBatchItemListNewValue","arguments":{}})["isError"]
     assert not state["saves"]
+    dry=call(e.client,token,PRODUCT_WRITE,{**TARGET,"price":4})["structuredContent"]
+    state["mode"]="reject"
+    result=call(e.client,token,PRODUCT_WRITE,{**TARGET,"price":4,"dry_run":False,"confirm":True,"intent_token":dry["intent_token"]})
+    assert result["isError"] and result["structuredContent"]["outcomes"][0]["status"]=="not_applied"
 
 def test_bad_values_and_binding():
     assert form_fields({"itemList":[{"shopId":1,"active":True}],"shopId":[5],"dry":False})=={"itemList[0][shopId]":"1","itemList[0][active]":"true","shopId[0]":"5","dry":"false"}
@@ -257,3 +270,126 @@ def test_identity_and_session_failure(product_mock,monkeypatch):
         raise OperationalError("query",{},RuntimeError("synthetic"))
     monkeypatch.setattr(p,"access",busy)
     assert post(c,"detail").status_code==503
+
+
+def test_search_and_schema_guards(monkeypatch):
+    t=p.ProductTarget(**TARGET)
+    def row(**kw):
+        return {"itemId":"ITEM","shopId":"A","platformItemId":"PLATFORM",**kw}
+    monkeypatch.setattr(p,"xhr",lambda *a,**kw:{"products":[],"complete":True})
+    with pytest.raises(p.ProductDenied,match="tidak ditemukan"):
+        p.search(None,[],t,"")
+    monkeypatch.setattr(p,"xhr",lambda *a,**kw:{"products":[{"itemId":"ITEM","shopId":"A"}],"complete":True})
+    with pytest.raises(p.ProductDenied,match="tidak ditemukan"):
+        p.search(None,[],t,"")
+    monkeypatch.setattr(p,"xhr",lambda *a,**kw:{"products":[],"complete":False})
+    with pytest.raises(p.ProductDenied,match="belum lengkap"):
+        p.search(None,[],t,"")
+    snap={"SKU":{"item_sku_id":"LOCAL","price":100,"stock":8}}
+    def batch(old,**kw):
+        return {"result":"success","itemList":[{"shopId":"A","platformItemId":"PLATFORM","oldValue":old,**kw}]}
+    def prepare(result,kind="price",platform="shopee",snapshot=snap):
+        return p.batch_values(result,p.PriceStock(**TARGET,platform=platform,price=135),"PLATFORM",kind,"SKU",snapshot,135)
+    valid={"skus":[{"skuId":"SKU","price":100}]}
+    for result in ({"result":"error"},batch(valid,shopId="B"),batch(None),batch({"skus":None}),
+                   batch({"skus":[{"skuId":"SKU","price":100},{"skuId":"SKU2","price":100}]}),
+                   batch({"skus":[{"skuId":"OTHER","price":100}]}),batch({"skus":[{"skuId":"SKU","price":99}]}),
+                   batch({"skus":[{"skuId":"SKU","price":100}],"invalid":float("nan")})):
+        with pytest.raises(p.ProductDenied):
+            prepare(result)
+    with pytest.raises(p.ProductDenied):
+        prepare(batch({"skus":[{"skuId":"SKU","stock":8,"sellerStock":[{"stock":4},{"stock":4}]}]}),"stock")
+    with pytest.raises(p.ProductDenied):
+        prepare(batch({"skuList":[{"skuId":"SKU","stock":8}],"itemStock":8,"minSkuStock":8,"maxSkuStock":8}),"stock","tiktok")
+    with pytest.raises(p.ProductDenied):
+        prepare(batch({"skuList":[{"skuId":"SKU","stock":8,"stockInfos":[{"warehouseId":"W"}]}],
+                       "itemStock":8,"minSkuStock":8,"maxSkuStock":8}),"stock","tiktok")
+    old,new=prepare(batch({"skus":[{"skuId":"PLATFORM","isItem":1,"stock":8}]}),"stock")
+    assert old["skus"][0]["stock"]==8 and new["skus"][0]["stock"]==135
+    monkeypatch.setattr(p,"search",lambda *a:{"platformItemId":"OTHER"})
+    assert p.observed(None,[],t,"","PLATFORM","price",{"SKU":100},{"SKU":135})=="unknown"
+    monkeypatch.setattr(p,"search",lambda *a:{"platformItemId":"PLATFORM","skuCount":"1","skus":[{"itemSkuId":"LOCAL","platformSkuId":"SKU","originalPrice":222,"stock":8}]})
+    assert p.observed(None,[],t,"","PLATFORM","price",{"SKU":100},{"SKU":135})=="unknown"
+
+def test_noop_and_unique_reservation(product_mock):
+    e,session,state=product_mock;c=session("admin")
+    assert real(c,preview(c,price=100),price=100)["outcomes"][0]["status"]=="unchanged"
+    assert not state["saves"]
+    def seed(value,status):
+        with DB(e.db) as d:
+            d.add(ProductWriteIntent(account_id="A",store_id="A",product_id="PLATFORM",kind="price",
+                value_hash=p.digest(["SKU",value]),status=status,before_value={"SKU":100},after_value={"SKU":value}))
+            d.commit()
+    seed(110,"pending")
+    assert real(c,preview(c,price=110),price=110)["outcomes"][0]["status"]=="unknown"
+    # A different value cannot acquire a simultaneous or unresolved reservation.
+    dry=preview(c,stock=4)
+    assert post(c,stock=4,dry_run=False,confirm=True,intent_token=dry["intent_token"]).status_code==403
+    assert not state["saves"]
+    with DB(e.db) as d:
+        assert d.query(ProductWriteIntent).count()==1
+        d.add(ProductWriteIntent(account_id="A",store_id="A",product_id="PLATFORM",kind="price",
+            value_hash=p.digest(["SKU",110]),status="applied",before_value={"SKU":100},after_value={"SKU":110}))
+        with pytest.raises(IntegrityError):d.commit()
+        d.rollback()
+    # If an old terminal intent becomes uncertain while another is pending,
+    # the partial unique index rejects the status update rather than opening a new write.
+    seed(120,"applied")
+    state["price"]=130
+    result=real(c,preview(c,price=120),price=120)
+    assert result["outcomes"][0]["status"]=="unknown" and not state["saves"]
+
+def test_session_change_and_prewrite_drift(product_mock,monkeypatch):
+    e,session,state=product_mock;c=session("admin")
+    original=p.access
+    dry=preview(c,price=135)
+    def changed(*args,**kwargs):
+        nonlocal count
+        count+=1
+        ctx,cipher=original(*args,**kwargs)
+        return ctx,"changed" if count==trigger else cipher
+    for trigger in (3,4,5):
+        count=0
+        monkeypatch.setattr(p,"access",changed)
+        r=post(c,price=135,dry_run=False,confirm=True,intent_token=dry["intent_token"])
+        assert r.status_code==403
+        assert not state["saves"]
+        with DB(e.db) as d:assert d.query(ProductWriteIntent).count()==0
+    monkeypatch.setattr(p,"access",original)
+    original_search=p.search
+    def drift(*args,**kwargs):
+        nonlocal count
+        count+=1
+        row=original_search(*args,**kwargs)
+        if count==trigger:
+            row["skus"][0]["salePrice"]=111
+        return row
+    for trigger in (2,3):
+        count=0
+        monkeypatch.setattr(p,"search",drift)
+        r=post(c,price=135,dry_run=False,confirm=True,intent_token=dry["intent_token"])
+        if trigger==2:
+            assert r.status_code==200 and r.json()["outcomes"][0]["status"]=="unknown"
+        else:
+            assert r.status_code==403
+        assert not state["saves"]
+        with DB(e.db) as d:assert d.query(ProductWriteIntent).count()==0
+    monkeypatch.setattr(p,"search",original_search)
+    with DB(e.db) as d:
+        d.delete(d.get(Session,"A"));d.commit()
+    assert post(c,"detail").status_code==503
+    with DB(e.db) as d:
+        assert d.get(EasyBossAccount,"A").state=="expired"
+
+def test_rest_generic_denial_and_non_object_response(product_mock,monkeypatch):
+    e,session,state=product_mock;c=session("admin")
+    assert post(c,product_id=1,price=5).status_code==422
+    import seller.dashboard as dashboard_module
+    def denied(*args,**kwargs):
+        raise Denied("synthetic")
+    monkeypatch.setattr(dashboard_module,"execute_product",denied)
+    assert post(c,"detail").status_code==403
+    monkeypatch.setattr(e.broker,"_transport",httpx.MockTransport(lambda req:httpx.Response(200,json=[])))
+    # The shared transport rejects a non-object JSON response, without exposing its contents.
+    with pytest.raises(BrokerError):
+        request_json(e.broker,[],"POST","/api/auth/shop/getShopList",{"platform":"shopee"})

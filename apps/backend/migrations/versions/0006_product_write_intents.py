@@ -21,7 +21,7 @@ def upgrade():
         sa.CheckConstraint("status IN ('pending','applied','not_applied','unknown')", name="product_intent_status"))
     condition = sa.text("status IN ('pending','unknown')")
     op.create_index("uq_product_pending_write", "product_write_intents",
-        ["account_id","store_id","product_id","kind"], unique=True,
+        ["account_id","store_id","product_id"], unique=True,
         sqlite_where=condition, postgresql_where=condition)
 
 def downgrade():

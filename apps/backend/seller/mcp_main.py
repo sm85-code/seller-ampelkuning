@@ -121,13 +121,18 @@ def invoke(db,broker,user,name,arguments,scope):
         if not user.active or user.role!="super_admin":
             raise Denied("Akses telah dicabut")
         outcome="ok"
-        return {"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False,allow_nan=False)}],"structuredContent":value}
+        result={"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False,allow_nan=False)}],"structuredContent":value}
+        if name==PRODUCT_WRITE and not args.dry_run and any(o["status"] not in ("applied","unchanged") for o in value["outcomes"]):
+            result["isError"]=True
+            outcome="failed"
+        return result
     except (OrderNotFound, ShippingInputError, ProductDenied) as e:
         return {"isError":True,"content":[{"type":"text","text":str(e)}]}
     except ValidationError as e:
         # Field names only; never echo caller-supplied values.
         fields=", ".join(sorted({".".join(map(str,x["loc"])) or "argumen" for x in e.errors()}))
-        return {"isError":True,"content":[{"type":"text","text":"Argumen tidak valid ("+fields+"). Semua ID harus berupa string persis seperti pada easyboss_list_orders."}]}
+        hint="Gunakan ID string itemId, shopId, platformSkuId atau itemSkuId dari easyboss_list_products/detail." if name in (PRODUCT_DETAIL,PRODUCT_WRITE) else "Semua ID harus berupa string persis seperti pada easyboss_list_orders."
+        return {"isError":True,"content":[{"type":"text","text":"Argumen tidak valid ("+fields+"). "+hint}]}
     except Denied:
         return {"isError":True,"content":[{"type":"text","text":"Tool, akun, atau parameter tidak diizinkan."}]}
     except BrokerError:
