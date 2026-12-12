@@ -104,6 +104,15 @@ class AuditLog(Base):
     outcome: Mapped[str] = mapped_column(String(24))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class OrderWriteIntent(Base):
+    """Committed reservation; no DB lock held while non-idempotent upstream request is sent."""
+    __tablename__ = "order_write_intents"
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id"), primary_key=True)
+    store_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    order_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    package_id: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
 class MCPOAuthClient(Base):
     __tablename__ = "mcp_oauth_clients"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

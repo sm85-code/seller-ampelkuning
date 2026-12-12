@@ -12,13 +12,14 @@ from types import SimpleNamespace
 from typing import Literal
 import httpx
 from pydantic import Field
+from sqlalchemy.exc import IntegrityError, OperationalError
 from seller.auth import audit
 from seller.crypto import SecretError
 from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired, ORIGIN
 from seller.mcp_catalog import Args
 from seller.mcp_oauth import expired
 from seller.mcp_read import safe_value
-from seller.models import EasyBossAccount, Session, StaffScope, User
+from seller.models import EasyBossAccount, Session, StaffScope, User, OrderWriteIntent
 from seller.policy import may_read_account, may_write_account
 
 ID_PATTERN = r"^[A-Za-z0-9_-]+$"
@@ -153,6 +154,8 @@ def execute(db, broker, user, action: Action, target):
     actor_id = user.id
     account_id = target.account_id if db.get(EasyBossAccount, target.account_id) else None
     outcome = "denied"
+    claim_key = (target.account_id, target.store_id, target.order_id)
+    claimed = sent = False
     operation = "order_" + action
     if action == "arrange" and target.dry_run:
         operation += "_dry_run"
@@ -179,12 +182,22 @@ def execute(db, broker, user, action: Action, target):
                 if not details["supported_methods"]:
                     raise Denied("Kontrak pengiriman belum tersedia atau pesanan tidak memenuhi syarat")
                 if not target.dry_run:
-                    # Persist intent before the non-idempotent request; never auto retry.
+                    # Reserve across REST/MCP processes as well as broker threads.
+                    # A committed unique key prevents duplicate non-idempotent calls;
+                    # the transaction ends before identity recheck and upstream HTTP.
+                    db.add(OrderWriteIntent(account_id=target.account_id, store_id=target.store_id,
+                                            order_id=target.order_id, package_id=pid))
                     audit(db, actor_id, operation, "started", account=account_id, order_id=target.order_id)
-                    db.commit()
+                    try:
+                        db.commit()
+                    except IntegrityError:
+                        db.rollback()
+                        raise Denied("Pesanan sudah pernah dikirim untuk proses; periksa status") from None
+                    claimed = True
                     if check_access(db, actor_id, target, True) != (context, ciphertext):
                         raise Denied("Sesi berubah")
                     outcome = "unknown"
+                    sent = True
                     result = xhr(broker, cookies, "arrange", target.order_id, pid)
                     if (result.get("errorMap") or result.get("error") or result.get("failedCount") not in (None, 0, "0")
                         or not isinstance(result.get("successOpOrderPackageIds"), list)
@@ -215,10 +228,19 @@ def execute(db, broker, user, action: Action, target):
         raise Denied("Identitas akun tidak cocok") from None
     except Denied:
         raise
+    except OperationalError:
+        db.rollback()
+        if outcome not in ("unknown", "ok"):
+            outcome = "failed"
+        raise BrokerError("Database sedang sibuk") from None
     except BrokerError:
         if outcome != "unknown":
             outcome = "failed"
         raise
     finally:
+        # Release a reservation ONLY when we know the mutation was never sent.
+        # Successful and uncertain sends remain claimed until separately reconciled.
+        if claimed and not sent:
+            db.delete(db.get(OrderWriteIntent, claim_key))
         audit(db, actor_id, operation, outcome, account=account_id, order_id=target.order_id)
         db.commit()
