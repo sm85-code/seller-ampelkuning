@@ -193,6 +193,19 @@ def test_oauth_lifecycle(mcp_env):
     assert c.post("/oauth/revoke",data={"client_id":cid,"token":value["refresh_token"]}).status_code==200
     assert rpc(c,value["access_token"],"ping").status_code==401
 
+def test_authorize_csp_allows_chatgpt_redirect(mcp_env):
+    # Chrome applies form-action to the 303 target after the consent POST, which is chatgpt.com.
+    c=mcp_env.client
+    cid=register(c)
+    page=authorize(c,cid)
+    assert page.status_code==200
+    r=consent(c,cid)
+    assert r.status_code==303 and urlsplit(r.headers["location"]).netloc=="chatgpt.com"
+    for res in (page,r):
+        csp=res.headers["content-security-policy"]
+        directive=[d.strip() for d in csp.split(";") if d.strip().startswith("form-action")]
+        assert directive==["form-action 'self' https://chatgpt.com"],csp
+
 def test_forbidden_roles_and_expiry(mcp_env):
     c=mcp_env.client
     cid,value=login(c)

@@ -141,7 +141,7 @@ async def boundary(request,call_next):
         res.headers["Vary"]="Origin"
     res.headers["Cache-Control"]="no-store"
     res.headers["Referrer-Policy"]="same-origin" if path=="/oauth/authorize" else "no-referrer"
-    res.headers["Content-Security-Policy"]="default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    res.headers["Content-Security-Policy"]="default-src 'none'; form-action 'self' https://chatgpt.com; frame-ancestors 'none'; base-uri 'none'"
     res.headers["X-Content-Type-Options"]="nosniff"
     return res
 
