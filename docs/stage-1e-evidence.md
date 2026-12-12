@@ -11,10 +11,16 @@ Status: PARTIAL / NOT DEPLOYED. Do not treat this document as a production relea
 
 ## Repository and host work
 - a83e15644592c6134c7066f30954c9b5ce8f699b: dedicated production Compose, frontend multi-stage Dockerfile, Nginx SPA and same-origin API proxy, frontend build-context exclusions. CI success.
-- 0aee09fb5167225841ab7d157def8d9ae3a6a524: pin Python base to Debian Bookworm after Gio build failed on Playwright system dependencies (ttf-unifont and ttf-ubuntu-font-family unavailable). CI success. Dependency installation succeeded on retry; image export/build job not yet confirmed complete at this observation.
+- 0aee09fb5167225841ab7d157def8d9ae3a6a524: pin Python base to Debian Bookworm after Gio build failed on Playwright system dependencies (ttf-unifont and ttf-ubuntu-font-family unavailable). CI success. Retry completed successfully (exit code 0); backend image 2.17 GB, frontend image 103 MB.
 - Repository cloned to /opt/seller-ampelkuning, checked out at 0aee09f. Build job job-20261212-062032-c18d7b.
 - Production Compose syntax validated with synthetic placeholder values, without starting services. Dedicated DB volume, private and separate egress/ingress networks; restart policy unless-stopped and four service healthchecks configured. API/MCP application access logs disabled.
 - Secure provisioning/startup command was blocked by the tool's safety checks. No production environment file was created, no database initialized and no bootstrap account created. No real secret values emitted or committed. A supported secure provisioning path is required before starting the stack.
+
+## Follow-up verification
+- Build job job-20261212-062032-c18d7b completed with exit code 0. Offline smoke test using isolated disposable containers (`--network none`) successfully imported both backend ASGI entrypoints and confirmed nonempty frontend HTML, manifest, service worker, favicon, logo and PWA icons.
+- CI for b3f62c82542a7f59e81ee1cb04096009ba2f6bd7 and both preceding Stage 1E code commits reported success.
+- A directly authorized retry of local secret generation with restrictive file permissions was again blocked by the tool safety checks; `.env` remains absent. The supported managed-app environment tool uses a different deployment directory and does not satisfy the isolated stack requirement. No alternative credential handling or bypass was attempted.
+- Latest inspection: 20 existing containers running, zero Seller stack containers; both target HTTPS requests returned curl status 000. No DNS or shared proxy changes.
 
 ## HTTPS and E2E
 - seller.ampelkuning.com and easyboss-mcp.ampelkuning.com: unresolved / curl HTTP 000. No TLS or routing established.
