@@ -286,7 +286,7 @@ def test_edge_cases(env, monkeypatch):
     old=app.state.broker
     r=b.post("/api/accounts/requests",json={"account_label":"Collision","easyboss_email":"collision@example.invalid","easyboss_password":PW})
     rid=r.json()["id"]
-    bad=RealLoginBroker(env.box,form_adapter=env.form,transport=httpx.MockTransport(lambda req:httpx.Response(200,json={"result":"success","accountId":"b@example.invalid","email":"wrong@example.invalid"})))
+    bad=RealLoginBroker(env.box,form_adapter=env.form,transport=httpx.MockTransport(lambda req:httpx.Response(200,json={"result":"success","email":"collision@example.invalid"})))
     app.state.broker=bad
     assert s.post("/api/admin/requests/"+rid+"/approve").status_code==422
     app.state.broker=RealLoginBroker(env.box,form_adapter=env.form,transport=httpx.MockTransport(lambda req:httpx.Response(200,json={"result":"success","accountId":"b@example.invalid","email":"collision@example.invalid"})))
@@ -387,3 +387,15 @@ def test_super_admin_easyboss_login(env):
     assert login(other,"super-eb@example.invalid").json()["role"]=="super_admin"
     assert other.get("/api/admin/accounts").status_code==200
     assert login(client(),"super@example.invalid").json()["role"]=="super_admin"
+
+
+def test_identity_accepts_registered_email_different_from_login_identifier(env):
+    """Live getAccountInfo returns top-level accountId and the registered email, which may differ
+    from the login identifier; a fresh login plus stable accountId is the identity proof."""
+    payload = {"result": "success", "accountId": "12345678", "email": "registered@example.invalid", "accountName": "x"}
+    b = RealLoginBroker(env.box, form_adapter=env.form, transport=httpx.MockTransport(lambda req: httpx.Response(200, json=payload)))
+    cred = b.seal_credentials("a", "login-name@example.invalid", PW)
+    ident, _ = b.verify_easyboss_login(AccountContext("a", "login-name@example.invalid"), credential_ciphertext=cred, require_fresh_password=True)
+    assert ident.upstream_id == "12345678" and ident.source == "form"
+    with pytest.raises(IdentityMismatch):
+        b.verify_easyboss_login(AccountContext("a", "login-name@example.invalid", "999"), credential_ciphertext=cred, require_fresh_password=True)

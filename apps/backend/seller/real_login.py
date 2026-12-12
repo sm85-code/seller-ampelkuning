@@ -1,7 +1,7 @@
 """Reviewed EasyBoss browser login and dedicated read-only identity POST.
 
 Source: Gio abt/easyboss_login.py, browser_login and EasyBossSession.reauthorize.
-No vault access or shared browser context. Identity fields remain fail-closed.
+No vault access or shared browser context. Stable accountId remains fail-closed.
 """
 import json
 from time import monotonic
@@ -119,14 +119,15 @@ class RealLoginBroker(SessionBroker):
             raise SessionExpired("Sesi EasyBoss kedaluwarsa.")
         if data.get("result") != "success":
             raise LoginProblem("login_rejected")
-        # Existing adapter proves success, but not the identity response field layout.
-        # Require explicit stable ID and matching email; never infer from cookie.
+        # Live contract (verified 2026-12-12): getAccountInfo returns top-level accountId plus the
+        # account's registered email, which may legitimately differ from the login identifier
+        # (login name, mobile or alias). A successful login with the submitted credential plus a
+        # stable accountId is the identity proof; accountId must stay pinned once known.
         account = data.get("accountInfo", data)
         if not isinstance(account, dict):
             raise IdentityMismatch("Identitas EasyBoss tidak dapat diverifikasi.")
-        upstream, email = account.get("accountId"), account.get("email")
+        upstream = account.get("accountId")
         if (isinstance(upstream, bool) or not isinstance(upstream, (str, int)) or not str(upstream).strip()
-            or not isinstance(email, str) or email.strip().casefold() != context.login_email.casefold()
             or (context.upstream_id is not None and str(upstream) != context.upstream_id)):
             raise IdentityMismatch("Identitas EasyBoss tidak cocok atau tidak tersedia.")
         return VerifiedIdentity(context.account_id, str(upstream), source)
