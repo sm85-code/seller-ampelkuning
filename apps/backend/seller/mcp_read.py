@@ -17,7 +17,57 @@ PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status",
 SKU_FIELDS=("itemSkuId","platformSkuId","skuSubName","outerSkuId","salePrice","originalPrice","stock")
 SOURCE_FIELDS=("source","sourceName","platform","site","name")
 ORDER_FIELDS=("opOrderPackageId","shopId","appPackageOperateStatus","gmtLastDelivery")
-ORDER_INFO_FIELDS=("platformOrderSn","platform","orderAmount","gmtOrderStart","gmtLastDelivery")
+ORDER_INFO_FIELDS=("platformOrderSn","platform","platformOrderStatus","orderAmount","gmtOrderStart","gmtLastDelivery")
+ORDER_STATUS_FIELDS=("platformPackageStatus","cancelOrder","returnOrder")
+
+# EasyBoss workflow status is NOT the marketplace order lifecycle.
+STATUS_GROUPS = {
+    "unpaid": {"unpaid","pending_payment","awaiting_payment","unpaid_order","unpay"},
+    "to_process": {"ready_to_ship","awaiting_shipment","pending","to_ship","awaiting_pickup"},
+    "to_ship": {"processed","packed","awaiting_collection","ready_to_dispatch","partially_shipping"},
+    "shipping": {"shipped","in_transit","to_confirm_receive","delivered"},
+    "completed": {"completed","finished","confirmed","success"},
+    "cancelled": {"cancelled","canceled","in_cancel","cancel"},
+    "return": {"return","returned","returning","refund","refunded","return_refund","return_to_seller","to_return","shipped_back_success","shipped_back","return_to_sender"},
+}
+STATUS_MAP = {status: group for group, statuses in STATUS_GROUPS.items() for status in statuses}
+TAB_STATUS = {"waitProcess":"to_process","waitShip":"to_ship","submitPlatform":"to_ship",
+              "waitReceiverConfirm":"shipping","finished":"completed"}
+
+def normalized_status(item, tab):
+    # Only explicit affirmative flags; string "0" is not true.
+    if str(item.get("returnOrder")).lower() in ("true","1"):
+        return "return"
+    if str(item.get("cancelOrder")).lower() in ("true","1"):
+        return "cancelled"
+    # The platform order status takes priority over EasyBoss workflow; Lazada
+    # may have a more precise package state when its order is pending.
+    order = STATUS_MAP.get(str(item.get("platformOrderStatus")).strip().lower())
+    package = STATUS_MAP.get(str(item.get("platformPackageStatus")).strip().lower())
+    if order in ("return","cancelled","unpaid"):
+        return order
+    if package in ("return","cancelled","unpaid"):
+        return package
+    # Verified live: Shopee PROCESSED + wait_audit remains in waitProcess;
+    # TikTok DELIVERED + COMPLETED belongs to the finished tab.
+    if item.get("platform") == "shopee" and order == "to_ship" and item.get("appPackageOperateStatus") == "wait_audit":
+        return "to_process"
+    if item.get("platform") == "tiktok" and str(item.get("platformOrderStatus")).lower() == "delivered" and (package == "completed" or tab == "finished"):
+        return "completed"
+    if item.get("platform") == "lazada":
+        if str(item.get("platformPackageStatus") or item.get("platformOrderStatus")).lower() == "ready_to_ship":
+            return "to_ship"
+        if str(item.get("platformPackageStatus") or item.get("platformOrderStatus")).lower() == "delivered":
+            return "completed"
+        if package is not None:
+            return package
+    if order is not None:
+        return order
+    if package is not None:
+        return package
+    # closed can include returns, cancellations and other states. ship_success
+    # spans both in-transit and completed orders. Never guess on the all tab.
+    return TAB_STATUS.get(tab,"unknown")
 REPORT_FIELDS=("orderCount","exchangedOrderAmount","exchangedOrderProfit","exchangedOrderAlreadySettledAmountTotal",
                "exchangedOrderUnSettledAmountTotal","exchangedCostAmount","exchangedRefundAmount","exchangedEscrowAmount")
 DEADLINE=25.0  # wall-clock seconds for one upstream read, however slowly the body trickles in
@@ -68,6 +118,8 @@ def output(key,result,a,secrets):
             if key=="order_detail" and info.get("platformOrderSn")!=a.order_number:
                 continue
             item.update(info)
+            item.update(project(r,ORDER_STATUS_FIELDS,secrets))
+            item["order_status"] = normalized_status(item,getattr(a,"tab","all"))
             if item.get("platformOrderSn") is None or item.get("shopId") is None:
                 raise BrokerError("Skema pesanan berubah")
             data.append(item)

@@ -3,6 +3,7 @@ import {api,err,query,MENUS,type Menu,type Account,type Row,type User} from '../
 import {Alert,Panel,Field,fields} from '../App'
 import {Records,Detail,Metrics,display,Skeleton} from '../ui/Records'
 import {columns} from '../i18n'
+import {formatChange} from '../format'
 import {useOnline,notify,ConfirmDialog} from '../ui/Feedback'
 export function ProductActions({account,product,platform,status,refresh}:{account:Account;product:Row;platform:string;status:string;refresh:()=>void}){
  const [price,setPrice]=useState(''),[stock,setStock]=useState(''),[sku,setSku]=useState(''),[preview,setPreview]=useState<Row|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('')
@@ -28,9 +29,9 @@ export function ProductActions({account,product,platform,status,refresh}:{accoun
  return <div className="product-actions"><h3>SKU / varian</h3><Records rows={skus} keys={['platformSkuId','itemSkuId','skuSubName','outerSkuId','salePrice','originalPrice','stock']}/>
  <Alert message={error}/>{message&&<p role="status">{message}</p>}
  {!canWrite?<p className="notice">Aksi tulis produk tidak diizinkan untuk akun atau status ini.</p>:<><label>SKU<select value={selected} disabled={busy} onChange={e=>{setSku(e.target.value);reset()}}><option value="">Pilih SKU</option>{skus.map(s=><option key={String(s.platformSkuId)} value={String(s.platformSkuId)}>{display(s.skuSubName??s.platformSkuId)}</option>)}</select></label>
- <label>Harga baru (Rp)<input inputMode="numeric" value={price} disabled={busy} onChange={e=>{setPrice(e.target.value);reset()}}/></label>
+ <label>Harga baru (Rp)<input inputMode="numeric" value={price===""?"":price.replace(/\B(?=(\d{3})+(?!\d))/g,".")} disabled={busy} onChange={e=>{const v=e.target.value.replace(/\./g,"");if(/^\d*$/.test(v)){setPrice(v);reset()}}}/></label>
  <label>Stok baru<input inputMode="numeric" value={stock} disabled={busy} onChange={e=>{setStock(e.target.value);reset()}}/></label>
  <button className="quiet" disabled={busy||!online||!valid} onClick={()=>void run(false)}>Pratinjau harga / stok</button>
- {preview&&<div className="panel"><h3>Sebelum / sesudah</h3>{Array.isArray(preview.changes)&&(preview.changes as Row[]).map((c,i)=><div key={i}><strong>{display(c.kind)}</strong><p>Sebelum: {display(c.before)}</p><p>Sesudah: {display(c.after)}</p></div>)}<button className="primary" disabled={busy||!online||typeof preview.intent_token!=='string'} onClick={()=>void run(true)}>Konfirmasi perubahan nyata</button></div>}</>}
+ {preview&&<div className="panel"><h3>Sebelum / sesudah</h3>{Array.isArray(preview.changes)&&(preview.changes as Row[]).map((c,i)=><div key={i}><strong>{display(c.kind)}</strong><p>Sebelum: {formatChange(c.kind,c.before)}</p><p>Sesudah: {formatChange(c.kind,c.after)}</p></div>)}<button className="primary" disabled={busy||!online||typeof preview.intent_token!=='string'} onClick={()=>void run(true)}>Konfirmasi perubahan nyata</button></div>}</>}
  </div>
 }

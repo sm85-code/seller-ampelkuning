@@ -65,8 +65,9 @@ def test_overview(dashboard,monkeypatch):
             if args["platform"]=="lazada":
                 from seller.easyboss import BrokerError
                 raise BrokerError("synthetic")
-            return {"stores":[{"shopId":"A","status":"active"}],"total":1,"complete":True}
+            return {"stores":[{"shopId":"A","status":"normal"}],"total":1,"complete":True}
         if key=="orders":
+            assert args["tab"] == "waitProcess" and args["page_size"] == 1
             return {"orders":[{"shopId":"A"}],"total":2}
         return original(d,broker,aid,key,args)
     monkeypatch.setattr(module,"run_account",fake)
