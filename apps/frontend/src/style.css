@@ -9,3 +9,18 @@
 
 .session-value{white-space:nowrap;font-size:clamp(14px,4vw,22px)!important;overflow-wrap:normal!important}
 .shipping-actions{margin-top:12px}.shipping-modal{position:fixed;inset:0;z-index:30;background:#0008;display:grid;place-items:center;padding:16px}.shipping-modal>.panel{width:min(100%,480px);max-height:90dvh;overflow:auto;margin:0}.shipping-modal p{margin:10px 0}
+
+input,select,textarea{font-size:16px}
+.topbar{padding-top:max(12px,env(safe-area-inset-top));padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+.bottom-nav{padding-left:max(4px,env(safe-area-inset-left));padding-right:max(4px,env(safe-area-inset-right))}
+.main-area,.record,.grant-card,.filters>*{min-width:0;overflow-wrap:anywhere}
+.grant-card{border-bottom:1px solid var(--line);padding:12px 0;display:grid;gap:8px}
+.status-badge{display:inline-block;border-radius:10px;background:var(--soft);color:var(--accent);padding:4px 8px;font-weight:650}
+.status-applied,.status-active,.status-ok{color:#19723a}.dark .status-applied,.dark .status-active,.dark .status-ok{color:#a0e4b5}
+.status-failed,.status-denied,.status-rejected{color:var(--danger)}
+.toast{position:fixed;z-index:50;right:12px;top:max(12px,env(safe-area-inset-top));max-width:calc(100vw - 24px);background:var(--panel);border:2px solid #28824c;padding:12px;border-radius:10px;display:flex;align-items:center;gap:8px;box-shadow:var(--shadow)}
+.toast-error{border-color:var(--danger)}
+.skeleton{display:grid;gap:12px;padding:16px}.skeleton i{background:var(--line);height:48px;border-radius:9px}
+.shipping-modal .actions{position:sticky;bottom:0;background:var(--panel);padding:8px 0}
+.mobile-more{max-height:65dvh;overflow:auto;bottom:calc(77px + env(safe-area-inset-bottom))}
+@media(max-width:849px){.page-title{flex-wrap:wrap}.record>div:not(.actions){align-items:flex-start}.bottom-nav .nav{padding:5px 2px;font-size:10px;min-height:52px}.content{padding-bottom:calc(110px + env(safe-area-inset-bottom))}}
