@@ -10,9 +10,12 @@ from seller.crypto import SecretError
 from seller.models import EasyBossAccount, Session, now
 from seller.mcp_oauth import expired
 from seller.mcp_catalog import resolve
+from seller.shipping_contract import form_fields
 
 STORE_FIELDS=("shopId","shopName","platformShopName","platform","site","status")
-PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status","price","stock","currency")
+PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status","price","stock","currency",
+                "skuCount","salePrice","originalPrice","platformPromotionId","skus")
+SKU_FIELDS=("itemSkuId","platformSkuId","skuSubName","outerSkuId","salePrice","originalPrice","stock")
 SOURCE_FIELDS=("source","sourceName","platform","site","name")
 ORDER_FIELDS=("opOrderPackageId","shopId","appPackageOperateStatus","gmtLastDelivery")
 ORDER_INFO_FIELDS=("platformOrderSn","platform","orderAmount","gmtOrderStart","gmtLastDelivery")
@@ -69,7 +72,12 @@ def output(key,result,a,secrets):
         total=safe_value(result.get("total"),secrets)
         return {"orders":data,"total":total,**page_info(total,a)}
     if key.startswith("products_"):
-        products=[project(r,PRODUCT_FIELDS,secrets) for r in rows(result,"itemList")]
+        products=[]
+        for row in rows(result,"itemList"):
+            item=project(row,PRODUCT_FIELDS,secrets)
+            if "skus" in row:
+                item["skus"]=[project(s,SKU_FIELDS,secrets) for s in rows(row,"skus")] if isinstance(row["skus"],list) else None
+            products.append(item)
         if any(p.get("itemId") is None and p.get("platformItemId") is None for p in products):
             raise BrokerError("Skema produk berubah")
         total=safe_value(result.get("total"),secrets)
@@ -87,13 +95,20 @@ def output(key,result,a,secrets):
 def xhr(broker,cookies,key,arguments,shop_ids=()):
     binding,a=resolve(key,arguments)
     data=ReadGuard.check_mcp(key,binding.method,binding.path,arguments,shop_ids)
+    result=request_json(broker,cookies,binding.method,binding.path,data)
+    if result.get("result") is not True and result.get("result")!="success":
+        raise BrokerError("EasyBoss menolak query")
+    return output(key,result,a,[c["value"] for c in cookies])
+
+def request_json(broker,cookies,method,path,data):
+    """Internal transport; callers must resolve an exact binding before calling."""
     jar=broker._jar(cookies)
     if data is not None:
-        data={name:str(item) for k,v in data.items() for name,item in ([(f"{k}[{i}]",x) for i,x in enumerate(v)] if isinstance(v,list) else [(k,v)])}
+        data=form_fields(data)
     stop=time.monotonic()+DEADLINE
     try:
         with httpx.Client(cookies=jar,transport=broker._transport,trust_env=False,follow_redirects=False,timeout=20) as client:
-            with client.stream(binding.method,ORIGIN+binding.path,data=data,headers={
+            with client.stream(method,ORIGIN+path,data=data,headers={
                 "Accept":"application/json","X-Requested-With":"XMLHttpRequest","User-Agent":"Mozilla/5.0"}) as res:
                 if res.status_code in (401,403):
                     raise SessionExpired("Sesi kedaluwarsa")
@@ -111,9 +126,9 @@ def xhr(broker,cookies,key,arguments,shop_ids=()):
         raise
     except Exception:
         raise BrokerError("Permintaan EasyBoss gagal") from None
-    if not isinstance(result,dict) or (result.get("result") is not True and result.get("result")!="success"):
+    if not isinstance(result,dict):
         raise BrokerError("EasyBoss menolak query")
-    return output(key,result,a,[c["value"] for c in cookies])
+    return result
 
 def account_status(db,a):
     s=db.get(Session,a.id)

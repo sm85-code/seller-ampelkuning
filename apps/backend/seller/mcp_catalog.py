@@ -125,3 +125,20 @@ def check_binding(key, method, path, arguments, shop_ids=()):
     if method!=b.method or path!=b.path:
         raise Denied("Metode atau path tidak diizinkan")
     return payload(key,a,shop_ids)
+
+
+# Private account-bound product actions, deliberately NOT in generic readonly CATALOG.
+# The only writer is execute_product, after policy, confirmation and a committed intent.
+PRODUCT_ACTION_PATHS = {
+    (platform, action): f"/api/platform/{platform}/item/{suffix}"
+    for platform in ("shopee", "tiktok", "lazada")
+    for action, suffix in (("detail", "item/getItemDetail"),
+                           ("build", "batch/buildBatchItemList"),
+                           ("save", "batch/saveBatchItemListNewValue"))
+}
+
+def product_action_binding(platform, action):
+    path = PRODUCT_ACTION_PATHS.get((platform, action))
+    if path is None:
+        raise Denied("Binding produk tidak diizinkan")
+    return "POST", path

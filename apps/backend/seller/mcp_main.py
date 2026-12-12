@@ -16,6 +16,7 @@ from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Product
 from seller.mcp_read import run_account, list_accounts
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, OrderNotFound, execute
+from seller.product_actions import ProductTarget, PriceStock, ProductDenied, execute_product
 
 class Account(Args):
     account_id: str = Field(min_length=1,max_length=36)
@@ -43,6 +44,11 @@ ORDER_ACTIONS = {"easyboss_order_get_shipping_options": "options",
                  "easyboss_order_arrange_shipment": "arrange",
                  "easyboss_order_get_shipping_label": "label"}
 WRITE_TOOL = "easyboss_order_arrange_shipment"
+PRODUCT_DETAIL = "easyboss_product_get_detail"
+PRODUCT_WRITE = "easyboss_product_update_price_stock"
+WRITE_TOOLS = {
+    PRODUCT_DETAIL: (ProductTarget, "Detail produk dan semua SKU. product_id=itemId, store_id=shopId; judul opsional untuk pencarian langsung."),
+    PRODUCT_WRITE: (PriceStock, "Ubah harga/stok satu SKU. Dry run default; eksekusi nyata memerlukan confirm=true dan intent_token dengan parameter identik. Hasil tidak pasti direkonsiliasi tanpa retry."),WRITE_TOOL, PRODUCT_WRITE}
 
 TOOLS = {
     "easyboss_order_get_shipping_options": (OrderTarget, "Pratinjau kurir dan metode yang terverifikasi untuk satu pesanan. order_id = platformOrderSn (bukan opOrderPackageId), store_id = shopId, keduanya string dari easyboss_list_orders."),
@@ -67,28 +73,30 @@ VERSIONS=("2025-11-25","2025-06-18","2025-03-26")
 
 def directory(scope):
     return [{"name":name,"description":desc,"inputSchema":schema.model_json_schema(),
-             "annotations":{"readOnlyHint":name!=WRITE_TOOL,"destructiveHint":name==WRITE_TOOL,"idempotentHint":name!=WRITE_TOOL,"openWorldHint":True},
+             "annotations":{"readOnlyHint":name not in WRITE_TOOLS,"destructiveHint":name in WRITE_TOOLS,"idempotentHint":name not in WRITE_TOOLS,"openWorldHint":True},
              "securitySchemes":[{"type":"oauth2","scopes":[scope]}],
              "_meta":{"securitySchemes":[{"type":"oauth2","scopes":[scope]}]}}
-            for name,(schema,desc) in TOOLS.items() if name!=WRITE_TOOL or scope==SCOPE]
+            for name,(schema,desc) in TOOLS.items() if name not in WRITE_TOOLS or scope==SCOPE]
 
 def invoke(db,broker,user,name,arguments,scope):
     account_id=None
     outcome="denied"
     operation=name if name in TOOLS else "mcp_unknown_tool"
     try:
-        if name not in TOOLS or (name==WRITE_TOOL and scope!=SCOPE):
+        if name not in TOOLS or (name in WRITE_TOOLS and scope!=SCOPE):
             raise Denied("Tool tidak diizinkan")
         args=TOOLS[name][0].model_validate(arguments)
         if name in ORDER_ACTIONS:
             value=execute(db,broker,user,ORDER_ACTIONS[name],args)
+        elif name in (PRODUCT_DETAIL, PRODUCT_WRITE):
+            value=execute_product(db,broker,user,args,write=name==PRODUCT_WRITE)
         elif name=="easyboss_list_accounts":
             value={"accounts":list_accounts(db)}
         elif name=="easyboss_catalog_search":
             query=args.query.casefold()
             matches=[metadata(k) for k,b in CATALOG.items() if query in (k+" "+b.path+" "+b.domain+" "+b.description).casefold()]
             value={"observed":351,"runtime_bindings":len(CATALOG),"matches":matches[args.offset:args.offset+args.limit],
-                   "total":len(matches),"held_capabilities":["collect_box_item_list","product_full_detail"]}
+                   "total":len(matches),"held_capabilities":["collect_box_item_list"]}
         elif name=="easyboss_catalog_get":
             if args.endpoint_id not in CATALOG:
                 raise Denied("Endpoint tidak diizinkan")
@@ -114,7 +122,7 @@ def invoke(db,broker,user,name,arguments,scope):
             raise Denied("Akses telah dicabut")
         outcome="ok"
         return {"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False,allow_nan=False)}],"structuredContent":value}
-    except (OrderNotFound, ShippingInputError) as e:
+    except (OrderNotFound, ShippingInputError, ProductDenied) as e:
         return {"isError":True,"content":[{"type":"text","text":str(e)}]}
     except ValidationError as e:
         # Field names only; never echo caller-supplied values.
