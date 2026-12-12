@@ -31,10 +31,19 @@ LABEL_STATES = {
     "lazada": {"packed", "ready_to_ship", "shipped", "delivered"},
 }
 Action = Literal["options", "arrange", "label"]
+class OrderNotFound(Denied):
+    """The order_id/store_id pair does not match one order; the caller can fix its arguments."""
+
+NOT_FOUND_HINT = ("Pesanan tidak ditemukan. order_id harus nomor pesanan platform (platformOrderSn, "
+                  "bukan opOrderPackageId) dan store_id harus shopId dari easyboss_list_orders; untuk arrange pesanan juga harus berstatus menunggu proses.")
+
 class OrderTarget(Args):
-    account_id: str = Field(min_length=1, max_length=36, pattern=ID_PATTERN)
-    order_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN)
-    store_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN)
+    account_id: str = Field(min_length=1, max_length=36, pattern=ID_PATTERN,
+                            description="ID akun EasyBoss dari easyboss_list_accounts.")
+    order_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN,
+                          description="Nomor pesanan platform sebagai string: field platformOrderSn dari easyboss_list_orders. Bukan opOrderPackageId.")
+    store_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN,
+                          description="ID toko sebagai string: field shopId dari pesanan yang sama.")
 
 class ArrangeOrder(OrderTarget):
     dry_run: bool = True
@@ -104,6 +113,8 @@ def xhr(broker, cookies, key, order_id, package_id=None, tab="all"):
 
 def exact_order(result, target):
     items = result.get("packageList")
+    if type(result.get("total")) is int and result["total"] == 0 and items == []:
+        raise OrderNotFound(NOT_FOUND_HINT)
     if type(result.get("total")) is not int or result["total"] != 1 or not isinstance(items, list) or len(items) != 1:
         raise Denied("Pesanan tidak ditemukan atau ambigu")
     row = items[0]
@@ -114,7 +125,7 @@ def exact_order(result, target):
     if (info.get("platformOrderSn") != target.order_id or str(row.get("shopId")) != target.store_id
         or (info.get("shopId") is not None and str(info["shopId"]) != target.store_id)
         or not re.fullmatch(ID_PATTERN, package_id) or len(package_id) > 100 or row.get("opOrderPackageId") is None):
-        raise Denied("Identitas pesanan/toko tidak cocok")
+        raise OrderNotFound(NOT_FOUND_HINT)
     return row, info, package_id
 
 def blocked(row, info):

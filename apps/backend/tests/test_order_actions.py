@@ -11,7 +11,7 @@ from seller.easyboss import Denied, BrokerError, SessionExpired
 from seller.models import AuditLog, EasyBossAccount, StaffScope, User, Session, OrderWriteIntent
 from seller.policy import may_write_account
 from seller.order_actions import (ARRANGE, LABEL, OrderTarget, binding, exact_order, blocked,
-                                  label_allowed, pdf_label, xhr, check_access)
+                                  label_allowed, pdf_label, xhr, check_access, OrderNotFound, NOT_FOUND_HINT)
 from test_dashboard import dashboard
 from test_mcp import mcp_env, login, call, rpc
 from test_foundation import db
@@ -231,3 +231,25 @@ def test_database_error_is_audited(dashboard,monkeypatch):
     assert session("admin").post("/api/dashboard/order-actions/arrange",json=TARGET).status_code==503
     with DB(env.db) as d:
         assert d.scalar(select(AuditLog).where(AuditLog.order_id=="ORDER-A")).outcome=="failed"
+
+
+def test_chatgpt_argument_shapes_get_actionable_errors(mcp_env):
+    """Live ChatGPT passed opOrderPackageId as order_id and got an opaque denial."""
+    e=mcp_env
+    e.mode["stage2a"]=True
+    _,tokens=login(e.client)
+    tok=tokens["access_token"]
+    for name in ("easyboss_order_get_shipping_options","easyboss_order_get_shipping_label","easyboss_order_arrange_shipment"):
+        # package id (not platformOrderSn) used as order_id
+        res=call(e.client,tok,name,{**TARGET,"order_id":"588554262"})
+        assert res["isError"] and res["content"][0]["text"]==NOT_FOUND_HINT
+        # JSON numbers instead of strings are rejected with the field names, never the values
+        res=call(e.client,tok,name,{"account_id":"A","order_id":587751973534139631,"store_id":2989046})
+        text=res["content"][0]["text"]
+        assert res["isError"] and "order_id" in text and "store_id" in text and "587751973534139631" not in text
+    assert not any(x[2]==ARRANGE for x in e.seen)
+    t=OrderTarget(**TARGET)
+    with pytest.raises(OrderNotFound): exact_order({"total":0,"packageList":[]},t)
+    tools={x["name"]:x for x in rpc(e.client,tok,"tools/list").json()["result"]["tools"]}
+    props=tools["easyboss_order_get_shipping_options"]["inputSchema"]["properties"]
+    assert "platformOrderSn" in props["order_id"]["description"] and "shopId" in props["store_id"]["description"]
