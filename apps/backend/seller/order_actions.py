@@ -5,7 +5,7 @@ No generic caller-controlled URL or payload.
 """
 import base64
 from hashlib import sha256
-from seller.shipping_contract import OPTIONS, SAVE, PROVIDERS, ShippingInputError, form_fields, shipping_plan, shopee_options, validate_arranged, issue_intent, verify_intent
+from seller.shipping_contract import OPTIONS, SAVE, PROVIDERS, SHOPEE_NOT_READY, ShippingInputError, form_fields, shipping_plan, shopee_options, validate_arranged, issue_intent, verify_intent
 import json
 import re
 import time
@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from seller.auth import audit
 from seller.crypto import SecretError
 from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired, ORIGIN
-from seller.mcp_catalog import Args
+from seller.mcp_catalog import Args, ShippingSelection
 from seller.mcp_oauth import expired
 from seller.mcp_read import safe_value
 from seller.models import EasyBossAccount, Session, StaffScope, User, OrderWriteIntent
@@ -47,15 +47,9 @@ class OrderTarget(Args):
     store_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN,
                           description="ID toko sebagai string: field shopId dari pesanan yang sama.")
 
-class ArrangeOrder(OrderTarget):
+class ArrangeOrder(OrderTarget, ShippingSelection):
     dry_run: bool = True
     confirm: bool = False
-    method: Literal["platform_default", "pickUp", "dropOff"] = "platform_default"
-    pickup_time_id: str | None = Field(None, min_length=1, max_length=100, description="ID slot pickup dari opsi Shopee.")
-    address_id: str | None = Field(None, min_length=1, max_length=100, description="ID alamat pickup dari opsi Shopee.")
-    slug: str | None = Field(None, min_length=1, max_length=100, description="Slug drop-off dari opsi Shopee.")
-    branch_id: str | None = Field(None, min_length=1, max_length=100, description="ID cabang drop-off dari opsi Shopee.")
-    tracking_no: str | None = Field(None, min_length=1, max_length=100, description="Nomor resi Shopee non-integrated.")
     intent_token: str | None = Field(None, max_length=4096, description="Token dari dry run dengan parameter yang sama; wajib untuk eksekusi nyata.")
 
 def check_access(db, actor_id, target, write):
@@ -122,8 +116,10 @@ def xhr(broker, cookies, key, order_id, package_id=None, tab="all", params=None)
         raise BrokerError("Permintaan EasyBoss gagal") from None
     if not isinstance(result, dict):
         raise BrokerError("EasyBoss menolak permintaan")
+    if key == "options" and result.get("errors"):
+        raise ShippingInputError(SHOPEE_NOT_READY)
     if key == "save":
-        if result.get("errorMap") not in ({}, []) or result.get("result", "success") not in ("success", True):
+        if result.get("errorMap") not in ({}, []) or (result.get("result", "success") is not True and result.get("result", "success") != "success"):
             raise BrokerError("Penyimpanan metode tidak terverifikasi")
     elif result.get("result") is not True and result.get("result") != "success":
         raise BrokerError("EasyBoss menolak permintaan")
@@ -156,7 +152,7 @@ def preview(row, info, package_id, target, cookies):
     return {"order_id": target.order_id, "store_id": target.store_id, "package_id": package_id,
             "platform": safe_value(info.get("platform"), secrets),
             "courier": safe_value(row.get("logisticsName") or row.get("shippingMethodName") or row.get("logisticsProductName"), secrets),
-            "collection_method": safe_value(row.get("packageCollectionMethod"), secrets),
+            "collection_method": safe_value(row.get("deliveryOption") or row.get("packageCollectionMethod"), secrets),
             "supported_methods": ["platform_default"] if info.get("platform") in LABEL_STATES and not blocked(row, info) else [],
             "pickup_dropoff_selection_available": False,
             "label_available": label_allowed(row, info)}
@@ -220,7 +216,9 @@ def execute(db, broker, user, action: Action, target):
                 def read_contract(key, params=None):
                     return xhr(broker, cookies, key, target.order_id, pid, params=params)
                 save, arrange = shipping_plan(row, info, pid, target, read_contract)
-                plan = [save, arrange, sha256(ciphertext.encode()).hexdigest()]
+                plan = [save, arrange, sha256(ciphertext.encode()).hexdigest(), info.get("platform"),
+                        info.get("platformOrderStatus"), row.get("deliveryOption"), row.get("logisticsNo"),
+                        row.get("appPackageOperateStatus"), row.get("platformPackageStatus")]
                 if not target.dry_run:
                     verify_intent(broker._box, actor_id, target, pid, plan)
                     # Reserve across REST/MCP processes as well as broker threads.
@@ -249,6 +247,7 @@ def execute(db, broker, user, action: Action, target):
                     details["arranged"] = True
                 else:
                     details.update(dry_run=True, arranged=False, method=target.method,
+                                   save_delivery_option=save is not None,
                                    intent_token=issue_intent(broker._box, actor_id, target, pid, plan))
             elif action == "label":
                 if not details["label_available"]:
