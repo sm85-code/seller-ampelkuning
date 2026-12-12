@@ -66,3 +66,18 @@ def test_grants_and_password(env):
         logs = list(d.scalars(select(AuditLog).where(AuditLog.operation == "staff_change_password")))
         assert len(logs) == 1 and logs[0].channel == "dashboard"
         assert logs[0].target_id == row["id"]
+
+
+def test_legacy_migrations_immutable():
+    from hashlib import sha256
+    expected = {
+        "0001_foundation.py": "84abb25aded65baf417ce3d8e48e4a7576d3deb69ed9f5541ed4608c2234e996",
+        "0002_auth.py": "5858d6c465e8c5988533f6fca13c56a95e3065c75d631b4579b3014a0772cc33",
+        "0003_mcp.py": "57c7c2ca3b6c00c6f99c8aad22a05e6f6a452365d46f8e48f96f2a648c1787d5",
+        "0004_order_audit.py": "83295dbf2197d921e33ef608ecca0bddeca3e1ca7b78c4d6c4ea0100942a37b5",
+        "0005_order_write_intents.py": "f64250337ae861cd9de738b5c64e91a9109d180b6a350005dbf61e6e15ace1a2",
+        "0006_product_write_intents.py": "4ef170fe53c0a0914a23e1c34f00bd915f8d9e665ec0042e09555bf0eacfd8c6"
+    }
+    versions = Path(__file__).parents[1] / 'migrations' / 'versions'
+    for filename, digest in expected.items():
+        assert sha256((versions / filename).read_bytes()).hexdigest() == digest
