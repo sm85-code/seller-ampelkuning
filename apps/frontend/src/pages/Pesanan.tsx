@@ -37,7 +37,7 @@ export function ShippingActions({account,order,refresh}:{account:Account;order:R
  }
  return <div className="shipping-actions"><Alert message={preview?'':error}/>{message&&<p role="status">{message}</p>}
  {!account.write_enabled?<p className="notice">Mode tulis belum diaktifkan Super Admin.</p>:!canWrite?<p className="notice">Anda tidak memiliki izin tulis pesanan.</p>:null}
- <button className="quiet" disabled={busy||!online} onClick={()=>void run('options')}>{canWrite?'Proses & Atur Pengiriman':'Periksa pengiriman / resi'}</button>
+ <button className="quiet" disabled={busy||!online} onClick={()=>void run('options')}>{canWrite&&(!order.order_status||order.order_status==='to_process'||order.order_status==='unknown')?'Proses & Atur Pengiriman':'Periksa pengiriman / resi'}</button>
  {preview&&<div className="shipping-modal" role="dialog" aria-modal="true" aria-label="Pratinjau pengiriman"><div className="panel">
  <h2>Pratinjau pengiriman</h2><Alert message={error}/><p>Nomor: {target.order_id}</p><p>Kurir: {display(preview.courier)}</p><p>Metode: {display(preview.collection_method)}</p>
  {canWrite&&Array.isArray(preview.supported_methods)&&preview.supported_methods.length>0&&<label>Metode pengiriman<select value={method} onChange={e=>{setMethod(e.target.value);setSlot('');setSlug('');setBranchId('');setTracking('')}}>{preview.supported_methods.map(m=><option key={String(m)} value={String(m)}>{m==='pickUp'?'Dijemput kurir (pickup)':m==='dropOff'?'Antar sendiri (drop-off)':'Bawaan platform'}</option>)}</select></label>}

@@ -41,3 +41,12 @@ it('does not expose product writes to read-only staff even when account is writa
  expect(screen.queryByRole('button',{name:'Pratinjau harga / stok'})).not.toBeInTheDocument()
  expect(screen.getByText('Aksi tulis produk tidak diizinkan untuk akun atau status ini.')).toBeInTheDocument()
 })
+
+it('formats price input and preview without changing the numeric API payload',async()=>{
+ render(<ProductActions account={account} product={product} platform="shopee" status="onsale" refresh={()=>{}}/>)
+ const price=screen.getByLabelText('Harga baru (Rp)')
+ fireEvent.change(price,{target:{value:'1250000'}});expect(price).toHaveValue('1.250.000')
+ fireEvent.click(screen.getByRole('button',{name:'Pratinjau harga / stok'}))
+ expect(await screen.findByText('Sebelum: SKU SKU: Rp100')).toBeInTheDocument()
+ expect(calls[0].price).toBe(1250000)
+})

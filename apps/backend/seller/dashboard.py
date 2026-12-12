@@ -102,7 +102,7 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
                 data = read(db,request,user,account_id,"home","stores",{"platform":platform},record_audit=False)
                 item["store_count"] = data["total"]
                 if allowed is None and data.get("complete") and all(r.get("status") is not None for r in data["stores"]):
-                    item["active_store_count"] = sum(str(r["status"]).lower() in ("active","enabled","true","1") for r in data["stores"])
+                    item["active_store_count"] = sum(str(r["status"]).lower() in ("normal","active","enabled","true","1") for r in data["stores"])
             except HTTPException:
                 item["error"] = error
                 partial = True

@@ -45,8 +45,16 @@ it('checks Stage 3 manifest and cache protections',()=>{
  expect(manifest.description).toBeTruthy()
  expect(manifest.shortcuts.map((s:{url:string})=>s.url)).toEqual(['/#orders','/#products','/#activity'])
  const sw=readFileSync('public/sw.js','utf8')
- expect(sw).toContain('seller-shell-3-v1')
+ expect(sw).toContain('seller-shell-3-v2')
  for(const path of ['/api','/oauth','/mcp'])expect(sw).toContain(path)
  const css=readFileSync('src/style.css','utf8')
  expect(css).toContain('44px');expect(css).toContain('safe-area-inset-bottom')
+})
+
+it.each(['logout-desktop','logout-mobile'])('logs out via %s',async className=>{
+ role='account_admin';location.hash='home';render(<App/>);await screen.findByRole('heading',{name:'Beranda'})
+ const button=document.querySelector<HTMLButtonElement>('.'+className)!
+ expect(button).toHaveTextContent('Keluar');fireEvent.click(button)
+ await screen.findByRole('heading',{name:'Masuk ke Seller'})
+ expect(calls.filter(c=>c.path==='/api/auth/logout')).toHaveLength(1)
 })

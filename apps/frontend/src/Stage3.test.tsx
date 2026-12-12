@@ -1,11 +1,12 @@
 import {render,screen,fireEvent,within,waitFor} from '@testing-library/react'
 import {describe,it,expect,vi,beforeEach} from 'vitest'
-import {formatWib,formatRupiah} from './format'
+import {formatWib,formatRupiah,formatField,formatChange} from './format'
 import {api,type Account} from './api'
 import {Beranda} from './pages/Beranda'
 import {Riwayat} from './pages/Riwayat'
 import {ConfirmDialog,Toast} from './ui/Feedback'
 import {Management} from './Pages'
+import {Records} from './ui/Records'
 const account:Account={id:'A',account_label:'Akun A',state:'active',session_status:'verified',read_enabled:true,write_enabled:false,store_ids:null,permissions:{home:['read'],orders:['read']}}
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}})
 beforeEach(()=>vi.restoreAllMocks())
@@ -15,6 +16,14 @@ describe('Tahap 3',()=>{
   expect(formatWib('2026-12-12T11:25:00Z')).toMatch(/12 Des 2026, 18:25 WIB/)
   expect(formatWib('invalid')).toBe('—')
   expect(formatRupiah(123456)).toBe('Rp123.456')
+  expect(formatRupiah('1250000.00')).toBe('Rp1.250.000')
+  expect(formatRupiah('Rp50000')).toBe('Rp50.000')
+  expect(formatRupiah('Rp1.250.000')).toBe('Rp1.250.000')
+  expect(formatField('orderAmount','50000.00')).toBe('Rp50.000')
+  expect(formatField('exchangedOrderProfit','1250000')).toBe('Rp1.250.000')
+  expect(formatField('salePrice','50000')).toBe('Rp50.000')
+  expect(formatChange('price',{SKU:'50000'})).toBe('SKU SKU: Rp50.000')
+  expect(formatChange('stock',{SKU:'50000'})).toBe('SKU SKU: 50.000')
  })
  it('handles network and proxy errors without leaking raw text',async()=>{
   vi.stubGlobal('fetch',vi.fn().mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValueOnce(new Response('<html>',{status:502})).mockResolvedValueOnce(json({},403)).mockResolvedValueOnce(json({},429)).mockResolvedValueOnce(json({},401)))
@@ -100,4 +109,11 @@ it('shows applicant metadata and confirms approval before request',async()=>{
  expect(calls.some(p=>p.endsWith('/approve'))).toBe(false)
  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Konfirmasi'}))
  await waitFor(()=>expect(calls.some(p=>p.endsWith('/approve'))).toBe(true))
+})
+
+it('renders semantic marketplace lifecycle, not internal workflow',()=>{
+ render(<Records rows={[{order_status:'completed',appPackageOperateStatus:'ship_success',orderAmount:'50000.00'}]} keys={['order_status','orderAmount']}/>)
+ for(const badge of screen.getAllByText('Selesai'))expect(badge).toHaveClass('status-completed')
+ expect(screen.getAllByText('Rp50.000').length).toBeGreaterThan(0)
+ expect(screen.queryByText('Pengiriman diproses')).not.toBeInTheDocument()
 })
