@@ -17,7 +17,8 @@ export function ProductActions({account,product,platform,status,refresh}:{accoun
  const reset=()=>{setPreview(null);setMessage('')}
  async function run(real:boolean){
   if(pending.current||!online||!canWrite||!valid)return
-  const token=[REDACTED]  if(real&&(typeof token!=='string'||!window.confirm('Ubah harga/stok nyata untuk SKU ini?')))return
+  const token=preview?.intent_token
+  if(real&&(typeof token!=='string'||!window.confirm('Ubah harga/stok nyata untuk SKU ini?')))return
   pending.current=true;setBusy(true);setError('');setMessage('')
   try{
    const result=await api<Row>('/dashboard/product-actions/price-stock','POST',{...target,platform_sku_id:selected,...(price!==''?{price:Number(price)}:{}),...(stock!==''?{stock:Number(stock)}:{}),dry_run:!real,confirm:real,...(real?{intent_token:token}:{})})

@@ -12,9 +12,10 @@ export function formatWib(input:unknown):string{
 export function formatRupiah(input:unknown){
  let raw=typeof input==='string'?input.trim():input
  if(typeof raw==='string'&&/^Rp\s*/i.test(raw)){
-  raw=raw.replace(/^Rp\s*/i,'')
-  if(/^-?\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(raw))raw=raw.replace(/\./g,'').replace(',','.')
-  else if(/^-?\d+,\d{1,2}$/.test(raw))raw=raw.replace(',','.')
+  let value=raw.replace(/^Rp\s*/i,'')
+  if(/^-?\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(value))value=value.replace(/\./g,'').replace(',','.')
+  else if(/^-?\d+,\d{1,2}$/.test(value))value=value.replace(',','.')
+  raw=value
  }
  const n=typeof raw==='number'||(typeof raw==='string'&&/^-?\d+(\.\d+)?$/.test(raw))?Number(raw):NaN
  return Number.isFinite(n)?'Rp'+n.toLocaleString('id-ID',{maximumFractionDigits:2}):'—'
