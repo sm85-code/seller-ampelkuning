@@ -1,4 +1,5 @@
 import type {ReactNode} from 'react'
+import {OrderCard} from './OrderCards'
 import type {Row} from '../api'
 import {columnLabel} from '../i18n'
 import {display,formatField,formatChange} from '../format'
@@ -11,10 +12,10 @@ function FieldValue({name,value,currency,kind}:{name:string;value:unknown;curren
  const formatted=formatField(name,value,currency)
  return ['status','state','channel_label','outcome_label','appPackageOperateStatus','order_status','active'].includes(name)?<span className={'status-badge status-'+String(value).replace(/[^a-zA-Z0-9_]/g,'')}>{formatted}</span>:<>{formatted}</>
 }
-export function Records({rows,keys,action,empty='Tidak ada data pada hasil ini.'}:{rows:Row[];keys:string[];action?:(r:Row)=>ReactNode;empty?:string}){
+export function Records({rows,keys,action,variant,shipping,empty='Tidak ada data pada hasil ini.'}:{rows:Row[];keys:string[];action?:(r:Row)=>ReactNode;variant?:'orders'|'products'|'activity'|'sku';shipping?:(r:Row)=>ReactNode;empty?:string}){
  if(!rows.length)return <div className="empty"><span className="empty-icon" aria-hidden="true">◇</span><p>{empty}</p></div>
  const visible=keys.filter(k=>rows.some(r=>k in r))
- return <><div className="desktop-table"><table><thead><tr>{visible.map(k=><th key={k}>{columnLabel(k)}</th>)}{action&&<th>Aksi</th>}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{visible.map(k=><td key={k}><FieldValue name={k} value={r[k]} currency={r.currency} kind={r.kind}/></td>)}{action&&<td>{action(r)}</td>}</tr>)}</tbody></table></div><div className="mobile-cards">{rows.map((r,i)=><article className="record" key={i}>{visible.map(k=><div key={k}><span>{columnLabel(k)}</span><strong><FieldValue name={k} value={r[k]} currency={r.currency} kind={r.kind}/></strong></div>)}{action&&action(r)}</article>)}</div></>
+ return <><div className="desktop-table"><table><thead><tr>{visible.map(k=><th key={k}>{columnLabel(k)}</th>)}{action&&<th>Aksi</th>}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{visible.map(k=><td key={k}><FieldValue name={k} value={r[k]} currency={r.currency} kind={r.kind}/></td>)}{action&&<td>{action(r)}</td>}</tr>)}</tbody></table></div><div className="mobile-cards">{rows.map((r,i)=>variant==='orders'?<OrderCard key={i} row={r} action={action?.(r)} shipping={shipping?.(r)}/>:<article className={'record '+(variant==='products'?'product-card':variant==='activity'?'activity-card':variant==='sku'?'sku-card':'')} key={i}>{visible.map(k=><div key={k}><span>{columnLabel(k)}</span><strong><FieldValue name={k} value={r[k]} currency={r.currency} kind={r.kind}/></strong></div>)}{action&&action(r)}</article>)}</div></>
 }
 export function Metrics({row,keys}:{row:Row;keys:string[]}){return <div className="metrics">{keys.map(k=><div className="metric" key={k}><small>{columnLabel(k)}</small><strong>{formatField(k,row[k])}</strong></div>)}</div>}
 export function Skeleton(){return <div role="status" className="skeleton"><span>Memuat data…</span><i/><i/><i/></div>}
