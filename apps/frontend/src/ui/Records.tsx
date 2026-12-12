@@ -4,6 +4,8 @@ import {columnLabel} from '../i18n'
 import {display,formatField} from '../format'
 export function Detail({row}:{row:Row}){return <dl className="detail">{Object.entries(row).map(([k,v])=><div key={k}><dt>{columnLabel(k)}</dt><dd><FieldValue name={k} value={v}/></dd></div>)}</dl>}
 function FieldValue({name,value,currency}:{name:string;value:unknown;currency?:unknown}){
+ if(name==='grants'&&Array.isArray(value))return <ul>{value.map((g,i)=><li key={i}>{String(g.account_label||g.easyboss_account_id)} · {g.store_ids===null?'Semua toko':(g.store_ids||[]).join(', ')} · {g.access_level==='baca_tulis'?'Baca & Tulis':'Baca saja'}</li>)}</ul>
+ if(['before','after'].includes(name)&&value!==null&&typeof value==='object'&&!Array.isArray(value))return <ul>{Object.entries(value).map(([sku,v])=><li key={sku}>SKU {sku}: {display(v)}</li>)}</ul>
  if(Array.isArray(value))return <ul>{value.map((v,i)=><li key={i}><FieldValue name="" value={v}/></li>)}</ul>
  if(value!==null&&typeof value==='object')return <Detail row={value as Row}/>
  const formatted=formatField(name,value,currency)

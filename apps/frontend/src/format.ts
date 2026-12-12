@@ -2,7 +2,8 @@ import {translations} from './i18n'
 export function formatWib(input:unknown):string{
  if(input==null||input==='')return '—'
  const n=typeof input==='number'||(typeof input==='string'&&/^\d{9,13}$/.test(input))?Number(input):NaN
- const date=Number.isFinite(n)?new Date(Math.abs(n)<1e12?n*1000:n):new Date(typeof input==='string'?input:NaN)
+ const iso=typeof input==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(input)?input+'Z':input
+ const date=Number.isFinite(n)?new Date(Math.abs(n)<1e12?n*1000:n):new Date(typeof iso==='string'?iso:NaN)
  if(!Number.isFinite(date.getTime()))return '—'
  const parts=new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date)
  const get=(key:string)=>parts.find(x=>x.type===key)?.value||''
