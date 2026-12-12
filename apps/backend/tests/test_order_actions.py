@@ -1,13 +1,14 @@
+import asyncio
 import base64
 import threading
 from types import SimpleNamespace
-from concurrent.futures import ThreadPoolExecutor
 import httpx
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session as DB
 from seller.easyboss import Denied, BrokerError, SessionExpired
-from seller.models import AuditLog, EasyBossAccount, StaffScope, User, Session
+from seller.models import AuditLog, EasyBossAccount, StaffScope, User, Session, OrderWriteIntent
 from seller.policy import may_write_account
 from seller.order_actions import (ARRANGE, LABEL, OrderTarget, binding, exact_order, blocked,
                                   label_allowed, pdf_label, xhr, check_access)
@@ -60,15 +61,21 @@ def test_rest_order_actions(dashboard):
     assert not any(x[2]==ARRANGE for x in env.seen)
     assert post(a,"arrange",dry_run=False,confirm=True).json()["arranged"] is True
     assert sum(x[2]==ARRANGE for x in env.seen)==1
+    # Another process/client may retry, but the durable reservation rejects it.
+    assert post(a,"arrange",dry_run=False,confirm=True).status_code==403
+    assert sum(x[2]==ARRANGE for x in env.seen)==1
     env.mode["write_fail"]=True
-    assert post(a,"arrange",dry_run=False,confirm=True).status_code==503
+    assert post(admin,"arrange",account_id="B",store_id="B",order_id="ORDER-B",dry_run=False,confirm=True).status_code==503
+    assert post(admin,"arrange",account_id="B",store_id="B",order_id="ORDER-B",dry_run=False,confirm=True).status_code==403
     env.mode["error"]="identity"
     assert post(a,"arrange").status_code==403
     with DB(env.db) as d:
         assert d.get(EasyBossAccount,"A").state=="quarantined"
-        logs=d.scalars(select(AuditLog).where(AuditLog.order_id=="ORDER-A")).all()
+        logs=d.scalars(select(AuditLog).where(AuditLog.order_id.in_(["ORDER-A","ORDER-B"]))).all()
         assert {"ok","denied","started","unknown"}<={x.outcome for x in logs}
         assert all(x.actor_id and x.operation.startswith("order_") for x in logs)
+        assert d.get(OrderWriteIntent,("A","A","ORDER-A")) is not None
+        assert d.get(OrderWriteIntent,("B","B","ORDER-B")) is not None
     assert any(x["order_id"]=="ORDER-A" for x in admin.get("/api/admin/audit-logs").json())
 
 def test_mcp_write_and_health(mcp_env):
@@ -83,14 +90,31 @@ def test_mcp_write_and_health(mcp_env):
     assert call(e.client,tok,name,{**TARGET,"dry_run":False})["isError"]
     e.mode["write_gate"]=threading.Event()
     e.mode["write_entered"]=threading.Event()
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        pending=pool.submit(call,e.client,tok,name,{**TARGET,"dry_run":False,"confirm":True})
-        try:
-            assert e.mode["write_entered"].wait(5)
-            assert pool.submit(e.client.get,"/health").result(timeout=3).status_code==200
-        finally:
-            e.mode["write_gate"].set()
-        assert pending.result(timeout=10)["structuredContent"]["arranged"]
+    from seller.mcp_main import app
+    from seller.mcp_oauth import ISSUER
+    def lock_probe():
+        with DB(e.db) as d:
+            a=d.get(EasyBossAccount,"A",with_for_update=True)
+            a.write_enabled=False
+            d.flush()
+            a.write_enabled=True
+            d.commit()
+    async def same_loop():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url=ISSUER) as c:
+            headers={"Authorization":"Bearer "+tok}
+            pending=asyncio.create_task(c.post("/mcp",headers=headers,json={
+                "jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                    "name":name,"arguments":{**TARGET,"dry_run":False,"confirm":True}}}))
+            try:
+                assert await asyncio.to_thread(e.mode["write_entered"].wait,5)
+                assert (await asyncio.wait_for(c.get("/health"),3)).status_code==200
+                listing=await asyncio.wait_for(c.post("/mcp",headers=headers,json={"jsonrpc":"2.0","id":2,"method":"tools/list"}),3)
+                assert listing.status_code==200
+                await asyncio.wait_for(asyncio.to_thread(lock_probe),3)
+            finally:
+                e.mode["write_gate"].set()
+            assert (await asyncio.wait_for(pending,10)).json()["result"]["structuredContent"]["arranged"]
+    asyncio.run(same_loop())
     with DB(e.db) as d:
         d.get(EasyBossAccount,"A").write_enabled=False
         d.commit()
@@ -150,6 +174,8 @@ def test_session_changed(dashboard,monkeypatch,action,at):
     response=session("admin").post("/api/dashboard/order-actions/"+action,json=payload)
     assert response.status_code==403
     assert not any(x[2] in (ARRANGE,LABEL) for x in env.seen)
+    with DB(env.db) as d:
+        assert d.get(OrderWriteIntent,("A","A","ORDER-A")) is None
 
 def test_options_not_pending(dashboard,monkeypatch):
     from seller import order_actions
@@ -195,3 +221,13 @@ def test_legacy_oauth_remains_read_only(mcp_env):
     assert refresh(c,cid,value["refresh_token"],scope=SCOPE).status_code==400
     renewed=refresh(c,cid,value["refresh_token"]).json()
     assert renewed["scope"]==LEGACY_SCOPE
+
+def test_database_error_is_audited(dashboard,monkeypatch):
+    from seller import order_actions
+    env, session=dashboard
+    def busy(*args,**kwargs):
+        raise OperationalError("query",{},RuntimeError("synthetic DB wait"))
+    monkeypatch.setattr(order_actions,"check_access",busy)
+    assert session("admin").post("/api/dashboard/order-actions/arrange",json=TARGET).status_code==503
+    with DB(env.db) as d:
+        assert d.scalar(select(AuditLog).where(AuditLog.order_id=="ORDER-A")).outcome=="failed"
