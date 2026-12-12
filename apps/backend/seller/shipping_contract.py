@@ -10,6 +10,7 @@ OPTIONS = "/api/platform/shopee/order/package/getOpOrderPackageIdAndDeliveryOpti
 SAVE = "/api/order/package/saveOpOrderPackagesDeliveryOption"
 PROVIDERS = "/api/platform/lazada/order/waybill/getShipmentProviders"
 METHODS = ("pickUp", "dropOff")
+SHOPEE_NOT_READY = "Parameter pengiriman hanya tersedia saat paket siap dikirim; periksa status pesanan Shopee."
 
 class ShippingInputError(Denied):
     """Fixed, actionable message safe for REST and MCP clients."""
@@ -83,7 +84,7 @@ class Options:
 
 def shopee_options(result, pid):
     if result.get("errors"):
-        raise ShippingInputError("Parameter pengiriman hanya tersedia saat paket siap dikirim; periksa status pesanan Shopee.")
+        raise ShippingInputError(SHOPEE_NOT_READY)
     entries = mapping(result.get("opOrderPackageIdAndDeliveryOptionInfoMap"))
     if set(entries) != {pid}:
         invalid()
