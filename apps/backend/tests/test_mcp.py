@@ -365,6 +365,34 @@ def test_session_relogin_fail_closed(mcp_env,mismatch):
         assert d.get(EasyBossAccount,"A").state==("quarantined" if mismatch else "expired")
         assert d.get(Session,"A") is None
 
+def test_missing_session_recovered(mcp_env):
+    c=mcp_env.client
+    _,value=login(c)
+    with DB(mcp_env.db) as d:
+        d.delete(d.get(Session,"A"))
+        d.commit()
+    result=call(c,value["access_token"],"easyboss_account_status",{"account_id":"A"})
+    assert result["structuredContent"]["session_status"]=="verified"
+    assert mcp_env.relogins==["a@example.invalid"]
+    with DB(mcp_env.db) as d:
+        assert d.get(Session,"A").cookie_ciphertext==d.get(EasyBossAccount,"A").cookie_ciphertext
+
+def test_relogin_does_not_overwrite_revoked_account(mcp_env,monkeypatch):
+    c=mcp_env.client
+    _,value=login(c)
+    original=mcp_env.broker._verify_easyboss_login_locked
+    def changed(*args,**kwargs):
+        result=original(*args,**kwargs)
+        with DB(mcp_env.db) as d:
+            d.get(EasyBossAccount,"A").state="revoked"
+            d.commit()
+        return result
+    monkeypatch.setattr(mcp_env.broker,"_verify_easyboss_login_locked",changed)
+    mcp_env.mode["error"]="expiry-identity"
+    assert call(c,value["access_token"],"easyboss_account_status",{"account_id":"A"})["isError"]
+    with DB(mcp_env.db) as d:
+        assert d.get(EasyBossAccount,"A").state=="revoked"
+
 def test_boundary_and_protocol(mcp_env):
     c=mcp_env.client
     _,value=login(c)
@@ -419,7 +447,8 @@ def test_more_negative_paths(mcp_env):
     with DB(mcp_env.db) as d:
         d.get(Session,"A").expires_at=now()-timedelta(seconds=1)
         d.commit()
-    assert call(c,token,"easyboss_account_status",{"account_id":"A"})["isError"]
+    assert call(c,token,"easyboss_account_status",{"account_id":"A"})["structuredContent"]["session_status"]=="verified"
+    assert mcp_env.relogins==["a@example.invalid"]
     assert c.get("/mcp?bad=1").status_code==403
 
 def test_lifespan(monkeypatch):

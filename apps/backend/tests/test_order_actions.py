@@ -144,7 +144,8 @@ def test_binding_and_response_validation():
         with pytest.raises(BrokerError): pdf_label(result,"A")
 
 @pytest.mark.parametrize("error,exception", [("redirect",BrokerError),("expired",SessionExpired),
-    ("huge",BrokerError),("bad-json",BrokerError),("failed",BrokerError)])
+    ("huge",BrokerError),("bad-json",BrokerError),("failed",BrokerError),
+    ("expiry-business",SessionExpired),("expiry-reason",SessionExpired)])
 def test_xhr_failure(mcp_env,error,exception):
     from test_foundation import cookies
     mcp_env.mode["error"]=error

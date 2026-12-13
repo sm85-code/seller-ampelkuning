@@ -135,6 +135,12 @@ def test_cookie_isolation(box):
     with pytest.raises(Denied): b.read_xhr(ctx(upstream=None),a,"GET",IDENTITY)
     assert seen==[(ORIGIN+IDENTITY,"sid=synthetic-a"),(ORIGIN+IDENTITY,"sid=synthetic-b")]
 
+@pytest.mark.parametrize("payload",[{"result":"fail","code":50001},{"result":"fail","reason":"账号登录失效"}])
+def test_internal_read_expiry(box,payload):
+    b=SessionBroker(box,transport=httpx.MockTransport(lambda req:httpx.Response(200,json=payload)))
+    with pytest.raises(SessionExpired):
+        b.read_xhr(ctx(),b.seal_cookies("a",cookies()),"GET",IDENTITY)
+
 class MockForm:
     def __init__(self): self.calls=[]
     def authenticate(self,email,password):
