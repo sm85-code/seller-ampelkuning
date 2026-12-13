@@ -34,20 +34,21 @@ class BrowserForm:
         from playwright.sync_api import sync_playwright
         try:
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(headless=True, args=["--disable-dev-shm-usage"])
+                browser = pw.chromium.launch(headless=True, args=["--disable-dev-shm-usage"], timeout=5000)
                 try:
                     ctx = browser.new_context(locale="id-ID", timezone_id="Asia/Jakarta", service_workers="block")
                     ctx.route("**/*", lambda route: route.continue_() if allowed_url(route.request.url) else route.abort())
                     page = ctx.new_page()
-                    page.goto(ORIGIN + "/account/login.html", wait_until="domcontentloaded", timeout=60000)
+                    page.set_default_timeout(3000)
+                    page.goto(ORIGIN + "/account/login.html", wait_until="domcontentloaded", timeout=7000)
                     try:
-                        page.fill("#mobile-form-input, #login-name-input", email)
+                        page.fill("#mobile-form-input", email)
                         page.fill("#password-form-input", password)
                         page.locator(".login-btn:visible").first.click()
                     except Exception:
                         raise LoginProblem("form_changed") from None
-                    for _ in range(60):
-                        page.wait_for_timeout(1000)
+                    for _ in range(40):
+                        page.wait_for_timeout(250)
                         if not allowed_url(page.url):
                             raise LoginProblem("form_changed")
                         for selector, code in (("#login-address-verify-dialog", "otp_required"),
@@ -55,10 +56,16 @@ class BrowserForm:
                                                ("#aliyunCaptcha-window-popup, .aliyunCaptcha-sliding", "captcha_required")):
                             if page.locator(selector).first.is_visible():
                                 raise LoginProblem(code)
+                        toast = page.locator("#toast.toast-active").first
+                        if toast.is_visible():
+                            msg = toast.inner_text(timeout=1000)
+                            if "tooManyRequest" in msg or "请求太频繁" in msg or "terlalu sering" in msg.casefold():
+                                raise LoginProblem("rate_limited")
+                            raise LoginProblem("login_rejected")
                         if "login" not in page.url:
                             return [{"name": c["name"], "value": c["value"], "domain": "www.easyboss.com", "path": c["path"]}
                                     for c in ctx.cookies(ORIGIN) if c["domain"].lstrip(".") in {"easyboss.com", "www.easyboss.com"}]
-                    raise LoginProblem("login_rejected")
+                    raise LoginProblem("source_unavailable")
                 finally:
                     browser.close()
         except LoginProblem:
@@ -89,7 +96,7 @@ class RealLoginBroker(SessionBroker):
         jar = self._jar(cookies)
         try:
             with httpx.Client(cookies=jar, transport=self._transport, trust_env=False,
-                              follow_redirects=False, timeout=20) as client:
+                              follow_redirects=False, timeout=5) as client:
                 with client.stream("POST", ORIGIN + IDENTITY, data={}, headers={
                     "User-Agent": "Mozilla/5.0", "X-Requested-With": "XMLHttpRequest",
                     "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"

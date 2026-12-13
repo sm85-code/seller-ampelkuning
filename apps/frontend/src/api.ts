@@ -11,8 +11,15 @@ export async function api<T>(path:string,method='GET',body?:unknown,signal?:Abor
  const data=await res.json().catch(()=>null)
  if(!res.ok){
   if(res.status===401&&!path.startsWith('/auth/login')&&!path.startsWith('/auth/change-password'))window.dispatchEvent(new Event('seller-session-expired'))
-  const fallback=res.status>=500?'Layanan sedang sibuk atau dalam pemeliharaan. Coba lagi sebentar.':res.status===403?'Anda tidak memiliki izin untuk aksi ini.':res.status===429?'Terlalu banyak permintaan. Tunggu sebentar.':'Data permintaan tidak valid.'
-  throw new ApiError(res.status,res.status>=500||res.status===429?fallback:typeof data?.detail==='string'?data.detail:fallback)
+  const fallback=path==='/auth/login'&&res.status===504?'Waktu permintaan habis. Silakan coba kembali.':res.status>=500?'Layanan sedang sibuk atau dalam pemeliharaan. Coba lagi sebentar.':res.status===403?'Anda tidak memiliki izin untuk aksi ini.':res.status===429?'Terlalu banyak permintaan. Tunggu sebentar.':'Data permintaan tidak valid.'
+  // Login's own sanitized 503 details explain upstream unavailability and cooldown.
+  const loginDetail=path==='/auth/login'&&res.status===503&&[
+   'EasyBoss sementara tidak dapat dihubungi.',
+   'EasyBoss membatasi permintaan. Jangan coba ulang selama 60 menit.',
+   'Formulir login EasyBoss berubah.',
+   'Akun sedang digunakan. Silakan coba kembali.'
+  ].includes(data?.detail)
+  throw new ApiError(res.status,loginDetail?data.detail:res.status>=500||res.status===429?fallback:typeof data?.detail==='string'?data.detail:fallback)
  }
  if(data===null)throw new ApiError(res.status,'Layanan sedang sibuk atau dalam pemeliharaan. Coba lagi sebentar.')
  return data as T

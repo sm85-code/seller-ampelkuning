@@ -1,4 +1,4 @@
-import {render,screen,within,waitFor,fireEvent} from '@testing-library/react'
+import {render,screen,within,waitFor,fireEvent,act} from '@testing-library/react'
 import {describe,it,expect,vi,beforeEach} from 'vitest'
 import App from './App'
 import {MENUS,type Role} from './api'
@@ -57,4 +57,38 @@ it.each(['logout-desktop','logout-mobile'])('logs out via %s',async className=>{
  expect(button).toHaveTextContent('Keluar');fireEvent.click(button)
  await screen.findByRole('heading',{name:'Masuk ke Seller'})
  expect(calls.filter(c=>c.path==='/api/auth/logout')).toHaveLength(1)
+})
+
+it('releases the login button after a timed-out request',async()=>{
+ location.hash='home'
+ render(<App/>)
+ await screen.findByRole('heading',{name:'Masuk ke Seller'})
+ const oldFetch=globalThis.fetch
+ vi.stubGlobal('fetch',vi.fn((input:string,init:RequestInit)=>{
+  if(input!=='/api/auth/login')return oldFetch(input,init)
+  return new Promise<Response>((_,reject)=>init.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true}))
+ }))
+ vi.useFakeTimers()
+ try{
+  fireEvent.change(screen.getByLabelText('Email'),{target:{value:'a@example.invalid'}})
+  fireEvent.change(screen.getByLabelText('Password'),{target:{value:'synthetic-only'}})
+  fireEvent.click(screen.getByRole('button',{name:'Masuk'}))
+  expect(screen.getByRole('button',{name:'Memproses…'})).toBeDisabled()
+  await act(async()=>{await vi.advanceTimersByTimeAsync(50000)})
+  expect(screen.getByText('Waktu permintaan habis. Silakan coba kembali.')).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Masuk'})).toBeEnabled()
+ }finally{vi.useRealTimers()}
+})
+
+it.each([[503,'EasyBoss membatasi permintaan. Jangan coba ulang selama 60 menit.'],[504,'Waktu permintaan habis. Silakan coba kembali.']] as const)('restores login after HTTP %s',async(status,message)=>{
+ location.hash='home'
+ render(<App/>)
+ await screen.findByRole('heading',{name:'Masuk ke Seller'})
+ const oldFetch=globalThis.fetch
+ vi.stubGlobal('fetch',vi.fn((input:string,init:RequestInit)=>input==='/api/auth/login'?Promise.resolve(json({detail:message},status)):oldFetch(input,init)))
+ fireEvent.change(screen.getByLabelText('Email'),{target:{value:'a@example.invalid'}})
+ fireEvent.change(screen.getByLabelText('Password'),{target:{value:'synthetic-only'}})
+ fireEvent.click(screen.getByRole('button',{name:'Masuk'}))
+ expect(await screen.findByText(message)).toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'Masuk'})).toBeEnabled()
 })

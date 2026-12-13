@@ -94,7 +94,7 @@ def test_auth_approval(env):
     r=login(c,"a@example.invalid")
     assert r.status_code==200 and all(x in r.headers["set-cookie"].lower() for x in ("secure","httponly","samesite=strict"))
     assert c.get("/api/auth/me").json()["accounts"][0]["id"]==aid
-    assert len(env.form.calls)==3
+    assert len(env.form.calls)==2
     assert c.post("/api/auth/logout").status_code==200
     assert c.get("/api/auth/me").status_code==401
     assert s.get("/api/admin/users").status_code==200
@@ -343,7 +343,7 @@ def test_contract_errors(env,status,body,expected):
         with pytest.raises(LoginProblem): b.verify_easyboss_login(context,cookie_ciphertext=enc)
         assert len(count)==1
 
-@pytest.mark.parametrize("mode",["success","otp","captcha","verification","timeout","bad-origin","changed","network"])
+@pytest.mark.parametrize("mode",["success","otp","captcha","verification","timeout","bad-origin","changed","network","rejected","rate"])
 def test_browser_contract(monkeypatch,mode):
     from seller.real_login import BrowserForm
     import playwright.sync_api
@@ -353,18 +353,21 @@ def test_browser_contract(monkeypatch,mode):
         def is_visible(self):
             return (mode=="otp" and self.selector=="#login-address-verify-dialog"
                     or mode=="verification" and self.selector=="#login-validate-dialog"
-                    or mode=="captcha" and "aliyunCaptcha" in self.selector)
+                    or mode=="captcha" and "aliyunCaptcha" in self.selector
+                    or mode in ("rejected","rate") and self.selector=="#toast.toast-active")
+        def inner_text(self,**kwargs): return "tooManyRequest" if mode=="rate" else "Invalid password"
     class Page:
         url=ORIGIN+"/account/login.html"
+        def set_default_timeout(self,ms): assert ms==3000
         def goto(self,url,**kw):
             assert url==ORIGIN+"/account/login.html"
             if mode=="network": raise RuntimeError("synthetic network failure")
         def fill(self,selector,value):
-            assert selector in ("#mobile-form-input, #login-name-input","#password-form-input")
+            assert selector in ("#mobile-form-input","#password-form-input")
             if mode=="changed": raise RuntimeError("synthetic selector failure")
         def locator(self,selector): return Locator(selector)
         def wait_for_timeout(self,ms):
-            assert ms==1000
+            assert ms==250
             if mode=="success": self.url=ORIGIN+"/home"
             if mode=="bad-origin": self.url="https://evil.invalid/home"
     class Context:
@@ -388,7 +391,7 @@ def test_browser_contract(monkeypatch,mode):
     else:
         with pytest.raises(LoginProblem) as e: BrowserForm().authenticate("a@example.invalid",PW)
         assert e.value.code=={"otp":"otp_required","captcha":"captcha_required","verification":"verification_code_required",
-            "timeout":"login_rejected","bad-origin":"form_changed","changed":"form_changed","network":"source_unavailable"}[mode]
+            "timeout":"source_unavailable","rejected":"login_rejected","rate":"rate_limited","bad-origin":"form_changed","changed":"form_changed","network":"source_unavailable"}[mode]
     assert closed
 
 def test_super_admin_easyboss_login(env):
@@ -415,3 +418,93 @@ def test_identity_accepts_registered_email_different_from_login_identifier(env):
     assert ident.upstream_id == "12345678" and ident.source == "form"
     with pytest.raises(IdentityMismatch):
         b.verify_easyboss_login(AccountContext("a", "login-name@example.invalid", "999"), credential_ciphertext=cred, require_fresh_password=True)
+
+
+def test_dashboard_login_reuses_only_matching_credential(env, monkeypatch):
+    c,s=client(),admin()
+    aid=approved(c,s)
+    assert len(env.form.calls)==1
+    with DB(env.db) as d:
+        original=d.get(EasyBossAccount,aid).credential_ciphertext
+    assert login(c,"a@example.invalid").status_code==200
+    assert len(env.form.calls)==1
+    with DB(env.db) as d:
+        assert d.get(EasyBossAccount,aid).credential_ciphertext==original
+    assert login(c,"a@example.invalid","incorrect").status_code==422
+    assert len(env.form.calls)==2
+
+@pytest.mark.parametrize("variant",["missing","expired","corrupt","malformed","upstream_expired"])
+def test_dashboard_login_falls_back_to_fresh_form(env,variant):
+    from datetime import timedelta
+    from seller.models import now
+    c,s=client(),admin()
+    aid=approved(c,s)
+    with DB(env.db) as d:
+        a=d.get(EasyBossAccount,aid)
+        session=d.get(Session,aid)
+        if variant=="missing": d.delete(session)
+        elif variant=="expired": session.expires_at=now()-timedelta(seconds=1)
+        elif variant=="corrupt": a.credential_ciphertext="invalid"
+        elif variant=="malformed": a.credential_ciphertext=env.box.seal([],purpose="credential",account_id=aid)
+        else: session.cookie_ciphertext=env.broker.seal_cookies(aid,cookies("stale"))
+        d.commit()
+    if variant=="upstream_expired":
+        handler=env.broker._transport.handler
+        env.broker._transport=httpx.MockTransport(lambda req: httpx.Response(200,json={"code":50001})
+            if "stale" in req.headers.get("cookie","") else handler(req))
+    assert login(c,"a@example.invalid").status_code==200
+    assert len(env.form.calls)==2
+    with DB(env.db) as d:
+        assert d.get(Session,aid) is not None
+
+@pytest.mark.parametrize("change",["none","account","user","session"])
+def test_dashboard_login_releases_transaction_and_rechecks_state(env,monkeypatch,change):
+    from sqlalchemy import event
+    c,s=client(),admin()
+    aid=approved(c,s)
+    checked=[]
+    original=env.form.authenticate
+    def check(email,password):
+        # The external login must not hold a connection or row lock. A concurrent
+        # update must complete and prevent stale results from restoring access.
+        assert env.db.pool.checkedout()==0
+        with DB(env.db) as d:
+            a=d.get(EasyBossAccount,aid)
+            if change=="account": a.state="revoked"
+            elif change=="user": d.get(User,a.owner_id).active=False
+            elif change=="session": d.get(Session,aid).cookie_ciphertext=env.broker.seal_cookies(aid,cookies("newer"))
+            d.commit()
+        checked.append(True)
+        return original(email,password)
+    with DB(env.db) as d:
+        d.delete(d.get(Session,aid)) if change=="none" else None
+        if change!="none":
+            # Force the browser branch without altering the session under test.
+            a=d.get(EasyBossAccount,aid)
+            a.credential_ciphertext=env.broker.seal_credentials(aid,a.login_email,"old-synthetic")
+        d.commit()
+    monkeypatch.setattr(env.form,"authenticate",check)
+    result=login(client(),"a@example.invalid")
+    assert result.status_code==(200 if change=="none" else 409)
+    assert checked
+
+def test_dashboard_cached_session_identity_mismatch_fails_closed(env):
+    c,s=client(),admin()
+    aid=approved(c,s)
+    env.broker._transport=httpx.MockTransport(lambda req:httpx.Response(200,json={"result":"success","accountId":"different"}))
+    assert login(client(),"a@example.invalid").status_code==422
+    assert len(env.form.calls)==1
+
+
+def test_dashboard_login_busy_db_returns_without_waiting(env,monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    c,s=client(),admin()
+    approved(c,s)
+    original=DB.scalar
+    def locked(d, statement, *args, **kwargs):
+        if getattr(statement,"_for_update_arg",None) is not None:
+            raise OperationalError("synthetic",{},RuntimeError("locked"))
+        return original(d,statement,*args,**kwargs)
+    monkeypatch.setattr(DB,"scalar",locked)
+    r=login(client(),"a@example.invalid")
+    assert r.status_code==503 and "sedang digunakan" in r.json()["detail"]

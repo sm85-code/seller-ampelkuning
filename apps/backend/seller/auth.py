@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SecretStr, field_validator, ConfigDict, model_validator
 from sqlalchemy import select, delete, func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session as DB
 from seller.crypto import SecretBox, SecretError
 from seller.db import make_engine
@@ -278,12 +278,13 @@ def signup(payload: Signup, request: Request, db: DB = Depends(db_dep)):
     db.flush()
     return add_request(db, request.app.state.box, u, payload, "signup")
 
-def verify(request, account_id, email, password, upstream=None):
+def verify(request, account_id, email, password, upstream=None, *, cached_cookie=None, lock_timeout=None):
     broker = request.app.state.broker
     try:
         ciphertext = broker.seal_credentials(account_id, email, password)
         identity, cookie = broker.verify_easyboss_login(AccountContext(account_id, email, upstream),
-            credential_ciphertext=ciphertext, require_fresh_password=True)
+            credential_ciphertext=ciphertext, cookie_ciphertext=cached_cookie,
+            require_fresh_password=cached_cookie is None, lock_timeout=lock_timeout)
         return identity, cookie, ciphertext
     except LoginProblem as exc:
         fail(503 if exc.code in ("source_unavailable", "rate_limited", "form_changed") else 422, str(exc))
@@ -300,12 +301,30 @@ def persist_session(db, a, cookie):
     row.verified_at = now()
     row.expires_at = None
 
+def login_cookie(request, account, session, password):
+    """Reuse a session only after matching the submitted secret, never on cookie alone."""
+    if not session or (session.expires_at and session.expires_at.replace(tzinfo=timezone.utc) <= now()):
+        return None
+    try:
+        stored = request.app.state.box.open(account.credential_ciphertext, purpose="credential", account_id=account.id)
+    except SecretError:
+        return None  # Fresh upstream authentication can repair an unreadable credential.
+    if (isinstance(stored, dict) and stored.get("email") == account.login_email
+        and isinstance(stored.get("password"), str)
+        and compare_digest(stored["password"].encode(), password.encode())):
+        return session.cookie_ciphertext
+    return None
+
+def login_account_snapshot(account):
+    return (account.id, account.owner_id, account.login_email, account.upstream_id,
+            account.state, account.credential_ciphertext, account.cookie_ciphertext)
+
 @router.post("/auth/login")
 def login(payload: Login, request: Request, response: Response, db: DB = Depends(db_dep)):
     u = db.scalar(select(User).where(User.email == payload.email))
     pw = payload.password.get_secret_value()
     # Additional EasyBoss emails are credentials for their owning account admin.
-    a = db.scalar(select(EasyBossAccount).where(EasyBossAccount.login_email == payload.email, EasyBossAccount.state == "active").with_for_update())
+    a = db.scalar(select(EasyBossAccount).where(EasyBossAccount.login_email == payload.email, EasyBossAccount.state == "active"))
     if not u and a:
         u = db.get(User, a.owner_id)
     if not u or not u.active:
@@ -313,9 +332,32 @@ def login(payload: Login, request: Request, response: Response, db: DB = Depends
     if u.role == "account_admin" or (u.role == "super_admin" and a and a.owner_id == u.id):
         if not a or a.owner_id != u.id:
             fail(401, "Akun EasyBoss tidak aktif.")
-        _, cookie, cred = verify(request, a.id, a.login_email, pw, a.upstream_id)
-        a.credential_ciphertext = cred
-        persist_session(db, a, cookie)
+        snapshot = login_account_snapshot(a)
+        actor = (u.id, u.email, u.role)
+        session = db.get(Session, a.id)
+        cached_cookie = login_cookie(request, a, session, pw)
+        session_snapshot = (session.cookie_ciphertext, session.expires_at) if session else None
+        # Release the read transaction, including deferred column loads, before upstream IO.
+        db.rollback()
+        identity, cookie, cred = verify(request, snapshot[0], snapshot[2], pw, snapshot[3],
+                                        cached_cookie=cached_cookie, lock_timeout=2)
+        try:
+            a = db.scalar(select(EasyBossAccount).where(EasyBossAccount.id == snapshot[0]).with_for_update(nowait=True))
+            u = db.scalar(select(User).where(User.id == actor[0]).with_for_update(nowait=True))
+        except OperationalError:
+            db.rollback()
+            fail(503, "Akun sedang digunakan. Silakan coba kembali.")
+        if (not a or login_account_snapshot(a) != snapshot or not u or not u.active
+            or (u.id, u.email, u.role) != actor):
+            fail(409, "Akun berubah saat login. Silakan coba kembali.")
+        session = db.get(Session, a.id)
+        if ((session.cookie_ciphertext, session.expires_at) if session else None) != session_snapshot:
+            fail(409, "Sesi berubah saat login. Silakan coba kembali.")
+        if identity.source != "cookie":
+            a.credential_ciphertext = cred
+            persist_session(db, a, cookie)
+        else:
+            session.verified_at = now()
     elif not password_matches(pw, u.password_hash):
         fail(401, "Email/password salah atau akun belum aktif.")
     old = request.cookies.get(COOKIE)
