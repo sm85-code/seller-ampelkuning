@@ -16,7 +16,7 @@ from pydantic import Field
 from sqlalchemy.exc import IntegrityError, OperationalError
 from seller.auth import audit
 from seller.crypto import SecretError
-from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired, ORIGIN
+from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired, ORIGIN, session_expired_response
 from seller.mcp_catalog import Args, ShippingSelection
 from seller.mcp_oauth import expired
 from seller.mcp_read import safe_value
@@ -116,6 +116,8 @@ def xhr(broker, cookies, key, order_id, package_id=None, tab="all", params=None)
         raise BrokerError("Permintaan EasyBoss gagal") from None
     if not isinstance(result, dict):
         raise BrokerError("EasyBoss menolak permintaan")
+    if session_expired_response(result):
+        raise SessionExpired("Sesi EasyBoss kedaluwarsa")
     if key == "options" and result.get("errors"):
         raise ShippingInputError(SHOPEE_NOT_READY)
     if key == "save":
