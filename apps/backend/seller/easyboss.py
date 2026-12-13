@@ -75,12 +75,12 @@ class SessionBroker:
         self._index_lock = Lock()
 
     @contextmanager
-    def _locked(self, account_id):
+    def _locked(self, account_id, *, timeout=None):
         if not account_id:
             raise Denied("account required")
         with self._index_lock:
             lock = self._locks.setdefault(account_id, Lock())
-        if not lock.acquire(timeout=LOCK_TIMEOUT):
+        if not lock.acquire(timeout=LOCK_TIMEOUT if timeout is None else timeout):
             raise BrokerError("account busy")
         try:
             yield
@@ -153,11 +153,11 @@ class SessionBroker:
             raise IdentityMismatch("upstream identity mismatch")
         return VerifiedIdentity(context.account_id, str(upstream_id), source)
 
-    def verify_easyboss_login(self, context, *, cookie_ciphertext=None, credential_ciphertext=None, require_fresh_password=False):
+    def verify_easyboss_login(self, context, *, cookie_ciphertext=None, credential_ciphertext=None, require_fresh_password=False, lock_timeout=None):
         """Return verified identity and encrypted cookie; never plaintext.
         Only explicit session rejection triggers fallback. Mismatch/network error fails closed.
         """
-        with self._locked(context.account_id):
+        with self._locked(context.account_id, timeout=lock_timeout):
             return self._verify_easyboss_login_locked(context, cookie_ciphertext=cookie_ciphertext,
                 credential_ciphertext=credential_ciphertext, require_fresh_password=require_fresh_password)
 

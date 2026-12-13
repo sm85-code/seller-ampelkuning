@@ -94,7 +94,7 @@ def test_auth_approval(env):
     r=login(c,"a@example.invalid")
     assert r.status_code==200 and all(x in r.headers["set-cookie"].lower() for x in ("secure","httponly","samesite=strict"))
     assert c.get("/api/auth/me").json()["accounts"][0]["id"]==aid
-    assert len(env.form.calls)==3
+    assert len(env.form.calls)==2  # approval and wrong password only; valid login reuses verified cookie
     assert c.post("/api/auth/logout").status_code==200
     assert c.get("/api/auth/me").status_code==401
     assert s.get("/api/admin/users").status_code==200
@@ -343,28 +343,35 @@ def test_contract_errors(env,status,body,expected):
         with pytest.raises(LoginProblem): b.verify_easyboss_login(context,cookie_ciphertext=enc)
         assert len(count)==1
 
-@pytest.mark.parametrize("mode",["success","otp","captcha","verification","timeout","bad-origin","changed","network"])
+@pytest.mark.parametrize("mode",["success","otp","captcha","verification","rate","rejected","timeout","bad-origin","initial-bad-origin","changed","network"])
 def test_browser_contract(monkeypatch,mode):
     from seller.real_login import BrowserForm
     import playwright.sync_api
     class Locator:
         def __init__(self,selector): self.selector=selector; self.first=self
-        def click(self): assert self.selector==".login-btn:visible"
+        def click(self, **kw):
+            assert self.selector==".login-btn:visible"
+            assert kw=={"timeout":3000,"no_wait_after":True}
         def is_visible(self):
             return (mode=="otp" and self.selector=="#login-address-verify-dialog"
                     or mode=="verification" and self.selector=="#login-validate-dialog"
-                    or mode=="captcha" and "aliyunCaptcha" in self.selector)
+                    or mode=="captcha" and "aliyunCaptcha" in self.selector
+                    or mode=="rate" and "tooManyRequest" in self.selector
+                    or mode=="rejected" and "incorrect password" in self.selector)
     class Page:
         url=ORIGIN+"/account/login.html"
         def goto(self,url,**kw):
             assert url==ORIGIN+"/account/login.html"
+            assert kw["timeout"]==8000
             if mode=="network": raise RuntimeError("synthetic network failure")
-        def fill(self,selector,value):
+            if mode=="initial-bad-origin": self.url="https://evil.invalid/home"
+        def fill(self,selector,value,**kw):
+            assert kw["timeout"]==3000
             assert selector in ("#mobile-form-input, #login-name-input","#password-form-input")
             if mode=="changed": raise RuntimeError("synthetic selector failure")
         def locator(self,selector): return Locator(selector)
         def wait_for_timeout(self,ms):
-            assert ms==1000
+            assert ms==250
             if mode=="success": self.url=ORIGIN+"/home"
             if mode=="bad-origin": self.url="https://evil.invalid/home"
     class Context:
@@ -388,8 +395,88 @@ def test_browser_contract(monkeypatch,mode):
     else:
         with pytest.raises(LoginProblem) as e: BrowserForm().authenticate("a@example.invalid",PW)
         assert e.value.code=={"otp":"otp_required","captcha":"captcha_required","verification":"verification_code_required",
-            "timeout":"login_rejected","bad-origin":"form_changed","changed":"form_changed","network":"source_unavailable"}[mode]
+            "rate":"rate_limited","rejected":"login_rejected","timeout":"source_unavailable",
+            "bad-origin":"form_changed","initial-bad-origin":"form_changed","changed":"form_changed","network":"source_unavailable"}[mode]
     assert closed
+
+def test_dashboard_cache_expiry_and_corrupt_credential(env):
+    from datetime import timedelta
+    from seller.models import now
+    c,s=client(),admin()
+    aid=approved(c,s)
+    assert len(env.form.calls)==1
+    with DB(env.db) as d:
+        row=d.get(Session,aid)
+        row.expires_at=now()-timedelta(seconds=1)
+        d.commit()
+    assert login(c,"a@example.invalid").status_code==200
+    assert len(env.form.calls)==2
+    with DB(env.db) as d:
+        a=d.get(EasyBossAccount,aid)
+        row=d.get(Session,aid)
+        assert row.expires_at is None
+        a.credential_ciphertext="invalid"
+        d.commit()
+    assert login(client(),"a@example.invalid").status_code==422
+    assert len(env.form.calls)==2
+
+
+def test_dashboard_cached_cookie_rejected_upstream(env, monkeypatch):
+    c,s=client(),admin()
+    aid=approved(c,s)
+    original=env.broker._identity
+    from seller.easyboss import SessionExpired
+    def identity(context, jar, source):
+        if source=="cookie":
+            raise SessionExpired("synthetic expiry")
+        return original(context,jar,source)
+    monkeypatch.setattr(env.broker,"_identity",identity)
+    assert login(c,"a@example.invalid").status_code==200
+    assert len(env.form.calls)==2
+    with DB(env.db) as d:
+        assert d.get(Session,aid).cookie_ciphertext==d.get(EasyBossAccount,aid).cookie_ciphertext
+
+
+@pytest.mark.parametrize("changed",["revoked","credential","session","owner_inactive"])
+def test_dashboard_no_transaction_during_verify_and_revalidates(env,monkeypatch,changed):
+    from fastapi import Response
+    from seller import auth
+    c,s=client(),admin()
+    aid=approved(c,s)
+    original=auth.verify
+    with DB(env.db) as d:
+        def verify(*args,**kwargs):
+            assert not d.in_transaction()
+            result=original(*args,**kwargs)
+            with DB(env.db) as other:
+                a=other.get(EasyBossAccount,aid)
+                if changed=="revoked":
+                    a.state="revoked"
+                elif changed=="credential":
+                    a.credential_ciphertext=env.broker.seal_credentials(aid,a.login_email,PW+"changed")
+                elif changed=="session":
+                    other.get(Session,aid).cookie_ciphertext=env.broker.seal_cookies(aid,cookies("new"))
+                else:
+                    other.get(User,a.owner_id).active=False
+                other.commit()
+            return result
+        monkeypatch.setattr(auth,"verify",verify)
+        request=SimpleNamespace(app=app,cookies={})
+        response=Response()
+        with pytest.raises(HTTPException) as exc:
+            auth.login(auth.Login(email="a@example.invalid",password=PW),request,response,d)
+        assert exc.value.status_code==409
+        assert "set-cookie" not in response.headers
+
+
+def test_dashboard_broker_busy_is_bounded(env):
+    c,s=client(),admin()
+    aid=approved(c,s)
+    with env.broker._locked(aid):
+        response=login(client(),"a@example.invalid")
+    assert response.status_code==422
+    assert len(env.form.calls)==1
+
 
 def test_super_admin_easyboss_login(env):
     # Bootstrap remains independent until a separately approved EasyBoss identity is linked.

@@ -1,4 +1,4 @@
-import {render,screen,within,waitFor,fireEvent} from '@testing-library/react'
+import {render,screen,within,waitFor,fireEvent,act} from '@testing-library/react'
 import {describe,it,expect,vi,beforeEach} from 'vitest'
 import App from './App'
 import {MENUS,type Role} from './api'
@@ -21,6 +21,31 @@ beforeEach(()=>{role=null;calls=[];vi.stubGlobal('fetch',vi.fn(async(input:strin
 describe('Seller PWA',()=>{
  it('switches and persists theme',async()=>{render(<App/>);await screen.findByRole('heading',{name:'Masuk ke Seller'});fireEvent.click(screen.getByRole('button',{name:'Mode gelap'}));expect(document.documentElement).toHaveClass('dark');expect(localStorage.getItem('seller-theme')).toBe('dark');fireEvent.click(screen.getByRole('button',{name:'Mode terang'}));expect(document.documentElement).not.toHaveClass('dark')})
  it('logs in using cookie API and switches explicit accounts',async()=>{render(<App/>);await screen.findByRole('heading',{name:'Masuk ke Seller'});fireEvent.change(screen.getByLabelText('Email'),{target:{value:'a@example.invalid'}});fireEvent.change(screen.getByLabelText('Password'),{target:{value:'synthetic-only'}});fireEvent.click(screen.getByRole('button',{name:'Masuk'}));await screen.findByRole('heading',{name:'Beranda'});await waitFor(()=>expect(calls.some(c=>c.path.includes('overview?account_id=a'))).toBe(true));fireEvent.change(screen.getByLabelText('Akun aktif'),{target:{value:'b'}});await waitFor(()=>expect(calls.some(c=>c.path.includes('overview?account_id=b'))).toBe(true));expect(calls.find(c=>c.path==='/api/auth/login')?.body?.email).toBe('a@example.invalid')})
+ it('recovers the login button after an upstream gateway timeout',async()=>{
+  render(<App/>);await screen.findByRole('heading',{name:'Masuk ke Seller'})
+  vi.mocked(fetch).mockResolvedValueOnce(new Response('Gateway Timeout',{status:504}))
+  fireEvent.change(screen.getByLabelText('Email'),{target:{value:'a@example.invalid'}})
+  fireEvent.change(screen.getByLabelText('Password'),{target:{value:'synthetic-only'}})
+  fireEvent.click(screen.getByRole('button',{name:'Masuk'}))
+  expect(await screen.findByText(/Layanan sedang sibuk/)).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:'Masuk'})).toBeEnabled()
+ })
+ it('aborts an unanswered login and enables retry',async()=>{
+  render(<App/>);await screen.findByRole('heading',{name:'Masuk ke Seller'})
+  vi.useFakeTimers()
+  try{
+   vi.mocked(fetch).mockImplementationOnce((_input,init)=>new Promise((_resolve,reject)=>{
+    init?.signal?.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError')))
+   }))
+   fireEvent.change(screen.getByLabelText('Email'),{target:{value:'a@example.invalid'}})
+   fireEvent.change(screen.getByLabelText('Password'),{target:{value:'synthetic-only'}})
+   fireEvent.click(screen.getByRole('button',{name:'Masuk'}))
+   expect(screen.getByRole('button',{name:'Memproses…'})).toBeDisabled()
+   await act(async()=>{await vi.advanceTimersByTimeAsync(50000)})
+   expect(screen.getByText(/Waktu masuk habis/)).toBeInTheDocument()
+   expect(screen.getByRole('button',{name:'Masuk'})).toBeEnabled()
+  }finally{vi.useRealTimers()}
+ })
  it('submits signup and shows pending status',async()=>{render(<App/>);await screen.findByRole('heading',{name:'Masuk ke Seller'});fireEvent.click(screen.getByRole('button',{name:'Belum punya akun? Daftar'}));for(const [label,v] of [['Nama lengkap','Uji'],['Label usaha / akun','Toko Uji'],['Email EasyBoss','u@example.invalid'],['Password EasyBoss','synthetic-only']])fireEvent.change(screen.getByLabelText(label),{target:{value:v}});fireEvent.click(screen.getByRole('button',{name:'Kirim pendaftaran'}));expect(await screen.findByText(/Pendaftaran masuk antrean/)).toBeInTheDocument();expect(calls.find(c=>c.path==='/api/auth/signup')?.body?.account_label).toBe('Toko Uji')})
  it.each(['account_admin','staff'] as Role[])('blocks direct Super Admin route for %s',async r=>{role=r;location.hash='admin';render(<App/>);await screen.findByRole('heading',{name:'Beranda'});expect(screen.queryByText('Panel Super Admin')).not.toBeInTheDocument();expect(calls.some(c=>c.path.startsWith('/api/admin'))).toBe(false)})
  it('exposes admin only to Super Admin',async()=>{role='super_admin';location.hash='admin';render(<App/>);await screen.findByRole('heading',{name:'Panel Super Admin'});expect(within(screen.getByRole('navigation',{name:'Navigasi desktop'})).getByRole('button',{name:/Panel Super Admin/})).toBeInTheDocument();await screen.findByText('Antrean persetujuan')})

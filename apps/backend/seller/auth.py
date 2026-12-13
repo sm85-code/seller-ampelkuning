@@ -278,12 +278,13 @@ def signup(payload: Signup, request: Request, db: DB = Depends(db_dep)):
     db.flush()
     return add_request(db, request.app.state.box, u, payload, "signup")
 
-def verify(request, account_id, email, password, upstream=None):
+def verify(request, account_id, email, password, upstream=None, cached_cookie=None):
     broker = request.app.state.broker
     try:
         ciphertext = broker.seal_credentials(account_id, email, password)
         identity, cookie = broker.verify_easyboss_login(AccountContext(account_id, email, upstream),
-            credential_ciphertext=ciphertext, require_fresh_password=True)
+            credential_ciphertext=ciphertext, cookie_ciphertext=cached_cookie,
+            require_fresh_password=cached_cookie is None, lock_timeout=2.0)
         return identity, cookie, ciphertext
     except LoginProblem as exc:
         fail(503 if exc.code in ("source_unavailable", "rate_limited", "form_changed") else 422, str(exc))
@@ -305,7 +306,7 @@ def login(payload: Login, request: Request, response: Response, db: DB = Depends
     u = db.scalar(select(User).where(User.email == payload.email))
     pw = payload.password.get_secret_value()
     # Additional EasyBoss emails are credentials for their owning account admin.
-    a = db.scalar(select(EasyBossAccount).where(EasyBossAccount.login_email == payload.email, EasyBossAccount.state == "active").with_for_update())
+    a = db.scalar(select(EasyBossAccount).where(EasyBossAccount.login_email == payload.email, EasyBossAccount.state == "active"))
     if not u and a:
         u = db.get(User, a.owner_id)
     if not u or not u.active:
@@ -313,8 +314,38 @@ def login(payload: Login, request: Request, response: Response, db: DB = Depends
     if u.role == "account_admin" or (u.role == "super_admin" and a and a.owner_id == u.id):
         if not a or a.owner_id != u.id:
             fail(401, "Akun EasyBoss tidak aktif.")
-        _, cookie, cred = verify(request, a.id, a.login_email, pw, a.upstream_id)
-        a.credential_ciphertext = cred
+        # Snapshot only scalars. End the read transaction before waiting on
+        # the broker, upstream identity endpoint or browser.
+        aid, owner, role = a.id, u.id, u.role
+        email, upstream, original_cred = a.login_email, a.upstream_id, a.credential_ciphertext
+        row = db.get(Session, aid)
+        original = (row.cookie_ciphertext, row.expires_at) if row else (None, None)
+        db.rollback()
+
+        cached_cookie = None
+        if original[0] and (original[1] is None or original[1].replace(tzinfo=timezone.utc) > now()):
+            try:
+                stored = request.app.state.box.open(original_cred, purpose="credential", account_id=aid)
+                if (isinstance(stored, dict) and stored.get("email") == email
+                        and isinstance(stored.get("password"), str)
+                        and compare_digest(stored["password"].encode(), pw.encode())):
+                    cached_cookie = original[0]
+            except SecretError:
+                fail(422, "Kredensial EasyBoss tidak dapat diverifikasi.")
+        _, cookie, cred = verify(request, aid, email, pw, upstream, cached_cookie=cached_cookie)
+
+        # Revalidate under short locks; don't revive revoked accounts, changed
+        # owners/credentials or overwrite a concurrent MCP session refresh.
+        a = db.get(EasyBossAccount, aid, populate_existing=True, with_for_update=True)
+        u = db.get(User, owner, populate_existing=True, with_for_update=True)
+        row = db.get(Session, aid, populate_existing=True)
+        if (not a or not u or not u.active or u.role != role or a.state != "active"
+                or a.owner_id != owner or a.login_email != email or a.upstream_id != upstream
+                or a.credential_ciphertext != original_cred
+                or ((row.cookie_ciphertext, row.expires_at) if row else (None, None)) != original):
+            fail(409, "Akun atau sesi berubah. Silakan login kembali.")
+        if cookie != cached_cookie:
+            a.credential_ciphertext = cred
         persist_session(db, a, cookie)
     elif not password_matches(pw, u.password_hash):
         fail(401, "Email/password salah atau akun belum aktif.")
