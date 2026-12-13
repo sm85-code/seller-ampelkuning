@@ -394,6 +394,21 @@ def test_product_detail_persistent_expiry_stops_relogin(product_mock):
     assert e.relogins==["a@example.invalid"]
     assert state["saves"]==[]
 
+def test_confirmed_product_write_expiry_never_relogs_or_replays(product_mock):
+    e,session,state=product_mock
+    c=session("admin")
+    dry=preview(c,price=135)
+    state["mode"]="expiry-detail"
+    result=post(c,price=135,dry_run=False,confirm=True,intent_token=dry["intent_token"])
+    assert result.status_code==503
+    assert e.relogins==[]
+    assert state["saves"]==[] and state["price"]==100
+    with DB(e.db) as d:
+        account=d.get(EasyBossAccount,"A")
+        assert account.state=="expired" and account.cookie_ciphertext is None
+        assert d.get(Session,"A") is None
+        assert d.query(ProductWriteIntent).count()==0
+
 def test_product_detail_relogin_mid_request(product_mock):
     e,session,state=product_mock
     state["mode"]="expiry-detail"
