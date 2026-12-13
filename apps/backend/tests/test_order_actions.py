@@ -144,7 +144,8 @@ def test_binding_and_response_validation():
         with pytest.raises(BrokerError): pdf_label(result,"A")
 
 @pytest.mark.parametrize("error,exception", [("redirect",BrokerError),("expired",SessionExpired),
-    ("huge",BrokerError),("bad-json",BrokerError),("failed",BrokerError)])
+    ("huge",BrokerError),("bad-json",BrokerError),("failed",BrokerError),
+    ("expiry-business",SessionExpired),("expiry-reason",SessionExpired)])
 def test_xhr_failure(mcp_env,error,exception):
     from test_foundation import cookies
     mcp_env.mode["error"]=error
@@ -159,7 +160,26 @@ def test_unsupported_and_expired(dashboard):
     with DB(env.db) as d:
         d.delete(d.get(Session,"A"))
         d.commit()
+    assert c.post("/api/dashboard/order-actions/options",json=TARGET).status_code==200
+    assert env.relogins==["a@example.invalid"]
+
+def test_order_persistent_expiry_stops_relogin(dashboard):
+    env,session=dashboard
+    env.mode.update(error="expiry-persistent",stage2a=True)
+    c=session("admin")
     assert c.post("/api/dashboard/order-actions/options",json=TARGET).status_code==503
+    assert c.post("/api/dashboard/order-actions/options",json=TARGET).status_code==403
+    assert env.relogins==["a@example.invalid"]
+    assert not any(x[2]==ARRANGE for x in env.seen)
+
+def test_order_read_and_preview_recover_expiry(dashboard):
+    env,session=dashboard
+    env.mode.update(error="expiry-business",stage2a=True)
+    c=session("admin")
+    assert c.post("/api/dashboard/order-actions/options",json=TARGET).status_code==200
+    assert c.post("/api/dashboard/order-actions/arrange",json=TARGET).json()["dry_run"]
+    assert env.relogins==["a@example.invalid"]
+    assert not any(x[2]==ARRANGE for x in env.seen)
 
 @pytest.mark.parametrize("action,at", [("arrange",3),("label",3),("options",3)])
 def test_session_changed(dashboard,monkeypatch,action,at):

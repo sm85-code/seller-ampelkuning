@@ -22,6 +22,12 @@ class Denied(BrokerError):
 class SessionExpired(BrokerError):
     pass
 
+def session_expired_response(data):
+    """Explicit EasyBoss session rejection; never treat generic failures as expiry."""
+    return (data.get("result") in ("not-login", "notLogin")
+            or str(data.get("code")) == "50001"
+            or "账号登录失效" in str(data.get("reason") or ""))
+
 class IdentityMismatch(BrokerError):
     pass
 
@@ -131,6 +137,8 @@ class SessionBroker:
             raise
         except Exception:
             raise BrokerError("upstream request failed") from None
+        if isinstance(result, dict) and session_expired_response(result):
+            raise SessionExpired("session rejected")
         if not isinstance(result, dict) or result.get("result") is not True:
             raise BrokerError("upstream application failure")
         return result
@@ -150,27 +158,33 @@ class SessionBroker:
         Only explicit session rejection triggers fallback. Mismatch/network error fails closed.
         """
         with self._locked(context.account_id):
-            if cookie_ciphertext is not None and not require_fresh_password:
-                cookies = self._box.open(cookie_ciphertext, purpose="cookie", account_id=context.account_id)
-                try:
-                    return self._identity(context, cookies, "cookie"), cookie_ciphertext
-                except SessionExpired:
-                    pass
-            if credential_ciphertext is None:
-                raise SessionExpired("session unavailable")
-            cred = self._box.open(credential_ciphertext, purpose="credential", account_id=context.account_id)
-            if not isinstance(cred,dict) or set(cred) != {"email","password"} or cred["email"] != context.login_email or not isinstance(cred["password"],str) or not cred["password"]:
-                raise Denied("credential identity mismatch")
+            return self._verify_easyboss_login_locked(context, cookie_ciphertext=cookie_ciphertext,
+                credential_ciphertext=credential_ciphertext, require_fresh_password=require_fresh_password)
+
+    def _verify_easyboss_login_locked(self, context, *, cookie_ciphertext=None,
+                                      credential_ciphertext=None, require_fresh_password=False):
+        """Caller already owns the account lock; do not recursively acquire it."""
+        if cookie_ciphertext is not None and not require_fresh_password:
+            cookies = self._box.open(cookie_ciphertext, purpose="cookie", account_id=context.account_id)
             try:
-                cookies = self._form.authenticate(cred["email"], cred["password"])
-            except FormUnavailable:
-                raise FormUnavailable("reviewed login form contract unavailable") from None
-            except BrokerError:
-                raise
-            except Exception:
-                raise BrokerError("form authentication failed") from None
-            identity = self._identity(context, cookies, "form")
-            return identity, self.seal_cookies(context.account_id, cookies)
+                return self._identity(context, cookies, "cookie"), cookie_ciphertext
+            except SessionExpired:
+                pass
+        if credential_ciphertext is None:
+            raise SessionExpired("session unavailable")
+        cred = self._box.open(credential_ciphertext, purpose="credential", account_id=context.account_id)
+        if not isinstance(cred,dict) or set(cred) != {"email","password"} or cred["email"] != context.login_email or not isinstance(cred["password"],str) or not cred["password"]:
+            raise Denied("credential identity mismatch")
+        try:
+            cookies = self._form.authenticate(cred["email"], cred["password"])
+        except FormUnavailable:
+            raise FormUnavailable("reviewed login form contract unavailable") from None
+        except BrokerError:
+            raise
+        except Exception:
+            raise BrokerError("form authentication failed") from None
+        identity = self._identity(context, cookies, "form")
+        return identity, self.seal_cookies(context.account_id, cookies)
 
     def read_xhr(self, context, cookie_ciphertext, method, path, *, query=None, body=None):
         """Internal read binding returns only the minimal identity projection."""

@@ -17,7 +17,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session as DB
 from seller.auth import configure,password_hash,token_digest
 from seller.crypto import SecretBox
-from seller.easyboss import IDENTITY,ORIGIN,ReadGuard,Denied
+from seller.easyboss import IDENTITY,ORIGIN,ReadGuard,Denied,SessionExpired
 from seller.models import User,EasyBossAccount,Session,MCPOAuthClient,MCPOAuthToken,MCPOAuthFlow,AuditLog,now
 from seller.real_login import RealLoginBroker
 from seller.mcp_main import app,TOOLS
@@ -37,14 +37,29 @@ def mcp_env(db,monkeypatch):
     box=SecretBox(os.urandom(32))
     seen=[]
     mode={"error":None}
+    relogins=[]
+    class Form:
+        def authenticate(self,email,password):
+            assert email in ("a@example.invalid","b@example.invalid") and password==PW
+            relogins.append(email)
+            if mode["error"]=="expired":
+                raise SessionExpired("mock persistent expiry")
+            return cookies("fresh-"+email[0].upper())
     def handler(req):
         cookie=req.headers.get("cookie")
-        assert cookie in ("sid=synthetic-A","sid=synthetic-B")
+        assert cookie in ("sid=synthetic-A","sid=synthetic-B","sid=fresh-A","sid=fresh-B")
         a=cookie[-1]
         path=req.url.path
         seen.append((a,req.method,path,parse_qs(req.content.decode())))
         assert req.url.host=="www.easyboss.com" and "authorization" not in req.headers
+        if (mode["error"]=="expiry-identity" and path==IDENTITY or
+            mode["error"] in ("expiry-business","expiry-persistent","expiry-reason") and path!=IDENTITY):
+            if "synthetic-" in cookie or mode["error"]=="expiry-persistent":
+                body = {"result":"fail","reason":"账号登录失效，请重新登录"} if mode["error"]=="expiry-reason" else {"result":"fail","code":50001}
+                return httpx.Response(200,json=body)
         if path==IDENTITY:
+            if mode.get("fresh_mismatch") and "fresh-" in cookie:
+                a="B" if a=="A" else "A"
             if mode["error"]=="identity":
                 a="B" if a=="A" else "A"
             return httpx.Response(200,json={"result":"success","accountInfo":{"accountId":"up-"+a,"email":a.lower()+"@example.invalid"}})
@@ -103,7 +118,7 @@ def mcp_env(db,monkeypatch):
         if path==CATALOG["collect_box_sources"].path:
             return httpx.Response(200,json={"result":True,"collectedSourceList":["shopee",{"sourceName":"TikTok","password":"hidden","cookie":"synthetic-A"}]})
         return httpx.Response(200,json={"result":True,"currentCnt":1,"maxLimit":10,"totalNum":10,"usedNum":1,"count":1,"unauthorizedCount":0})
-    broker=RealLoginBroker(box,transport=httpx.MockTransport(handler))
+    broker=RealLoginBroker(box,form_adapter=Form(),transport=httpx.MockTransport(handler))
     configure(app,db,box,broker)
     with DB(db) as d:
         d.add_all([User(id="super",email="super@example.invalid",role="super_admin",active=True,password_hash=password_hash(PW)),
@@ -120,7 +135,7 @@ def mcp_env(db,monkeypatch):
             d.add(Session(account_id=a,cookie_ciphertext=enc))
         d.commit()
     c=TestClient(app,base_url=ISSUER)
-    yield SimpleNamespace(db=db,client=c,seen=seen,mode=mode,box=box,broker=broker)
+    yield SimpleNamespace(db=db,client=c,seen=seen,mode=mode,box=box,broker=broker,relogins=relogins)
     for attr in ("engine","box","broker"):
         delattr(app.state,attr)
 
@@ -315,6 +330,100 @@ def test_upstream_fail_closed(mcp_env):
     assert call(c,token,"easyboss_list_stores",{"account_id":"A"})["isError"]
     assert len(mcp_env.seen)==before
 
+@pytest.mark.parametrize("mode",["expiry-identity","expiry-business","expiry-reason"])
+def test_session_auto_relogin_mcp(mcp_env,mode):
+    c=mcp_env.client
+    _,value=login(c)
+    token=value["access_token"]
+    mcp_env.mode["error"]=mode
+    with DB(mcp_env.db) as d:
+        old=d.get(Session,"A").cookie_ciphertext
+        other=d.get(Session,"B").cookie_ciphertext
+    for _ in range(2):
+        result=call(c,token,"easyboss_list_stores",{"account_id":"A"})
+        assert not result.get("isError")
+        assert result["structuredContent"]["stores"][0]["shopId"]=="A"
+    assert mcp_env.relogins==["a@example.invalid"]
+    with DB(mcp_env.db) as d:
+        account=d.get(EasyBossAccount,"A")
+        session=d.get(Session,"A")
+        assert account.state=="active" and session.cookie_ciphertext!=old
+        assert account.cookie_ciphertext==session.cookie_ciphertext
+        assert session.verified_at and session.expires_at is None
+        assert d.get(Session,"B").cookie_ciphertext==other
+
+@pytest.mark.parametrize("mismatch",[False,True])
+def test_session_relogin_fail_closed(mcp_env,mismatch):
+    c=mcp_env.client
+    _,value=login(c)
+    token=value["access_token"]
+    mcp_env.mode.update(error="expiry-persistent",fresh_mismatch=mismatch)
+    for _ in range(2):
+        assert call(c,token,"easyboss_list_stores",{"account_id":"A"})["isError"]
+    assert mcp_env.relogins==["a@example.invalid"]
+    with DB(mcp_env.db) as d:
+        assert d.get(EasyBossAccount,"A").state==("quarantined" if mismatch else "expired")
+        assert d.get(Session,"A") is None
+
+def test_missing_session_recovered(mcp_env):
+    c=mcp_env.client
+    _,value=login(c)
+    with DB(mcp_env.db) as d:
+        d.delete(d.get(Session,"A"))
+        d.commit()
+    result=call(c,value["access_token"],"easyboss_account_status",{"account_id":"A"})
+    assert result["structuredContent"]["session_status"]=="verified"
+    assert mcp_env.relogins==["a@example.invalid"]
+    with DB(mcp_env.db) as d:
+        assert d.get(Session,"A").cookie_ciphertext==d.get(EasyBossAccount,"A").cookie_ciphertext
+
+def test_relogin_does_not_overwrite_revoked_account(mcp_env,monkeypatch):
+    c=mcp_env.client
+    _,value=login(c)
+    original=mcp_env.broker._verify_easyboss_login_locked
+    def changed(*args,**kwargs):
+        result=original(*args,**kwargs)
+        with DB(mcp_env.db) as d:
+            d.get(EasyBossAccount,"A").state="revoked"
+            d.commit()
+        return result
+    monkeypatch.setattr(mcp_env.broker,"_verify_easyboss_login_locked",changed)
+    mcp_env.mode["error"]="expiry-identity"
+    assert call(c,value["access_token"],"easyboss_account_status",{"account_id":"A"})["isError"]
+    with DB(mcp_env.db) as d:
+        assert d.get(EasyBossAccount,"A").state=="revoked"
+
+def test_relogin_reuses_other_process_refresh(mcp_env,monkeypatch):
+    from seller import mcp_read
+    c=mcp_env.client
+    _,value=login(c)
+    original=mcp_read._refresh_guard
+    def concurrent(db,aid):
+        encrypted=mcp_env.broker.seal_cookies(aid,cookies("fresh-A"))
+        with DB(mcp_env.db) as d:
+            d.get(Session,aid).cookie_ciphertext=encrypted
+            d.get(EasyBossAccount,aid).cookie_ciphertext=encrypted
+            d.commit()
+        original(db,aid)
+    monkeypatch.setattr(mcp_read,"_refresh_guard",concurrent)
+    mcp_env.mode["error"]="expiry-business"
+    result=call(c,value["access_token"],"easyboss_list_stores",{"account_id":"A"})
+    assert not result.get("isError")
+    assert not mcp_env.relogins
+
+def test_postgres_relogin_guard_is_nonblocking(mcp_env):
+    from seller.mcp_read import _refresh_guard
+    from seller.easyboss import BrokerError
+    if mcp_env.db.dialect.name!="postgresql":
+        pytest.skip("PostgreSQL advisory lock")
+    with DB(mcp_env.db) as first, DB(mcp_env.db) as second:
+        _refresh_guard(first,"A")
+        _refresh_guard(second,"B")
+        with pytest.raises(BrokerError):
+            _refresh_guard(second,"A")
+        first.commit()
+        _refresh_guard(second,"A")
+
 def test_boundary_and_protocol(mcp_env):
     c=mcp_env.client
     _,value=login(c)
@@ -369,7 +478,8 @@ def test_more_negative_paths(mcp_env):
     with DB(mcp_env.db) as d:
         d.get(Session,"A").expires_at=now()-timedelta(seconds=1)
         d.commit()
-    assert call(c,token,"easyboss_account_status",{"account_id":"A"})["isError"]
+    assert call(c,token,"easyboss_account_status",{"account_id":"A"})["structuredContent"]["session_status"]=="verified"
+    assert mcp_env.relogins==["a@example.invalid"]
     assert c.get("/mcp?bad=1").status_code==403
 
 def test_lifespan(monkeypatch):

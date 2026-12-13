@@ -1,11 +1,12 @@
-"""Account-bound read executor. No password fallback, raw upstream response or arbitrary URL."""
+"""Account-bound read executor. Bounded session recovery; no raw response or arbitrary URL."""
 import json
+from hashlib import sha256
 import math
 import re
 import time
 import httpx
-from sqlalchemy import select
-from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, IdentityMismatch, SessionExpired, ORIGIN, MAX_BYTES
+from sqlalchemy import select, func
+from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, IdentityMismatch, SessionExpired, ORIGIN, MAX_BYTES, session_expired_response
 from seller.crypto import SecretError
 from seller.models import EasyBossAccount, Session, now
 from seller.mcp_oauth import expired
@@ -188,6 +189,8 @@ def request_json(broker,cookies,method,path,data):
         raise BrokerError("Permintaan EasyBoss gagal") from None
     if not isinstance(result,dict):
         raise BrokerError("EasyBoss menolak query")
+    if session_expired_response(result):
+        raise SessionExpired("Sesi EasyBoss kedaluwarsa")
     return result
 
 def account_status(db,a):
@@ -198,40 +201,125 @@ def account_status(db,a):
 def list_accounts(db):
     return [account_status(db,a) for a in db.scalars(select(EasyBossAccount).where(EasyBossAccount.state=="active").order_by(EasyBossAccount.id))]
 
-def run_account(db,broker,account_id,key,arguments):
-    # No row lock across the upstream call; calls per account are serialised by the broker lock instead.
-    a=db.get(EasyBossAccount,account_id)
-    if not a or a.state!="active" or not a.read_enabled or not a.upstream_id:
-        raise Denied("Akun tidak tersedia")
-    s=db.get(Session,a.id)
-    if not s or (s.expires_at and expired(s)):
-        raise SessionExpired("Sesi tidak tersedia")
-    with broker._locked(a.id):
-        try:
-            cookies=broker._box.open(s.cookie_ciphertext,purpose="cookie",account_id=a.id)
-            broker._identity(AccountContext(a.id,a.login_email,a.upstream_id),cookies,"cookie")
-            if key=="status":
-                s.verified_at=now()
-                return {**account_status(db,a),"session_status":"verified"}
-            _,args=resolve(key,arguments)
-            if key.startswith("products_"):
-                shop_data=xhr(broker,cookies,"stores",{"platform":args.platform})
-                if not shop_data["complete"] or any(row.get("shopId") is None for row in shop_data["stores"]):
-                    raise BrokerError("Daftar toko belum lengkap")
-                ids=[str(row["shopId"]) for row in shop_data["stores"]]
-                if not ids:
-                    return {"products":[],"total":0,**page_info(0,args)}
-                return xhr(broker,cookies,key,arguments,ids)
-            return xhr(broker,cookies,key,arguments)
-        except (IdentityMismatch,SecretError):
-            db.refresh(a,with_for_update=True)  # short lock, released by the caller's commit
-            a.state="quarantined"
-            a.cookie_ciphertext=None
+def _read_verified(db, broker, a, s, cookies, key, arguments):
+    if key == "status":
+        s.verified_at = now()
+        return {**account_status(db, a), "session_status": "verified"}
+    _, args = resolve(key, arguments)
+    if key.startswith("products_"):
+        shop_data = xhr(broker, cookies, "stores", {"platform": args.platform})
+        if not shop_data["complete"] or any(row.get("shopId") is None for row in shop_data["stores"]):
+            raise BrokerError("Daftar toko belum lengkap")
+        ids = [str(row["shopId"]) for row in shop_data["stores"]]
+        if not ids:
+            return {"products": [], "total": 0, **page_info(0, args)}
+        return xhr(broker, cookies, key, arguments, ids)
+    return xhr(broker, cookies, key, arguments)
+
+
+_NOT_REJECTED = object()
+
+
+def _refresh_guard(db, account_id):
+    # Dashboard and MCP run in separate processes. A transaction-scoped,
+    # nonblocking PostgreSQL advisory lock prevents simultaneous browser logins.
+    # No row lock is held across browser/HTTP waits.
+    if db.get_bind().dialect.name == "postgresql":
+        lock_id = int.from_bytes(sha256(("easyboss-relogin:" + account_id).encode()).digest()[:8],
+                                 "big", signed=True)
+        if not db.scalar(select(func.pg_try_advisory_xact_lock(lock_id))):
+            raise BrokerError("Pemulihan sesi akun sedang berlangsung")
+
+
+def invalidate_rejected_read_session(db, account_id, rejected_cookie):
+    """Stop repeated logins when a safe retry fails; don't clobber a newer session."""
+    a = db.get(EasyBossAccount, account_id, populate_existing=True, with_for_update=True)
+    s = db.get(Session, account_id, populate_existing=True)
+    if a and a.state == "active" and (s.cookie_ciphertext if s else None) == rejected_cookie:
+        a.state = "expired"
+        a.cookie_ciphertext = None
+        if s:
             db.delete(s)
+    db.commit()
+
+
+def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_REJECTED):
+    # Validate arguments before contacting EasyBoss or attempting authentication.
+    if key != "status":
+        resolve(key, arguments)
+    with broker._locked(account_id):
+        a = db.get(EasyBossAccount, account_id, populate_existing=True)
+        if not a or a.state != "active" or not a.read_enabled or not a.upstream_id:
+            raise Denied("Akun tidak tersedia")
+        s = db.get(Session, a.id, populate_existing=True)
+        context = AccountContext(a.id, a.login_email, a.upstream_id)
+        original = s.cookie_ciphertext if s else None
+        credential = a.credential_ciphertext
+
+        def current(*, lock=True, check_cookie=True):
+            # No row lock during HTTP/browser waits. Lock only to persist a result;
+            # never overwrite a connection changed by another process or an admin.
+            db.refresh(a, with_for_update=lock)
+            row = db.get(Session, a.id, populate_existing=True)
+            if (a.state != "active" or not a.read_enabled or a.login_email != context.login_email
+                    or a.upstream_id != context.upstream_id or a.credential_ciphertext != credential
+                    or (check_cookie and (row.cookie_ciphertext if row else None) != original)):
+                raise Denied("Koneksi akun berubah; ulangi permintaan")
+            return row
+
+        def disable(state):
+            row = current()
+            a.state = state
+            a.cookie_ciphertext = None
+            if row:
+                db.delete(row)
+            db.commit()
+
+        try:
+            try:
+                if (not s or (s.expires_at and expired(s))
+                        or (rejected_cookie is not _NOT_REJECTED and rejected_cookie == original)):
+                    raise SessionExpired("Sesi tidak tersedia")
+                cookies = broker._box.open(original, purpose="cookie", account_id=a.id)
+                broker._identity(context, cookies, "cookie")
+                return _read_verified(db, broker, a, s, cookies, key, arguments)
+            except SessionExpired:
+                _refresh_guard(db, account_id)
+                latest = current(lock=False, check_cookie=False)
+                if latest and latest.cookie_ciphertext != original and not (latest.expires_at and expired(latest)):
+                    # Another process completed recovery before we acquired the guard.
+                    original = latest.cookie_ciphertext
+                    db.commit()
+                    cookies = broker._box.open(original, purpose="cookie", account_id=a.id)
+                    broker._identity(context, cookies, "cookie")
+                    return _read_verified(db, broker, a, latest, cookies, key, arguments)
+                original = latest.cookie_ciphertext if latest else None
+                # Exactly one fresh login using the account-bound encrypted credential.
+                # The outer broker lock is already held (non-reentrant).
+                try:
+                    _, encrypted = broker._verify_easyboss_login_locked(
+                        context, credential_ciphertext=credential, require_fresh_password=True)
+                except (IdentityMismatch, SecretError):
+                    raise
+                except BrokerError:
+                    raise SessionExpired("Sesi EasyBoss tidak dapat dipulihkan") from None
+                s = current()
+                if s is None:
+                    s = Session(account_id=a.id, cookie_ciphertext=encrypted)
+                    db.add(s)
+                a.cookie_ciphertext = encrypted
+                s.cookie_ciphertext = encrypted
+                s.verified_at = now()
+                s.expires_at = None
+                # Publish the replacement before releasing the per-account lock.
+                db.commit()
+                original = encrypted
+                cookies = broker._box.open(encrypted, purpose="cookie", account_id=a.id)
+                # Only read-only operations can be replayed. Never retry recursively.
+                return _read_verified(db, broker, a, s, cookies, key, arguments)
+        except (IdentityMismatch, SecretError):
+            disable("quarantined")
             raise Denied("Identitas akun tidak cocok") from None
         except SessionExpired:
-            db.refresh(a,with_for_update=True)
-            a.state="expired"
-            a.cookie_ciphertext=None
-            db.delete(s)
+            disable("expired")
             raise

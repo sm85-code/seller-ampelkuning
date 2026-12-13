@@ -13,7 +13,7 @@ from seller.crypto import SecretError
 from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired
 from seller.mcp_catalog import Products, product_action_binding
 from seller.mcp_oauth import expired
-from seller.mcp_read import xhr, request_json, project, string_ids
+from seller.mcp_read import xhr, request_json, project, string_ids, run_account, invalidate_rejected_read_session
 from seller.models import EasyBossAccount, Session, StaffScope, User, ProductWriteIntent
 from seller.policy import may_read_account, may_write_account
 
@@ -344,6 +344,23 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
             "reconciled":not success}
 
 def execute_product(db, broker, user, target, write=False, *, channel="dashboard"):
+    if write and not target.dry_run:
+        return _execute_product_once(db, broker, user, target, write, channel=channel)
+    recovery = {}
+    try:
+        return _execute_product_once(db, broker, user, target, write, channel=channel, recovery=recovery)
+    except SessionExpired:
+        run_account(db, broker, target.account_id, "status", {},
+                    rejected_cookie=recovery.get("ciphertext"))
+        recovery = {}
+        try:
+            return _execute_product_once(db, broker, user, target, write, channel=channel, recovery=recovery)
+        except SessionExpired:
+            invalidate_rejected_read_session(db, target.account_id, recovery.get("ciphertext"))
+            raise
+
+
+def _execute_product_once(db, broker, user, target, write, *, channel, recovery=None):
     actor=user.id
     aid=target.account_id if db.get(EasyBossAccount,target.account_id) else None
     operation="product_price_stock" if write else "product_detail"
@@ -359,6 +376,8 @@ def execute_product(db, broker, user, target, write=False, *, channel="dashboard
                 raise ProductDenied("confirm=true wajib untuk eksekusi.")
         with broker._locked(target.account_id):
             context,ciphertext=access(db,actor,target,write)
+            if recovery is not None:
+                recovery["ciphertext"] = ciphertext
             cookies=broker._box.open(ciphertext,purpose="cookie",account_id=target.account_id)
             broker._identity(context,cookies,"cookie")
             pause(target.platform)
@@ -410,6 +429,10 @@ def execute_product(db, broker, user, target, write=False, *, channel="dashboard
             outcome="ok" if not write or target.dry_run or result["applied"] else "not_applied"
             return result
     except (IdentityMismatch,SecretError,SessionExpired) as exc:
+        if isinstance(exc, SessionExpired) and recovery is not None:
+            # First, read-only attempt: let the shared recovery path refresh.
+            outcome = "failed"
+            raise
         db.rollback()
         a=db.get(EasyBossAccount,aid,with_for_update=True)
         if a:

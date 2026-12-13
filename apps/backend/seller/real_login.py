@@ -9,7 +9,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 import httpx
 from seller.easyboss import (SessionBroker, BrokerError, SessionExpired, IdentityMismatch,
-                             VerifiedIdentity, ORIGIN, IDENTITY, MAX_BYTES)
+                             VerifiedIdentity, ORIGIN, IDENTITY, MAX_BYTES, session_expired_response)
 
 MESSAGES = {
     "login_rejected": "Login EasyBoss ditolak. Periksa email dan password.",
@@ -72,13 +72,13 @@ class RealLoginBroker(SessionBroker):
         self._cooldown = {}
         self._cooldown_lock = Lock()
 
-    def verify_easyboss_login(self, context, **kwargs):
+    def _verify_easyboss_login_locked(self, context, **kwargs):
         key = context.login_email.casefold()
         with self._cooldown_lock:
             if self._cooldown.get(key, 0) > monotonic():
                 raise LoginProblem("rate_limited")
         try:
-            return super().verify_easyboss_login(context, **kwargs)
+            return super()._verify_easyboss_login_locked(context, **kwargs)
         except LoginProblem as exc:
             if exc.code == "rate_limited":
                 with self._cooldown_lock:
@@ -115,7 +115,7 @@ class RealLoginBroker(SessionBroker):
         error = " ".join(str(data.get(k) or "") for k in ("result", "msg", "message", "errorCode", "error", "reason"))
         if str(data.get("code")) == "429" or "tooManyRequest" in error or "请求太频繁" in error:
             raise LoginProblem("rate_limited")
-        if data.get("result") in ("not-login", "notLogin"):
+        if session_expired_response(data):
             raise SessionExpired("Sesi EasyBoss kedaluwarsa.")
         if data.get("result") != "success":
             raise LoginProblem("login_rejected")

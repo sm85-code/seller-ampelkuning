@@ -69,6 +69,14 @@ def test_dashboard_reads(dashboard):
     with DB(env.db) as d:
         assert d.get(EasyBossAccount,"A").state=="quarantined"
 
+def test_overview_recovers_expired_session(dashboard):
+    env, session=dashboard
+    env.mode["error"]="expiry-identity"
+    response=get(session("admin"),"overview")
+    assert response.status_code==200
+    assert response.json()["account"]["connection_label"]=="Terhubung"
+    assert env.relogins==["a@example.invalid"]
+
 def test_staff_scope(dashboard):
     env, session=dashboard
     c=session("staff")
