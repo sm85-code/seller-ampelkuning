@@ -19,7 +19,7 @@ from seller.crypto import SecretError
 from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired, ORIGIN, session_expired_response
 from seller.mcp_catalog import Args, ShippingSelection
 from seller.mcp_oauth import expired
-from seller.mcp_read import safe_value
+from seller.mcp_read import safe_value, run_account
 from seller.models import EasyBossAccount, Session, StaffScope, User, OrderWriteIntent
 from seller.policy import may_read_account, may_write_account
 
@@ -178,6 +178,19 @@ def pdf_label(result, package_id):
     return {"available": True, "pdf_base64": value}
 
 def execute(db, broker, user, action: Action, target, *, channel="dashboard"):
+    if action == "arrange" and not target.dry_run:
+        # Confirmed mutations and uncertain sends must never be replayed.
+        return _execute_once(db, broker, user, action, target, channel=channel)
+    recovery = {}
+    try:
+        return _execute_once(db, broker, user, action, target, channel=channel, recovery=recovery)
+    except SessionExpired:
+        run_account(db, broker, target.account_id, "status", {},
+                    rejected_cookie=recovery.get("ciphertext"))
+        return _execute_once(db, broker, user, action, target, channel=channel)
+
+
+def _execute_once(db, broker, user, action: Action, target, *, channel, recovery=None):
     actor_id = user.id
     account_id = target.account_id if db.get(EasyBossAccount, target.account_id) else None
     outcome = "denied"
@@ -192,6 +205,8 @@ def execute(db, broker, user, action: Action, target, *, channel="dashboard"):
         check_access(db, actor_id, target, action == "arrange")
         with broker._locked(target.account_id):
             context, ciphertext = check_access(db, actor_id, target, action == "arrange")
+            if recovery is not None:
+                recovery["ciphertext"] = ciphertext
             cookies = broker._box.open(ciphertext, purpose="cookie", account_id=target.account_id)
             broker._identity(context, cookies, "cookie")
             tab = "waitProcess" if action == "arrange" else "all"

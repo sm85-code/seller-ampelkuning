@@ -1,10 +1,11 @@
 """Account-bound read executor. Bounded session recovery; no raw response or arbitrary URL."""
 import json
+from hashlib import sha256
 import math
 import re
 import time
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, func
 from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, IdentityMismatch, SessionExpired, ORIGIN, MAX_BYTES, session_expired_response
 from seller.crypto import SecretError
 from seller.models import EasyBossAccount, Session, now
@@ -216,7 +217,21 @@ def _read_verified(db, broker, a, s, cookies, key, arguments):
     return xhr(broker, cookies, key, arguments)
 
 
-def run_account(db, broker, account_id, key, arguments):
+_NOT_REJECTED = object()
+
+
+def _refresh_guard(db, account_id):
+    # Dashboard and MCP run in separate processes. A transaction-scoped,
+    # nonblocking PostgreSQL advisory lock prevents simultaneous browser logins.
+    # No row lock is held across browser/HTTP waits.
+    if db.get_bind().dialect.name == "postgresql":
+        lock_id = int.from_bytes(sha256(("easyboss-relogin:" + account_id).encode()).digest()[:8],
+                                 "big", signed=True)
+        if not db.scalar(select(func.pg_try_advisory_xact_lock(lock_id))):
+            raise BrokerError("Pemulihan sesi akun sedang berlangsung")
+
+
+def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_REJECTED):
     # Validate arguments before contacting EasyBoss or attempting authentication.
     if key != "status":
         resolve(key, arguments)
@@ -229,14 +244,14 @@ def run_account(db, broker, account_id, key, arguments):
         original = s.cookie_ciphertext if s else None
         credential = a.credential_ciphertext
 
-        def current():
+        def current(*, lock=True, check_cookie=True):
             # No row lock during HTTP/browser waits. Lock only to persist a result;
             # never overwrite a connection changed by another process or an admin.
-            db.refresh(a, with_for_update=True)
+            db.refresh(a, with_for_update=lock)
             row = db.get(Session, a.id, populate_existing=True)
             if (a.state != "active" or not a.read_enabled or a.login_email != context.login_email
                     or a.upstream_id != context.upstream_id or a.credential_ciphertext != credential
-                    or (row.cookie_ciphertext if row else None) != original):
+                    or (check_cookie and (row.cookie_ciphertext if row else None) != original)):
                 raise Denied("Koneksi akun berubah; ulangi permintaan")
             return row
 
@@ -250,12 +265,23 @@ def run_account(db, broker, account_id, key, arguments):
 
         try:
             try:
-                if not s or (s.expires_at and expired(s)):
+                if (not s or (s.expires_at and expired(s))
+                        or (rejected_cookie is not _NOT_REJECTED and rejected_cookie == original)):
                     raise SessionExpired("Sesi tidak tersedia")
                 cookies = broker._box.open(original, purpose="cookie", account_id=a.id)
                 broker._identity(context, cookies, "cookie")
                 return _read_verified(db, broker, a, s, cookies, key, arguments)
             except SessionExpired:
+                _refresh_guard(db, account_id)
+                latest = current(lock=False, check_cookie=False)
+                if latest and latest.cookie_ciphertext != original and not (latest.expires_at and expired(latest)):
+                    # Another process completed recovery before we acquired the guard.
+                    original = latest.cookie_ciphertext
+                    db.commit()
+                    cookies = broker._box.open(original, purpose="cookie", account_id=a.id)
+                    broker._identity(context, cookies, "cookie")
+                    return _read_verified(db, broker, a, latest, cookies, key, arguments)
+                original = latest.cookie_ciphertext if latest else None
                 # Exactly one fresh login using the account-bound encrypted credential.
                 # The outer broker lock is already held (non-reentrant).
                 try:
