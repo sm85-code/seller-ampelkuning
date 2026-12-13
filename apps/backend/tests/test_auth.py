@@ -218,6 +218,22 @@ def test_contract(env):
     broker=RealLoginBroker(env.box,form_adapter=env.form,transport=httpx.MockTransport(lambda req:httpx.Response(200,json={"result":"not-login"} if "stale" in req.headers["cookie"] else {"result":"success","accountId":"a@example.invalid","email":"a@example.invalid"})))
     assert broker.verify_easyboss_login(context,cookie_ciphertext=broker.seal_cookies("a",cookies("stale")),credential_ciphertext=cred)[0].source=="form"
 
+@pytest.mark.parametrize("payload",[
+    {"result":"fail","code":50001},
+    {"result":"fail","code":"50001"},
+    {"result":"fail","reason":"账号登录失效，请重新登录"},
+])
+def test_identity_relogin_expiry_payload(env,payload):
+    context=AccountContext("a","a@example.invalid","a@example.invalid")
+    b=RealLoginBroker(env.box,form_adapter=env.form,transport=httpx.MockTransport(
+        lambda req:httpx.Response(200,json=payload if "stale" in req.headers["cookie"] else
+            {"result":"success","accountId":"a@example.invalid"})))
+    stale=b.seal_cookies("a",cookies("stale"))
+    credential=b.seal_credentials("a","a@example.invalid",PW)
+    identity, encrypted=b.verify_easyboss_login(context,cookie_ciphertext=stale,credential_ciphertext=credential)
+    assert identity.source=="form" and encrypted!=stale
+    assert env.form.calls==["a@example.invalid"]
+
 def test_edge_cases(env, monkeypatch):
     from seller.models import StaffScope
     from seller.auth import db_dep
