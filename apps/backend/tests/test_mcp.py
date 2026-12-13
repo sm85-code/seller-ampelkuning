@@ -393,6 +393,37 @@ def test_relogin_does_not_overwrite_revoked_account(mcp_env,monkeypatch):
     with DB(mcp_env.db) as d:
         assert d.get(EasyBossAccount,"A").state=="revoked"
 
+def test_relogin_reuses_other_process_refresh(mcp_env,monkeypatch):
+    from seller import mcp_read
+    c=mcp_env.client
+    _,value=login(c)
+    original=mcp_read._refresh_guard
+    def concurrent(db,aid):
+        encrypted=mcp_env.broker.seal_cookies(aid,cookies("fresh-A"))
+        with DB(mcp_env.db) as d:
+            d.get(Session,aid).cookie_ciphertext=encrypted
+            d.get(EasyBossAccount,aid).cookie_ciphertext=encrypted
+            d.commit()
+        original(db,aid)
+    monkeypatch.setattr(mcp_read,"_refresh_guard",concurrent)
+    mcp_env.mode["error"]="expiry-business"
+    result=call(c,value["access_token"],"easyboss_list_stores",{"account_id":"A"})
+    assert not result.get("isError")
+    assert not mcp_env.relogins
+
+def test_postgres_relogin_guard_is_nonblocking(mcp_env):
+    from seller.mcp_read import _refresh_guard
+    from seller.easyboss import BrokerError
+    if mcp_env.db.dialect.name!="postgresql":
+        pytest.skip("PostgreSQL advisory lock")
+    with DB(mcp_env.db) as first, DB(mcp_env.db) as second:
+        _refresh_guard(first,"A")
+        _refresh_guard(second,"B")
+        with pytest.raises(BrokerError):
+            _refresh_guard(second,"A")
+        first.commit()
+        _refresh_guard(second,"A")
+
 def test_boundary_and_protocol(mcp_env):
     c=mcp_env.client
     _,value=login(c)

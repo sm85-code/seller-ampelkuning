@@ -54,6 +54,8 @@ def product_mock(dashboard,monkeypatch):
             total=51 if state["mode"]=="pagination" else len(items)
             return httpx.Response(200,json={"result":"success","itemList":items,"total":total})
         if path.endswith("getItemDetail"):
+            if state["mode"]=="expiry-detail" and "synthetic-" in req.headers["cookie"]:
+                return httpx.Response(200,json={"result":"fail","code":"50001"})
             assert args=={"platformItemId":["PLATFORM"],"shopId":["A"]}
             ident="productId" if platform=="tiktok" else "platformItemId"
             return httpx.Response(200,json={"result":"success","itemDetail":{ident:"PLATFORM","title":"Exact title","cookie":"never-return"}})
@@ -377,9 +379,18 @@ def test_session_change_and_prewrite_drift(product_mock,monkeypatch):
     monkeypatch.setattr(p,"search",original_search)
     with DB(e.db) as d:
         d.delete(d.get(Session,"A"));d.commit()
-    assert post(c,"detail").status_code==503
+    assert post(c,"detail").status_code==200
+    assert e.relogins==["a@example.invalid"]
     with DB(e.db) as d:
-        assert d.get(EasyBossAccount,"A").state=="expired"
+        assert d.get(EasyBossAccount,"A").state=="active"
+        assert d.get(Session,"A") is not None
+
+def test_product_detail_relogin_mid_request(product_mock):
+    e,session,state=product_mock
+    state["mode"]="expiry-detail"
+    assert post(session("admin"),"detail").status_code==200
+    assert e.relogins==["a@example.invalid"]
+    assert state["saves"]==[]
 
 def test_rest_generic_denial_and_non_object_response(product_mock,monkeypatch):
     e,session,state=product_mock;c=session("admin")
