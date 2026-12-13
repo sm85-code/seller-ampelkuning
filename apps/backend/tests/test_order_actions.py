@@ -163,6 +163,15 @@ def test_unsupported_and_expired(dashboard):
     assert c.post("/api/dashboard/order-actions/options",json=TARGET).status_code==200
     assert env.relogins==["a@example.invalid"]
 
+def test_order_persistent_expiry_stops_relogin(dashboard):
+    env,session=dashboard
+    env.mode.update(error="expiry-persistent",stage2a=True)
+    c=session("admin")
+    assert c.post("/api/dashboard/order-actions/options",json=TARGET).status_code==503
+    assert c.post("/api/dashboard/order-actions/options",json=TARGET).status_code==403
+    assert env.relogins==["a@example.invalid"]
+    assert not any(x[2]==ARRANGE for x in env.seen)
+
 def test_order_read_and_preview_recover_expiry(dashboard):
     env,session=dashboard
     env.mode.update(error="expiry-business",stage2a=True)

@@ -19,7 +19,7 @@ from seller.crypto import SecretError
 from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired, ORIGIN, session_expired_response
 from seller.mcp_catalog import Args, ShippingSelection
 from seller.mcp_oauth import expired
-from seller.mcp_read import safe_value, run_account
+from seller.mcp_read import safe_value, run_account, invalidate_rejected_read_session
 from seller.models import EasyBossAccount, Session, StaffScope, User, OrderWriteIntent
 from seller.policy import may_read_account, may_write_account
 
@@ -187,7 +187,12 @@ def execute(db, broker, user, action: Action, target, *, channel="dashboard"):
     except SessionExpired:
         run_account(db, broker, target.account_id, "status", {},
                     rejected_cookie=recovery.get("ciphertext"))
-        return _execute_once(db, broker, user, action, target, channel=channel)
+        recovery = {}
+        try:
+            return _execute_once(db, broker, user, action, target, channel=channel, recovery=recovery)
+        except SessionExpired:
+            invalidate_rejected_read_session(db, target.account_id, recovery.get("ciphertext"))
+            raise
 
 
 def _execute_once(db, broker, user, action: Action, target, *, channel, recovery=None):

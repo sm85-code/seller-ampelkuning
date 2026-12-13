@@ -231,6 +231,18 @@ def _refresh_guard(db, account_id):
             raise BrokerError("Pemulihan sesi akun sedang berlangsung")
 
 
+def invalidate_rejected_read_session(db, account_id, rejected_cookie):
+    """Stop repeated logins when a safe retry fails; don't clobber a newer session."""
+    a = db.get(EasyBossAccount, account_id, populate_existing=True, with_for_update=True)
+    s = db.get(Session, account_id, populate_existing=True)
+    if a and a.state == "active" and (s.cookie_ciphertext if s else None) == rejected_cookie:
+        a.state = "expired"
+        a.cookie_ciphertext = None
+        if s:
+            db.delete(s)
+    db.commit()
+
+
 def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_REJECTED):
     # Validate arguments before contacting EasyBoss or attempting authentication.
     if key != "status":
