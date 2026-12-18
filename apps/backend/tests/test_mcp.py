@@ -227,6 +227,29 @@ def test_oauth_lifecycle(mcp_env):
     assert c.post("/oauth/revoke",data={"client_id":cid,"token":value["refresh_token"]}).status_code==200
     assert rpc(c,value["access_token"],"ping").status_code==401
 
+def test_refresh_uses_original_audience_when_resource_omitted(mcp_env):
+    c=mcp_env.client
+    cid,value=login(c)
+    data={"grant_type":"refresh_token","client_id":cid,"refresh_token":value["refresh_token"]}
+    for resource in ("", "https://other.invalid"):
+        assert c.post("/oauth/token",data={**data,"resource":resource}).json()=={"error":"invalid_target"}
+    assert c.post("/oauth/token",data={**data,"client_id":"other"}).json()=={"error":"invalid_grant"}
+    r=c.post("/oauth/token",data=data)
+    assert r.status_code==200
+    assert rpc(c,r.json()["access_token"],"ping").status_code==200
+    # New authorization code exchange still requires explicit resource.
+    co=code(c,cid)
+    assert c.post("/oauth/token",data={"grant_type":"authorization_code","client_id":cid,"code":co,"redirect_uri":REDIRECT,"code_verifier":V}).json()=={"error":"invalid_target"}
+
+
+def test_authorize_diagnostics_do_not_log_query_values(mcp_env, caplog):
+    c=mcp_env.client
+    cid=register(c)
+    assert authorize(c,cid,resource="https://private.invalid/secret",state="private-state").status_code==400
+    assert "authorize rejected: resource" in caplog.text
+    assert "private.invalid" not in caplog.text and "private-state" not in caplog.text and cid not in caplog.text
+
+
 def test_authorize_csp_allows_chatgpt_redirect(mcp_env):
     # Chrome applies form-action to the 303 target after the consent POST, which is chatgpt.com.
     c=mcp_env.client

@@ -2,6 +2,7 @@
 import base64
 import html
 import json
+import logging
 import re
 import secrets
 from datetime import timedelta, timezone
@@ -18,6 +19,7 @@ from seller.models import MCPOAuthClient as Client, MCPOAuthToken as Token, MCPO
 from seller.policy import may_manage_mcp
 
 router = APIRouter()
+logger = logging.getLogger("uvicorn.error")
 ISSUER = "https://easyboss-mcp.ampelkuning.com"
 RESOURCE = ISSUER + "/mcp"
 SCOPE = "easyboss:read_write"
@@ -33,6 +35,7 @@ VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")
 CHALLENGE = 'Bearer resource_metadata="' + ISSUER + '/.well-known/oauth-protected-resource/mcp", scope="' + SCOPE + '"'
 
 def error(code, status=400):
+    logger.warning("EasyBoss OAuth rejected: %s", code)
     return JSONResponse({"error": code}, status, headers={"Cache-Control":"no-store"})
 
 def expired(row):
@@ -103,11 +106,19 @@ def save_client(db,redirects,scope):
 def authorize(request: Request, db: DB = Depends(db_dep)):
     p = dict(request.query_params)
     c = db.get(Client,p.get("client_id",""))
-    if (len(request.query_params.multi_items())!=len(p) or not c or not c.active
-        or p.get("redirect_uri")!=c.redirect_uri or p.get("resource")!=RESOURCE
-        or p.get("response_type")!="code" or p.get("scope",SCOPE) not in VALID_SCOPES
-        or p.get("code_challenge_method")!="S256" or not PKCE.fullmatch(p.get("code_challenge",""))
-        or not 1<=len(p.get("state",""))<=1024):
+    # Record only fixed reason labels, never OAuth query values or credentials.
+    checks = {
+        "duplicate_parameter": len(request.query_params.multi_items()) != len(p),
+        "client": not c or not c.active,
+        "redirect_uri": c is not None and p.get("redirect_uri") != c.redirect_uri,
+        "resource": p.get("resource") != RESOURCE,
+        "response_type": p.get("response_type") != "code",
+        "scope": p.get("scope", SCOPE) not in VALID_SCOPES,
+        "pkce": p.get("code_challenge_method") != "S256" or not PKCE.fullmatch(p.get("code_challenge", "")),
+        "state": not 1 <= len(p.get("state", "")) <= 1024,
+    }
+    if any(checks.values()):
+        logger.warning("EasyBoss OAuth authorize rejected: %s", ",".join(k for k,v in checks.items() if v))
         return error("invalid_request")
     flow, csrf = opaque(), opaque()
     db.execute(delete(Flow).where(Flow.expires_at<=now()))
@@ -193,7 +204,10 @@ async def exchange(request: Request, db: DB = Depends(db_dep)):
     grant=p.get("grant_type")
     if grant not in ("authorization_code","refresh_token"):
         return error("unsupported_grant_type")
-    if p.get("resource")!=RESOURCE or p.get("scope",SCOPE) not in VALID_SCOPES:
+    # A refresh grant may omit the resource indicator; rotate() still requires
+    # the stored token's exact audience, client, owner and original scope.
+    resource = p.get("resource", RESOURCE if grant == "refresh_token" else "")
+    if resource != RESOURCE or p.get("scope", SCOPE) not in VALID_SCOPES:
         return error("invalid_target")
     kind="code" if grant=="authorization_code" else "refresh"
     return await run_in_threadpool(rotate,db,p,kind)
