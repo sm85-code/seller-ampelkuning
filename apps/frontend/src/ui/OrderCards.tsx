@@ -35,22 +35,23 @@ function Items({row,detail=false}:{row:Row;detail?:boolean}){
 }
 export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;action?:ReactNode;shipping?:ReactNode;selection?:ReactNode;detail?:boolean}){
  const state=phase(row),tracking=row.logisticsNo||row.trackingNo
+ const closed=['cancelled','return','unpaid','cancel_requested'].includes(state)||['cancelled','return','unpaid'].includes(String(row.order_status))
  const urgency=['to_process','to_ship','packed','ready_to_ship','awaiting_collection','to_process_easyboss'].includes(state)?deadline(row.gmtLastDelivery):''
  return <article className={'order-card '+(detail?'order-card-detail':'')}>
  {selection&&<div className="order-selection">{selection}</div>}
  <header className="order-identities"><div><CopyNumber value={row.platformOrderSn} label="Nomor pesanan"/><div className="order-meta"><Marketplace platform={row.platform}/><small>{display(row.buyerDisplay)}</small></div></div><div><CopyNumber value={tracking} label="Nomor resi"/><small>{display(row.logisticsCompany??row.shippingMethod)}</small></div></header>
  <Items row={row} detail={detail}/>
- <div className="order-status-line"><span className={'status-badge status-'+state}>{orderStatus(row)}</span>{row.gmtPrintWaybill?<small>Resi dicetak {formatWib(row.gmtPrintWaybill)}</small>:row.gmtPrintWaybill===null?<small>Resi belum tercatat dicetak</small>:null}
+ <div className="order-status-line"><span className={'status-badge status-'+state}>{orderStatus(row)}</span>{!closed&&(row.gmtPrintWaybill?<small>Resi dicetak {formatWib(row.gmtPrintWaybill)}</small>:row.gmtPrintWaybill===null?<small>Resi belum tercatat dicetak</small>:null)}
  {state==='packed'&&<small>Belum dikonfirmasi siap dikirim di Lazada.</small>}</div>
  <dl className="order-dates order-facts"><div><dt>Tanggal pesanan</dt><dd>{formatWib(row.gmtOrderStart)}</dd></div><div className={urgency?'deadline':''}><dt>Batas kirim</dt><dd>{formatWib(row.gmtLastDelivery)}{urgency&&<small>{urgency}</small>}</dd></div><div><dt>Metode pembayaran</dt><dd>{String(row.isCod)==='1'?'COD':display(row.paymentMethod)}</dd></div><div><dt>Kota tujuan</dt><dd>{display(row.city)}</dd></div></dl>
- <div className="order-money"><div><small>Toko</small><strong>{shopName(row)}</strong>{shopName(row)==='Nama toko belum tersedia'&&row.shopId!=null&&<small>ID toko: {display(row.shopId)}</small>}</div><div><small>Nilai pesanan</small><strong>{formatField('orderAmount',row.orderAmount,row.currency)}</strong>{row.platform==='shopee'&&row.shopeeNetIncome!=null&&<div className="net-income"><small>Pendapatan bersih{row.shopeeIncomeSettled===true?'':' (belum final)'}</small><strong>{formatRupiah(row.shopeeNetIncome)}</strong></div>}</div></div>
+ <div className="order-money"><div><small>Toko</small><strong>{shopName(row)}</strong>{shopName(row)==='Nama toko belum tersedia'&&row.shopId!=null&&<small>ID toko: {display(row.shopId)}</small>}</div><div><small>Nilai pesanan</small><strong>{formatField('orderAmount',row.orderAmount,row.currency)}</strong>{row.platform==='shopee'&&row.shopeeNetIncome!=null&&(!closed||Number(row.shopeeNetIncome)!==0)&&<div className="net-income"><small>Pendapatan bersih{row.shopeeIncomeSettled===true?'':' (belum final)'}</small><strong>{formatRupiah(row.shopeeNetIncome)}</strong></div>}</div></div>
  {(detail||String(row.buyerMessage??"").trim())&&<div className="order-note"><small>Catatan pembeli</small><p>{display(row.buyerMessage||null)}</p></div>}
- {(action||shipping)&&<footer className="order-footer">{shipping}{action}</footer>}
+ {(action||(!closed&&shipping))&&<footer className="order-footer">{!closed&&shipping}{action}</footer>}
  </article>
 }
 export function OrderDetail({row}:{row:Row}){
  return <div className="order-detail"><OrderCard row={row} detail/>
- <DataSection title="Pembayaran & nilai transaksi" open><DataFields row={row} keys={['productAmount','discountAmount','payAmount','estimatedShippingFee','actualShippingCost','commissionFee','escrowAmount','refundAmount','currency','gmtPay','gmtSettlement']}/><DataFields row={rowObject(row.amountDetail)} currency={row.currency}/></DataSection>
+ <DataSection title="Pembayaran & nilai transaksi" open><DataFields row={row} keys={['productAmount','discountAmount','payAmount','estimatedShippingFee','actualShippingCost','commissionFee','escrowAmount','refundAmount','currency','gmtPay','gmtSettlement']}/><DataFields row={Object.fromEntries(Object.entries(rowObject(row.amountDetail)).filter(([key,value])=>row[key]===undefined||row[key]===null||String(row[key])!==String(value)))} currency={row.currency}/></DataSection>
  <DataSection title="Rincian pendapatan dari EasyBoss"><p className="muted">Angka sumber EasyBoss, bukan perhitungan pendapatan bersih ERP.</p><DataFields row={rowObject(row.incomeDetail)} currency={row.currency}/></DataSection>
  <DataSection title="Paket, logistik & status asli" open><DataFields row={row} keys={['platformPackageId','appPackageNo','platformPackageNo','platformOrderStatus','platformPackageStatus','appPackageOperateStatus','logisticsNo','logisticsMethod','logisticsChannel','deliveryOption','gmtReadyToShip','gmtDelivery','gmtFinish','gmtPrintWaybill','sellerNote','cancelBy','cancelReason','gmtRefund']}/></DataSection>
  {row.recipient!=null&&<DataSection title="Informasi penerima"><DataFields row={rowObject(row.recipient)}/></DataSection>}

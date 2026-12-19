@@ -16,7 +16,7 @@ from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Product
 from seller.mcp_read import run_account, list_accounts
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, OrderNotFound, execute
-from seller.product_actions import ProductTarget, PriceStock, ProductDenied, execute_product
+from seller.product_actions import ProductTarget, PriceStock, TitleChange, ProductDenied, execute_product
 
 class Account(Args):
     account_id: str = Field(min_length=1,max_length=36)
@@ -46,10 +46,12 @@ ORDER_ACTIONS = {"easyboss_order_get_shipping_options": "options",
 WRITE_TOOL = "easyboss_order_arrange_shipment"
 PRODUCT_DETAIL = "easyboss_product_get_detail"
 PRODUCT_WRITE = "easyboss_product_update_price_stock"
-WRITE_TOOLS = {WRITE_TOOL, PRODUCT_WRITE}
+PRODUCT_TITLE = "easyboss_product_update_title"
+WRITE_TOOLS = {WRITE_TOOL, PRODUCT_WRITE, PRODUCT_TITLE}
 
 TOOLS = {
     PRODUCT_DETAIL: (ProductTarget, "Detail produk dan semua SKU. product_id=itemId, store_id=shopId; judul opsional untuk pencarian langsung."),
+    PRODUCT_TITLE: (TitleChange, "Edit nama produk Shopee/TikTok/Lazada. Dry run wajib; simpan dengan token dan konfirmasi identik. Hasil ditentukan dari pembacaan ulang detail dan batch."),
     PRODUCT_WRITE: (PriceStock, "Ubah harga/stok satu SKU. Dry run default; eksekusi nyata memerlukan confirm=true dan intent_token dengan parameter identik. Hasil tidak pasti direkonsiliasi tanpa retry."),
     "easyboss_order_get_shipping_options": (OrderTarget, "Pratinjau kurir dan metode yang terverifikasi untuk satu pesanan. order_id = platformOrderSn (bukan opOrderPackageId), store_id = shopId, keduanya string dari easyboss_list_orders."),
     WRITE_TOOL: (ArrangeOrder, "Proses satu pesanan Shopee/TikTok/Lazada. Pilih metode dan parameter dari opsi; dry run default menghasilkan intent_token. Eksekusi memerlukan token yang sama, confirm=true dan dry_run=false. Jangan ulangi jika hasil tidak pasti."),
@@ -88,8 +90,8 @@ def invoke(db,broker,user,name,arguments,scope):
         args=TOOLS[name][0].model_validate(arguments)
         if name in ORDER_ACTIONS:
             value=execute(db,broker,user,ORDER_ACTIONS[name],args,channel="mcp")
-        elif name in (PRODUCT_DETAIL, PRODUCT_WRITE):
-            value=execute_product(db,broker,user,args,write=name==PRODUCT_WRITE,channel="mcp")
+        elif name in (PRODUCT_DETAIL, PRODUCT_WRITE, PRODUCT_TITLE):
+            value=execute_product(db,broker,user,args,write=name in (PRODUCT_WRITE,PRODUCT_TITLE),channel="mcp")
         elif name=="easyboss_list_accounts":
             value={"accounts":list_accounts(db)}
         elif name=="easyboss_catalog_search":
@@ -122,7 +124,7 @@ def invoke(db,broker,user,name,arguments,scope):
             raise Denied("Akses telah dicabut")
         outcome="ok"
         result={"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False,allow_nan=False)}],"structuredContent":value}
-        if name==PRODUCT_WRITE and not args.dry_run and any(o["status"] not in ("applied","unchanged") for o in value["outcomes"]):
+        if name in (PRODUCT_WRITE,PRODUCT_TITLE) and not args.dry_run and any(o["status"] not in ("applied","unchanged") for o in value["outcomes"]):
             result["isError"]=True
             outcome="failed"
         return result
@@ -131,7 +133,7 @@ def invoke(db,broker,user,name,arguments,scope):
     except ValidationError as e:
         # Field names only; never echo caller-supplied values.
         fields=", ".join(sorted({".".join(map(str,x["loc"])) or "argumen" for x in e.errors()}))
-        hint="Gunakan ID string itemId, shopId, platformSkuId atau itemSkuId dari easyboss_list_products/detail." if name in (PRODUCT_DETAIL,PRODUCT_WRITE) else "Semua ID harus berupa string persis seperti pada easyboss_list_orders."
+        hint="Gunakan ID string itemId, shopId, platformSkuId atau itemSkuId dari easyboss_list_products/detail." if name in (PRODUCT_DETAIL,PRODUCT_WRITE,PRODUCT_TITLE) else "Semua ID harus berupa string persis seperti pada easyboss_list_orders."
         return {"isError":True,"content":[{"type":"text","text":"Argumen tidak valid ("+fields+"). "+hint}]}
     except Denied:
         return {"isError":True,"content":[{"type":"text","text":"Tool, akun, atau parameter tidak diizinkan."}]}

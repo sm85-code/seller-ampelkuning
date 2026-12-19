@@ -39,6 +39,13 @@ class PriceStock(ProductTarget):
     confirm: bool = False
     intent_token: str | None = Field(None, max_length=4096, description="Token preview dengan SKU dan nilai identik; wajib untuk tulis.")
 
+class TitleChange(ProductTarget):
+    new_title: str = Field(min_length=1, max_length=255, description="Nama produk baru. Harus diizinkan oleh marketplace.")
+    dry_run: bool = True
+    confirm: bool = False
+    intent_token: str | None = Field(None, max_length=4096)
+
+
 def access(db, actor, target, write):
     u = db.get(User, actor, populate_existing=True)
     a = db.get(EasyBossAccount, target.account_id, populate_existing=True)
@@ -118,6 +125,37 @@ def sku_snapshot(row):
                             "stock":number(s.get("stock"))}
     return result
 
+def verified_snapshot(row, platform, detail):
+    """Prefer the exact live Shopee model detail over the cached listing.
+
+    The listing provides the internal SKU identity. Live detail supplies the
+    regular price and current stock. The independently read batch must still
+    agree before writing; this does not bypass a mismatch or warehouse guard.
+    """
+    snapshot=sku_snapshot(row)
+    if platform!="shopee" or "modelList" not in detail:
+        return snapshot
+    models=object_rows(detail["modelList"])
+    seen=set()
+    for model in models:
+        identifier=str(model.get("modelId"))
+        if identifier not in snapshot or identifier in seen:
+            raise ProductDenied(INCOMPLETE)
+        seen.add(identifier)
+        price,stock=model.get("priceInfo"),model.get("stockInfo")
+        if not isinstance(price,dict) or not isinstance(stock,dict):
+            raise ProductDenied(INCOMPLETE)
+        snapshot[identifier]["price"]=number(price.get("originalPrice"))
+        snapshot[identifier]["stock"]=number(stock.get("currentStock"))
+    if seen!=set(snapshot):
+        raise ProductDenied(INCOMPLETE)
+    return snapshot
+
+def current_snapshot(broker,cookies,target,row,pid,detail=None):
+    if target.platform=="shopee" and detail is None:
+        detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
+    return verified_snapshot(row,target.platform,detail or {})
+
 def selected_sku(target, snapshot):
     matches = [k for k,v in snapshot.items()
                if (target.platform_sku_id is None or target.platform_sku_id == k)
@@ -126,7 +164,7 @@ def selected_sku(target, snapshot):
         raise ProductDenied("Pilih satu platformSkuId atau itemSkuId yang tepat dari detail produk.")
     return matches[0]
 
-def product_xhr(broker, cookies, target, action, pid, kind=None, old=None, new=None):
+def product_xhr(broker, cookies, target, action, pid, kind=None, old=None, new=None, *, metadata=None):
     # All fields are constructed internally from exact, typed account/store/product resolution.
     method, path = product_action_binding(target.platform, action)
     item = {"shopId":target.store_id, "platformItemId":pid}
@@ -137,6 +175,11 @@ def product_xhr(broker, cookies, target, action, pid, kind=None, old=None, new=N
             item.update(oldValue=json.dumps(old, ensure_ascii=False, separators=(",",":"), allow_nan=False),
                         newValue=json.dumps(new, ensure_ascii=False, separators=(",",":"), allow_nan=False))
         data = {"batchType":kind, "itemList":[item]}
+        if metadata is not None:
+            if action!="save" or kind!="title":
+                raise ProductDenied(INCOMPLETE)
+            item.update(shopName=metadata["shopName"],site=metadata["site"])
+            data["_notDialog"]=True
     pause(target.platform)
     return request_json(broker,cookies,method,path,data)
 
@@ -147,6 +190,35 @@ def detail_view(result, platform, pid, cookies):
         raise ProductDenied("Detail produk tidak tersedia; periksa otorisasi toko atau tautan eksternal EasyBoss.")
     from seller.display_data import product_detail_fields
     return product_detail_fields(d,[c["value"] for c in cookies])
+
+def title_plan(broker,cookies,target,pid,detail):
+    from seller.mcp_read import safe_value
+    secrets=[c["value"] for c in cookies]
+    name=detail.get("itemName") or detail.get("productName") or detail.get("title")
+    new_name=target.new_title
+    if (not isinstance(name,str) or not name.strip() or not new_name.strip() or new_name!=new_name.strip()
+            or any(ord(c)<32 or 0xD800<=ord(c)<=0xDFFF for c in new_name)
+            or safe_value(new_name,secrets)!=new_name):
+        raise ProductDenied("Nama produk tidak valid.")
+    result=product_xhr(broker,cookies,target,"build",pid,"title")
+    if result.get("result")!="success":
+        raise ProductDenied("EasyBoss menolak persiapan edit nama produk.")
+    items=object_rows(result.get("itemList"))
+    if len(items)!=1 or str(items[0].get("shopId"))!=target.store_id or str(items[0].get("platformItemId"))!=pid:
+        raise ProductDenied(INCOMPLETE)
+    item=items[0]
+    old=item.get("oldValue")
+    expected={"title","skuItemNum","platformSkuId"} if target.platform=="lazada" else {"title"}
+    if not isinstance(old,dict) or set(old)!=expected or old.get("title")!=name:
+        raise ProductDenied("Nama pada detail dan data batch berbeda; muat ulang.")
+    if target.platform=="lazada" and (not valid_id(old.get("platformSkuId")) or not isinstance(old.get("skuItemNum"),str)):
+        raise ProductDenied(INCOMPLETE)
+    meta={k:safe_value(item.get(k),secrets) for k in ("shopName","site")}
+    if not all(isinstance(v,str) and v.strip() for v in meta.values()):
+        raise ProductDenied(INCOMPLETE)
+    new={**old,"title":new_name}
+    return {"kind":"title","before":{"title":name},"after":{"title":new_name},"old":old,"new":new,"metadata":meta}
+
 
 def batch_values(result, target, pid, kind, sku, snapshot, value):
     if result.get("result") != "success":
@@ -238,7 +310,7 @@ def digest(data):
 def intent_payload(actor, target, pid, sku, plans, ciphertext):
     return {"type":"product_write","actor":actor,"store":target.store_id,"platform":target.platform,
             "product":target.product_id,"platform_item":pid,"sku":sku,
-            "plan":digest([(p["kind"],p["before"],p["after"]) for p in plans]),
+            "plan":digest([(p["kind"],p["before"],p["after"],p.get("old") if p["kind"]=="title" else None,p.get("metadata")) for p in plans]),
             "session":sha256(ciphertext.encode()).hexdigest()}
 
 def confirm_intent(broker, actor, target, pid, sku, plans, ciphertext):
@@ -259,10 +331,14 @@ def values(snapshot, kind):
 
 def observed(broker,cookies,target,keyword,pid,kind,before,after):
     try:
-        row=search(broker,cookies,target,keyword)
-        if str(row["platformItemId"]) != pid:
-            return "unknown"
-        current=values(sku_snapshot(row),kind)
+        if kind=="title":
+            detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
+            current=title_plan(broker,cookies,target,pid,detail)["before"]
+        else:
+            row=search(broker,cookies,target,keyword)
+            if str(row["platformItemId"]) != pid:
+                return "unknown"
+            current=values(current_snapshot(broker,cookies,target,row,pid),kind)
     except BrokerError:
         return "unknown"
     if current == after:
@@ -309,11 +385,20 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
             raise ProductDenied("Sesi berubah; tidak ada mutasi.")
         # The durable reservation also protects this recheck across REST/MCP processes.
         current=search(broker,cookies,target,keyword)
-        snapshot=sku_snapshot(current)
-        if str(current["platformItemId"]) != pid or values(snapshot,kind) != before:
+        if str(current["platformItemId"]) != pid:
             raise ProductDenied("Nilai SKU berubah setelah reservasi; tidak ada mutasi.")
-        old,new=batch_values(product_xhr(broker,cookies,target,"build",pid,kind),
-                             target,pid,kind,sku,snapshot,after[sku])
+        if kind=="title":
+            detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
+            fresh=title_plan(broker,cookies,target,pid,detail)
+            if fresh["before"]!=before or fresh["old"]!=plan["old"] or fresh["metadata"]!=plan["metadata"]:
+                raise ProductDenied("Nama atau identitas batch berubah; ulangi pratinjau.")
+            old,new=fresh["old"],fresh["new"]
+        else:
+            snapshot=current_snapshot(broker,cookies,target,current,pid)
+            if values(snapshot,kind) != before:
+                raise ProductDenied("Nilai SKU berubah setelah reservasi; tidak ada mutasi.")
+            old,new=batch_values(product_xhr(broker,cookies,target,"build",pid,kind),
+                                 target,pid,kind,sku,snapshot,after[sku])
         if access(db,actor,target,True) != (context,ciphertext):
             raise ProductDenied("Sesi berubah; tidak ada mutasi.")
     except BrokerError:
@@ -324,7 +409,7 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
     message="Respons tulis tidak pasti; rekonsiliasi tanpa retry."
     rejected=success=False
     try:
-        response=product_xhr(broker,cookies,target,"save",pid,kind,old,new)
+        response=product_xhr(broker,cookies,target,"save",pid,kind,old,new,**({"metadata":plan["metadata"]} if kind=="title" else {}))
         success=strict_success(response)
         rejected=explicit_rejection(response)
         if success or rejected:
@@ -363,12 +448,13 @@ def execute_product(db, broker, user, target, write=False, *, channel="dashboard
 def _execute_product_once(db, broker, user, target, write, *, channel, recovery=None):
     actor=user.id
     aid=target.account_id if db.get(EasyBossAccount,target.account_id) else None
-    operation="product_price_stock" if write else "product_detail"
+    title_edit=isinstance(target,TitleChange)
+    operation="product_title" if title_edit else "product_price_stock" if write else "product_detail"
     outcome="denied"
     try:
         access(db,actor,target,write)
         if write:
-            if target.price is None and target.stock is None:
+            if not title_edit and target.price is None and target.stock is None:
                 raise ProductDenied("Isi price atau stock.")
             if target.status != "onsale":
                 raise ProductDenied("Aksi tulis hanya untuk produk aktif.")
@@ -387,21 +473,31 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
             row=search(broker,cookies,target,target.title or target.keyword)
             pid=str(row["platformItemId"])
             keyword=str(row.get("itemTitle") or row.get("title") or target.title or target.keyword)
-            snapshot=sku_snapshot(row)
             detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
-            result={"product":row,"detail":detail,"detail_level":"platform_detail","sku_available":True}
+            snapshot={} if title_edit else current_snapshot(broker,cookies,target,row,pid,detail)
+            if snapshot and target.platform=="shopee" and "modelList" in detail:
+                row["stock"]=sum(v["stock"] for v in snapshot.values())
+                for sku_row in row["skus"]:
+                    value=snapshot[str(sku_row["platformSkuId"])]
+                    sku_row["originalPrice"]=value["price"]
+                    sku_row["stock"]=value["stock"]
+            result={"product":row,"detail":detail,"detail_level":"platform_detail","sku_available":bool(snapshot)}
             if write:
-                sku=selected_sku(target,snapshot)
-                plans=[]
-                for kind in ("price","stock"):
-                    value=getattr(target,kind)
-                    if value is None:
-                        continue
-                    old,new=batch_values(product_xhr(broker,cookies,target,"build",pid,kind),
-                                         target,pid,kind,sku,snapshot,value)
-                    before=values(snapshot,kind)
-                    after={**before,sku:value}
-                    plans.append({"kind":kind,"before":before,"after":after,"old":old,"new":new})
+                if title_edit:
+                    sku="title"
+                    plans=[title_plan(broker,cookies,target,pid,detail)]
+                else:
+                    sku=selected_sku(target,snapshot)
+                    plans=[]
+                    for kind in ("price","stock"):
+                        value=getattr(target,kind)
+                        if value is None:
+                            continue
+                        old,new=batch_values(product_xhr(broker,cookies,target,"build",pid,kind),
+                                             target,pid,kind,sku,snapshot,value)
+                        before=values(snapshot,kind)
+                        after={**before,sku:value}
+                        plans.append({"kind":kind,"before":before,"after":after,"old":old,"new":new})
                 if access(db,actor,target,True)!=(context,ciphertext):
                     raise ProductDenied("Sesi berubah; ulangi pembacaan.")
                 token=confirm_intent(broker,actor,target,pid,sku,plans,ciphertext)
@@ -414,7 +510,7 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
                     for plan in plans:
                         # Recheck exact current SKU values before each independent write.
                         current=search(broker,cookies,target,keyword)
-                        if str(current["platformItemId"]) != pid or values(sku_snapshot(current),plan["kind"]) != plan["before"]:
+                        if str(current["platformItemId"]) != pid or (not title_edit and values(current_snapshot(broker,cookies,target,current,pid),plan["kind"]) != plan["before"]):
                             outcomes.append({"kind":plan["kind"],"status":"unknown","message":"Nilai berubah sebelum tulis; ulangi pembacaan."})
                             break
                         item=save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,plan,channel=channel)

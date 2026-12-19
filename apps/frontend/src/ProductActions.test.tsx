@@ -1,6 +1,7 @@
 import {render,screen,fireEvent,waitFor} from '@testing-library/react'
 import {describe,it,expect,vi,beforeEach} from 'vitest'
 import {ProductActions} from './Pages'
+import {ProductTitleActions} from './pages/Produk'
 import type {Account} from './api'
 const account:Account={id:'A',account_label:'Uji',state:'active',session_status:'verified',read_enabled:true,write_enabled:true,store_ids:null,permissions:{products:['read','write']}}
 const product={itemId:'ITEM',shopId:'A',title:'Product',skus:[{platformSkuId:'SKU',itemSkuId:'LOCAL',originalPrice:100,stock:8}]}
@@ -49,4 +50,20 @@ it('formats price input and preview without changing the numeric API payload',as
  fireEvent.click(screen.getByRole('button',{name:'Pratinjau harga / stok'}))
  expect(await screen.findByText('Sebelum: SKU SKU: Rp100')).toBeInTheDocument()
  expect(calls[0].price).toBe(1250000)
+})
+
+it('edits title only after preview and explicit confirmation',async()=>{
+ const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+ const refresh=vi.fn()
+ render(<ProductTitleActions account={account} product={product} platform="lazada" status="onsale" refresh={refresh}/>)
+ fireEvent.click(screen.getByText('Edit nama produk'))
+ fireEvent.change(screen.getByLabelText('Nama baru'),{target:{value:'New product name'}})
+ fireEvent.click(screen.getByRole('button',{name:'Pratinjau nama produk'}))
+ const button=await screen.findByRole('button',{name:'Konfirmasi nama baru'})
+ fireEvent.click(button);expect(calls).toHaveLength(1)
+ fireEvent.click(button)
+ await waitFor(()=>expect(refresh).toHaveBeenCalled())
+ expect(calls[0]).toMatchObject({product_id:'ITEM',new_title:'New product name',dry_run:true,confirm:false})
+ expect(calls[1]).toMatchObject({product_id:'ITEM',new_title:'New product name',dry_run:false,confirm:true,intent_token:'synthetic-intent'})
+ confirm.mockRestore()
 })

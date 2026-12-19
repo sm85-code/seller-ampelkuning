@@ -23,7 +23,7 @@ TARGET={"account_id":"A","store_id":"A","product_id":"ITEM","title":"Exact title
 @pytest.fixture
 def product_mock(dashboard,monkeypatch):
     e,session=dashboard
-    state={"price":100,"stock":8,"mode":"ok","saves":[],"calls":[],"variant":False}
+    state={"price":100,"stock":8,"mode":"ok","saves":[],"calls":[],"variant":False,"title":"Exact title"}
     old_transport=e.broker._transport
     monkeypatch.setattr(p.time,"sleep",lambda seconds: None)
     def handler(req):
@@ -42,10 +42,12 @@ def product_mock(dashboard,monkeypatch):
             skus.append({"itemSkuId":"LOCAL2","platformSkuId":"SKU2","skuSubName":"Two",
                          "salePrice":200,"originalPrice":200,"stock":3})
         if path.endswith("searchItemList"):
+            if state.get("live_detail"):
+                skus[0].update(salePrice=70,stock=99)
             assert args["shopId[0]"]==["A"]
             if state["mode"]=="readfail" and state["saves"]:
                 raise httpx.ReadTimeout("synthetic")
-            row={"itemId":"ITEM","platformItemId":"PLATFORM","shopId":"A","itemTitle":"Exact title","skuCount":str(len(skus)),
+            row={"itemId":"ITEM","platformItemId":"PLATFORM","shopId":"A","itemTitle":state["title"],"skuCount":str(len(skus)),
                  "skus":skus,"password":"never-return"}
             page=int(args["pageNo"][0])
             if state["mode"]=="pagination" and page==1:
@@ -58,9 +60,27 @@ def product_mock(dashboard,monkeypatch):
                 return httpx.Response(200,json={"result":"fail","code":"50001"})
             assert args=={"platformItemId":["PLATFORM"],"shopId":["A"]}
             ident="productId" if platform=="tiktok" else "platformItemId"
-            return httpx.Response(200,json={"result":"success","itemDetail":{ident:"PLATFORM","title":"Exact title","cookie":"never-return"}})
+            detail={ident:"PLATFORM","title":state["title"],"cookie":"never-return"}
+            if state.get("live_detail"):
+                detail["modelList"]=[{"modelId":s["platformSkuId"],"priceInfo":{"originalPrice":state["price"]},
+                    "stockInfo":{"currentStock":state["stock"]}} for s in skus]
+            return httpx.Response(200,json={"result":"success","itemDetail":detail})
         assert args["itemList[0][shopId]"]==["A"] and args["itemList[0][platformItemId]"]==["PLATFORM"]
         kind=args["batchType"][0]
+        if kind=="title":
+            old={"title":state["title"]}
+            if platform=="lazada":
+                old.update(platformSkuId="SKU",skuItemNum="CODE")
+            if path.endswith("buildBatchItemList"):
+                item={"shopId":"A","shopName":"Test shop","site":"ID","platformItemId":"PLATFORM","oldValue":old}
+                return httpx.Response(200,json={"result":"success","itemList":[item]})
+            assert path.endswith("saveBatchItemListNewValue")
+            assert args["itemList[0][shopName]"]==["Test shop"] and args["itemList[0][site]"]==["ID"] and args["_notDialog"]==["true"]
+            before=json.loads(args["itemList[0][oldValue]"][0]);after=json.loads(args["itemList[0][newValue]"][0])
+            assert before==old and {k:v for k,v in after.items() if k!="title"}=={k:v for k,v in old.items() if k!="title"}
+            state["saves"].append((kind,before,after))
+            state["title"]=after["title"]
+            return httpx.Response(200,json={"result":"success","successNum":1,"failNum":0,"errReasonMap":[]})
         field="originalPrice" if platform=="tiktok" and kind=="price" else kind
         key="skuList" if platform=="tiktok" else "skus"
         if path.endswith("buildBatchItemList"):
@@ -311,6 +331,7 @@ def test_search_and_schema_guards(monkeypatch):
     monkeypatch.setattr(p,"search",lambda *a:{"platformItemId":"OTHER"})
     assert p.observed(None,[],t,"","PLATFORM","price",{"SKU":100},{"SKU":135})=="unknown"
     monkeypatch.setattr(p,"search",lambda *a:{"platformItemId":"PLATFORM","skuCount":"1","skus":[{"itemSkuId":"LOCAL","platformSkuId":"SKU","originalPrice":222,"stock":8}]})
+    monkeypatch.setattr(p,"product_xhr",lambda *a,**kw:{"result":"success","itemDetail":{"platformItemId":"PLATFORM"}})
     assert p.observed(None,[],t,"","PLATFORM","price",{"SKU":100},{"SKU":135})=="unknown"
 
 def test_noop_and_unique_reservation(product_mock):
@@ -489,10 +510,118 @@ def test_stage3_mcp_product_channel(product_mock):
 
 def test_stage3_exact_mcp_directory():
     assert {t["name"] for t in directory(SCOPE)} == {
-        "easyboss_product_get_detail","easyboss_product_update_price_stock",
+        "easyboss_product_get_detail","easyboss_product_update_price_stock","easyboss_product_update_title",
         "easyboss_order_get_shipping_options","easyboss_order_arrange_shipment","easyboss_order_get_shipping_label",
         "easyboss_list_accounts","easyboss_account_status","easyboss_catalog_search","easyboss_catalog_get",
         "easyboss_list_stores","easyboss_list_orders","easyboss_get_order_detail","easyboss_list_products",
         "easyboss_get_product_detail","easyboss_list_collect_box","easyboss_get_reports","easyboss_readonly_xhr_query",
     }
     assert len(directory(LEGACY_SCOPE)) == 15
+
+def test_shopee_live_detail_overrides_stale_listing(product_mock):
+    _,session,state=product_mock
+    state["live_detail"]=True
+    c=session("admin")
+    result=post(c,"detail",platform="shopee").json()
+    assert result["product"]["stock"]==8
+    assert result["product"]["skus"][0]["stock"]==8
+    assert result["product"]["skus"][0]["salePrice"]==70
+    assert result["product"]["skus"][0]["originalPrice"]==100
+    dry=preview(c,platform="shopee",price=125,stock=6)
+    assert [change["before"] for change in dry["changes"]]==[{"SKU":100},{"SKU":8}]
+    assert real(c,dry,platform="shopee",price=125,stock=6)["applied"]
+    assert state["price"]==125 and state["stock"]==6
+    assert len(state["saves"])==2
+
+def test_shopee_live_model_identity_guards():
+    row={"skuCount":"2","skus":[{"platformSkuId":"A","itemSkuId":"L1","originalPrice":100,"stock":8},
+         {"platformSkuId":"B","itemSkuId":"L2","originalPrice":200,"stock":9}]}
+    a={"modelId":"A","priceInfo":{"originalPrice":150},"stockInfo":{"currentStock":7}}
+    b={"modelId":"B","priceInfo":{"originalPrice":250},"stockInfo":{"currentStock":6}}
+    assert p.verified_snapshot(row,"shopee",{"modelList":[a,b]})["A"]=={"item_sku_id":"L1","price":150,"stock":7}
+    for models in ([a], [a,a], [a,{**b,"modelId":"C"}], [a,{**b,"priceInfo":None}], [a,{**b,"stockInfo":None}]):
+        with pytest.raises(p.ProductDenied):
+            p.verified_snapshot(row,"shopee",{"modelList":models})
+
+@pytest.mark.parametrize("platform",["shopee","tiktok","lazada"])
+def test_title_edit_preview_confirm_rollback(product_mock,platform):
+    e,session,state=product_mock;c=session("admin")
+    args={"platform":platform,"new_title":"New verified title"}
+    dry=post(c,"title",**args).json()
+    assert dry["dry_run"] and dry["changes"]==[{"kind":"title","before":{"title":"Exact title"},"after":{"title":"New verified title"}}]
+    assert state["saves"]==[]
+    assert post(c,"title",**args,dry_run=False,confirm=True).status_code==403
+    assert post(c,"title",**{**args,"new_title":"Different"},dry_run=False,confirm=True,intent_token=dry["intent_token"]).status_code==403
+    assert post(c,"title",**args,dry_run=False,confirm=True,intent_token=dry["intent_token"]).json()["applied"]
+    assert state["title"]=="New verified title" and len(state["saves"])==1
+    restore={"platform":platform,"title":"New verified title","new_title":"Exact title"}
+    rollback=post(c,"title",**restore).json()
+    assert post(c,"title",**restore,dry_run=False,confirm=True,intent_token=rollback["intent_token"]).json()["applied"]
+    assert state["title"]=="Exact title" and len(state["saves"])==2
+    assert post(session("staff"),"title",**args).status_code==403
+    assert post(c,"title",**{**args,"new_title":"   "}).status_code==403
+    assert post(c,"title",**{**args,"new_title":"bad\nname"}).status_code==403
+    with DB(e.db) as d:
+        assert {x.status for x in d.query(ProductWriteIntent)}=={"applied"}
+
+def test_title_plan_contract_guards(monkeypatch):
+    t=p.TitleChange(**TARGET,new_title="New")
+    def response(item=None,result="success"):
+        monkeypatch.setattr(p,"product_xhr",lambda *a,**kw:{"result":result,"itemList":[item]})
+    base={"shopId":"A","platformItemId":"PLATFORM","shopName":"Toko","site":"ID","oldValue":{"title":"Exact title"}}
+    for item in ({**base,"shopId":"B"},{**base,"oldValue":{"title":"Other"}},{**base,"site":None},{**base,"oldValue":None}):
+        response(item)
+        with pytest.raises(p.ProductDenied):p.title_plan(None,[],t,"PLATFORM",{"title":"Exact title"})
+    response(base,result="fail")
+    with pytest.raises(p.ProductDenied):p.title_plan(None,[],t,"PLATFORM",{"title":"Exact title"})
+    lazada=t.model_copy(update={"platform":"lazada"})
+    response({**base,"oldValue":{"title":"Exact title","platformSkuId":None,"skuItemNum":"A"}})
+    with pytest.raises(p.ProductDenied):p.title_plan(None,[],lazada,"PLATFORM",{"title":"Exact title"})
+    with pytest.raises(p.ProductDenied):p.title_plan(None,[],t,"PLATFORM",{})
+
+def test_title_mcp_access(product_mock):
+    e,_,state=product_mock
+    from seller.mcp_main import PRODUCT_TITLE
+    assert PRODUCT_TITLE not in {t["name"] for t in directory(LEGACY_SCOPE)}
+    assert any(t["name"]==PRODUCT_TITLE and not t["annotations"]["readOnlyHint"] for t in directory(SCOPE))
+    _,tokens=login(e.client)
+    result=call(e.client,tokens["access_token"],PRODUCT_TITLE,{**TARGET,"new_title":"New title"})
+    assert result["structuredContent"]["dry_run"] and not state["saves"]
+
+
+def test_title_payload_metadata_only_for_title():
+    t=p.TitleChange(**TARGET,new_title="New")
+    with pytest.raises(p.ProductDenied):
+        p.product_xhr(None,[],t,"build","PLATFORM","title",metadata={"shopName":"Toko","site":"ID"})
+
+def test_title_confirm_rejects_target_and_batch_drift(product_mock,monkeypatch):
+    e,session,state=product_mock;c=session("admin")
+    args={"new_title":"New title"}
+    dry=post(c,"title",**args).json()
+    original=p.search
+    calls=0
+    def changed_target(*a,**kw):
+        nonlocal calls
+        calls+=1
+        row=original(*a,**kw)
+        if calls==3:
+            row["platformItemId"]="OTHER"
+        return row
+    monkeypatch.setattr(p,"search",changed_target)
+    assert post(c,"title",**args,dry_run=False,confirm=True,intent_token=dry["intent_token"]).status_code==403
+    assert not state["saves"]
+    monkeypatch.setattr(p,"search",original)
+    original_plan=p.title_plan
+    calls=0
+    def changed_plan(*a,**kw):
+        nonlocal calls
+        calls+=1
+        plan=original_plan(*a,**kw)
+        if calls==2:
+            plan["metadata"]={"shopName":"Different","site":"ID"}
+        return plan
+    monkeypatch.setattr(p,"title_plan",changed_plan)
+    assert post(c,"title",**args,dry_run=False,confirm=True,intent_token=dry["intent_token"]).status_code==403
+    assert not state["saves"]
+    with DB(e.db) as d:
+        assert d.query(ProductWriteIntent).count()==0
