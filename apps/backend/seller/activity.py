@@ -18,7 +18,7 @@ OPERATIONS = {
     "product_cod": ("Ubah COD produk", "tulis"),
     "product_preorder": ("Ubah preorder produk", "tulis"),
     "easyboss_product_update_attribute": ("Ubah atribut produk", "tulis"),
-    "product_variant_sku": ("Ubah kode SKU varian", "tulis"),
+    "product_sku_code": ("Ubah kode SKU varian", "tulis"),
     "product_gallery": ("Ubah urutan foto produk", "tulis"),
     "product_brand": ("Ubah merek produk", "tulis"),
     "product_title": ("Ubah nama produk", "tulis"),

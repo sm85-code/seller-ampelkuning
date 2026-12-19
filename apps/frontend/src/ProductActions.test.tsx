@@ -110,11 +110,11 @@ it('offers only the server-supplied authorised brand choices',async()=>{
 it('selects one variant explicitly for SKU edits',async()=>{
  render(<ProductAttributeActions account={account} product={product} detail={{}} platform="tiktok" status="onsale" refresh={()=>{}}/>)
  fireEvent.click(screen.getByText('Edit atribut produk'))
- fireEvent.change(screen.getByLabelText('Atribut'),{target:{value:'variant_sku'}})
+ fireEvent.change(screen.getByLabelText('Atribut'),{target:{value:'sku_code'}})
  expect(screen.getByRole('button',{name:'Pratinjau atribut'})).toBeDisabled()
  fireEvent.change(screen.getByLabelText('Varian'),{target:{value:'SKU'}})
  fireEvent.change(screen.getByLabelText('Kode SKU baru'),{target:{value:'NEW'}})
  fireEvent.click(screen.getByRole('button',{name:'Pratinjau atribut'}))
  await screen.findByRole('button',{name:'Konfirmasi atribut baru'})
- expect(calls[0]).toMatchObject({attribute:'variant_sku',platform_sku_id:'SKU',text:'NEW',dry_run:true})
+ expect(calls[0]).toMatchObject({attribute:'sku_code',platform_sku_id:'SKU',text:'NEW',dry_run:true})
 })

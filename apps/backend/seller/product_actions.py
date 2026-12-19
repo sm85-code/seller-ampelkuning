@@ -50,7 +50,7 @@ class TitleChange(ProductTarget):
 
 
 class AttributeChange(ProductTarget):
-    attribute: Literal["notes","weight","dims","parent_sku","cod","preorder","variant_sku","gallery","brand"]
+    attribute: Literal["notes","weight","dims","parent_sku","cod","preorder","sku_code","gallery","brand"]
     text: str | None = Field(None,max_length=16000)
     platform_sku_id: str | None = Field(None,min_length=1,max_length=100,pattern=ID_PATTERN)
     image_order: list[int] | None = Field(None,min_length=1,max_length=9)
@@ -65,7 +65,7 @@ class AttributeChange(ProductTarget):
     confirm: bool = False
     intent_token: str | None = Field(None,max_length=4096)
 
-ATTRIBUTE_BATCH = {"notes":"notes","weight":"weight","dims":"packageSize","parent_sku":"itemNum","cod":"cod","preorder":"isPreSale","variant_sku":"skuNum","gallery":"images","brand":"brand"}
+ATTRIBUTE_BATCH = {"notes":"notes","weight":"weight","dims":"packageSize","parent_sku":"itemNum","cod":"cod","preorder":"isPreSale","sku_code":"skuNum","gallery":"images","brand":"brand"}
 # Observed UI save request fields; no arbitrary endpoint or body is accepted.
 ATTRIBUTE_METADATA = {
     ("shopee","notes"):("shopName","site"), ("tiktok","notes"):("shopName","site"), ("lazada","notes"):("shopName","site"),
@@ -73,8 +73,8 @@ ATTRIBUTE_METADATA = {
     ("shopee","dims"):("shopName","site"), ("tiktok","dims"):("shopName",), ("lazada","dims"):("shopName","showAll"),
     ("shopee","parent_sku"):("shopName","site","picUrl"), ("tiktok","cod"):("shopName","site"),
     ("shopee","preorder"):("shopName","site","showAll"), ("lazada","preorder"):("shopName",),
-    ("shopee","variant_sku"):("shopName","site","picUrl","salePropType"),
-    ("tiktok","variant_sku"):("shopName","site","picUrl","salePropType"),
+    ("shopee","sku_code"):("shopName","site","picUrl","salePropType"),
+    ("tiktok","sku_code"):("shopName","site","picUrl","salePropType"),
     ("shopee","gallery"):("title","shopName","site","imgUrls"),
     ("tiktok","gallery"):("title","shopName","site","imgUrls"),
     ("tiktok","brand"):("shopName","site"),
@@ -277,7 +277,7 @@ def attribute_plan(broker,cookies,target,pid,detail):
     provided={k for k in ("text","weight_kg","dimensions_cm","enabled","days","platform_sku_id","image_order","brand_id") if getattr(target,k) is not None}
     required={"notes":{"text"},"parent_sku":{"text"},"weight":{"weight_kg"},"dims":{"dimensions_cm"},"cod":{"enabled"},
               "preorder":{"enabled","days"} if target.enabled else {"enabled"},
-              "variant_sku":{"text","platform_sku_id"},"gallery":{"image_order"},"brand":{"brand_id"}}[kind]
+              "sku_code":{"text","platform_sku_id"},"gallery":{"image_order"},"brand":{"brand_id"}}[kind]
     if provided!=required or (platform=="lazada" and kind in ("weight","dims"))!=target.all_variants:
         raise ProductDenied("Isi hanya atribut yang dipilih; Lazada berat/dimensi memerlukan persetujuan seluruh varian.")
     secrets=[c["value"] for c in cookies]
@@ -338,7 +338,7 @@ def attribute_plan(broker,cookies,target,pid,detail):
             raise ProductDenied("SKU induk tidak valid.")
         same(before,detail.get("itemSku"))
         new["itemNum"]=after
-    elif kind=="variant_sku":
+    elif kind=="sku_code":
         key,codefield,namefield,detailkey,detailid,detailcode=(
             ("skus","skuItemNum","name","modelList","modelId","modelSku") if platform=="shopee"
             else ("skuList","sellerSku","skuName","skus","id","sellerSku"))

@@ -31,14 +31,14 @@ def plan(monkeypatch,platform,kind,old,detail,args,**kw):
     t=p.AttributeChange(**TARGET,platform=platform,attribute=kind,**args)
     return p.attribute_plan(None,[],t,"PLATFORM",detail)
 
-@pytest.mark.parametrize("platform,kind",[("shopee","variant_sku"),("tiktok","variant_sku"),("shopee","gallery"),("tiktok","gallery"),("tiktok","brand")])
+@pytest.mark.parametrize("platform,kind",[("shopee","sku_code"),("tiktok","sku_code"),("shopee","gallery"),("tiktok","gallery"),("tiktok","brand")])
 def test_verified_plan(monkeypatch,platform,kind):
     old,detail,args=sample(platform,kind)
     original=deepcopy(old)
     v=plan(monkeypatch,platform,kind,old,detail,args)
     assert v["before"]!=v["after"] and old==original
     assert set(v["metadata"])==set(p.ATTRIBUTE_METADATA[(platform,kind)])
-    if kind=="variant_sku":
+    if kind=="sku_code":
         key="skus" if platform=="shopee" else "skuList"
         assert old[key][1]==v["new"][key][1] and old["sourceItemInfo"]==v["new"]["sourceItemInfo"]
         assert v["after"]["attribute"]=={"SKU":"NEW","SKU2":"SECOND"}
@@ -50,15 +50,15 @@ def test_verified_plan(monkeypatch,platform,kind):
     with pytest.raises(p.ProductDenied):plan(monkeypatch,platform,kind,old,detail,args,shopId="B")
 
 def test_variant_media_guards(monkeypatch):
-    old,detail,args=sample("shopee","variant_sku")
+    old,detail,args=sample("shopee","sku_code")
     for bad in ({**old,"sourceItemInfo":{"unexpected":"x"}},{**old,"skus":[]},{**old,"skus":[old["skus"][0],old["skus"][0]]},
                 {**old,"skus":[{**old["skus"][0],"skuItemNum":None},old["skus"][1]]},
                 {**old,"skus":[{**old["skus"][0],"skuNameList":[None]},old["skus"][1]]}):
-        with pytest.raises(p.ProductDenied):plan(monkeypatch,"shopee","variant_sku",bad,detail,args)
+        with pytest.raises(p.ProductDenied):plan(monkeypatch,"shopee","sku_code",bad,detail,args)
     for bad in ({**detail,"modelList":detail["modelList"][:1]},{**detail,"salePropType":"singleItem"}):
-        with pytest.raises(p.ProductDenied):plan(monkeypatch,"shopee","variant_sku",old,bad,args)
+        with pytest.raises(p.ProductDenied):plan(monkeypatch,"shopee","sku_code",old,bad,args)
     for bad in ({**args,"platform_sku_id":"NOPE"},{**args,"text":"SECOND"},{**args,"text":" invalid"}):
-        with pytest.raises(p.ProductDenied):plan(monkeypatch,"shopee","variant_sku",old,detail,bad)
+        with pytest.raises(p.ProductDenied):plan(monkeypatch,"shopee","sku_code",old,detail,bad)
     old,detail,args=sample("shopee","gallery")
     for images in ([],[IMG[0],IMG[0]],["http://example.invalid/a"]):
         with pytest.raises(p.ProductDenied):plan(monkeypatch,"shopee","gallery",{"imgUrls":images},detail,args)
@@ -66,7 +66,7 @@ def test_variant_media_guards(monkeypatch):
     old,detail,args=sample("tiktok","brand")
     with pytest.raises(p.ProductDenied):plan(monkeypatch,"tiktok","brand",old,detail,{"brand_id":"999"})
 
-@pytest.mark.parametrize("platform,kind",[("shopee","variant_sku"),("shopee","gallery"),("tiktok","brand")])
+@pytest.mark.parametrize("platform,kind",[("shopee","sku_code"),("shopee","gallery"),("tiktok","brand")])
 def test_attribute_roundtrip_and_restore(product_mock,monkeypatch,platform,kind):
     e,session,state=product_mock
     c=session("admin")
@@ -91,7 +91,7 @@ def test_attribute_roundtrip_and_restore(product_mock,monkeypatch,platform,kind)
             if kind=="gallery":
                 assert [q[f"itemList[0][imgUrls][{i}]"][0] for i in range(len(IMG))]==old["imgUrls"]
                 detail["imageUrls"]=new["imgUrls"]
-            elif kind=="variant_sku":
+            elif kind=="sku_code":
                 detail["modelList"][0]["modelSku"]=new["skus"][0]["skuItemNum"]
             else:detail.update(new)
             old=new;writes.append(new)
@@ -104,7 +104,7 @@ def test_attribute_roundtrip_and_restore(product_mock,monkeypatch,platform,kind)
     first=run(args).json()
     assert first["dry_run"] and not writes
     assert run(args,dry_run=False,confirm=True,intent_token=first["intent_token"]).json()["applied"]
-    restore={"platform_sku_id":"SKU","text":"OLD"} if kind=="variant_sku" else {"image_order":[2,1,3]} if kind=="gallery" else {"brand_id":"1"}
+    restore={"platform_sku_id":"SKU","text":"OLD"} if kind=="sku_code" else {"image_order":[2,1,3]} if kind=="gallery" else {"brand_id":"1"}
     second=run(restore).json()
     assert run(restore,dry_run=False,confirm=True,intent_token=second["intent_token"]).json()["applied"]
     assert old==initial and len(writes)==2
