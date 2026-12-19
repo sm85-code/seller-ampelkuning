@@ -1,5 +1,6 @@
 """Cookie-authenticated dashboard, strictly read-only upstream."""
 from datetime import date
+from typing import Literal
 from fastapi import APIRouter, Depends, Request, HTTPException
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session as DB
@@ -37,7 +38,10 @@ def read(db, request, user, aid, menu, key, args, store_id=None, *, record_audit
     allowed = scope_for(db, user, aid, menu, store_id)
     outcome = "failed"
     try:
-        result = run_account(db, request.app.state.broker, aid, key, args)
+        if key == "order_detail":
+            result = run_account(db, request.app.state.broker, aid, key, args, dashboard_detail=True)
+        else:
+            result = run_account(db, request.app.state.broker, aid, key, args)
         db.refresh(user)
         # Flush quarantine/session changes before rechecking grants.
         db.flush()
@@ -127,8 +131,9 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
 
 @router.get("/dashboard/stores")
 def stores(request: Request, account_id: str, platform: Platform = "shopee",
+           for_menu: Literal["stores","orders","products"] = "stores",
            user: User = Depends(current), db: DB = Depends(db_dep)):
-    return read(db, request, user, account_id, "stores", "stores", {"platform": platform})
+    return read(db, request, user, account_id, for_menu, "stores", {"platform": platform})
 
 @router.get("/dashboard/orders")
 def orders(request: Request, account_id: str, platform: str = "", tab: str = "all",
@@ -143,7 +148,7 @@ def order_detail(request: Request, account_id: str, order_id: str, store_id: str
     result = read(db, request, user, account_id, "orders", "order_detail", {"order_number": order_id}, store_id)
     if not result["orders"]:
         fail(404, "Pesanan tidak ditemukan.")
-    return {"order": result["orders"][0], "detail_level": "list_projection"}
+    return {"order": result["orders"][0], "detail_level": "package_projection"}
 
 @router.get("/dashboard/products")
 def products(request: Request, account_id: str, platform: Platform = "shopee", status: str = "onsale",

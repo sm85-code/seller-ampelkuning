@@ -1,30 +1,59 @@
 import {useState,type ReactNode} from 'react'
 import type {Row} from '../api'
-import {display,formatField,formatRupiah,formatWib} from '../format'
+import {display,formatField,formatRupiah,formatWib,sourceDate} from '../format'
+import {ProductPhoto} from './ProductPhoto'
+import {DataFields,DataSection,rowArray,rowObject,shopName} from './CommerceDetails'
 import {notify} from './Feedback'
 
 export function OrderSummary({rows}:{rows:Row[]}){
  const count=(status:string)=>rows.filter(r=>r.order_status===status).length
  const amounts=rows.map(r=>r.currency&&r.currency!=='IDR'?NaN:typeof r.orderAmount==='number'||typeof r.orderAmount==='string'&&/^-?\d+(\.\d+)?$/.test(r.orderAmount)?Number(r.orderAmount):NaN)
  const known=amounts.filter(Number.isFinite)
- return <section className="order-summary" aria-label="Ringkasan pesanan halaman ini"><div className="summary-heading"><strong>Ringkasan pesanan</strong><small>Halaman ini · {rows.length} pesanan</small></div><div className="order-stats">{[['Perlu diproses',count('to_process'),'warn'],['Siap dikirim',count('to_ship'),'info'],['Sedang dikirim',count('shipping'),'success']].map(([label,n,tone])=><div key={label} className={'order-stat '+tone}><small>{label}</small><strong>{n}</strong></div>)}</div><div className="summary-total"><span>Total nilai pesanan{known.length!==rows.length?' (data tersedia)':''}</span><strong>{known.length?formatRupiah(known.reduce((a,b)=>a+b,0)):'—'}</strong></div></section>
+ return <section className="order-summary" aria-label="Ringkasan pesanan halaman ini"><div className="summary-heading"><strong>Ringkasan pesanan</strong><small>Halaman ini · {rows.length} pesanan</small></div><div className="order-stats">{[['Perlu diproses',count('to_process'),'warn'],['Menunggu kirim',count('to_ship'),'info'],['Sedang dikirim',count('shipping'),'success']].map(([label,n,tone])=><div key={label} className={'order-stat '+tone}><small>{label}</small><strong>{n}</strong></div>)}</div><div className="summary-total"><span>Total nilai pesanan{known.length!==rows.length?' (data tersedia)':''}</span><strong>{known.length?formatRupiah(known.reduce((a,b)=>a+b,0)):'—'}</strong></div></section>
 }
+
 function deadline(value:unknown){
- if(value==null||value==='')return ''
- const n=typeof value==='number'||typeof value==='string'&&/^\d{9,13}$/.test(value)?Number(value):NaN
- const iso=typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(value)?value+'Z':String(value)
- const time=Number.isFinite(n)?(Math.abs(n)<1e12?n*1000:n):Date.parse(iso)
- const remaining=time-Date.now()
+ const remaining=sourceDate(value).getTime()-Date.now()
  return !Number.isFinite(remaining)?'':remaining<0?'Lewat batas kirim':remaining<=86400000?'Batas kirim < 24 jam':''
 }
-export function OrderCard({row,action,shipping}:{row:Row;action?:ReactNode;shipping?:ReactNode}){
+export function phase(row:Row){return String(row.order_phase??row.order_status??'unknown')}
+export function orderStatus(row:Row){return display(phase(row))}
+function CopyNumber({value,label}:{value:unknown;label:string}){
  const [copied,setCopied]=useState(false)
- const sn=String(row.platformOrderSn??'')
- const platform=String(row.platform??'unknown').toLowerCase()
- const state=String(row.order_status??'unknown')
- const urgency=['to_process','to_ship'].includes(state)?deadline(row.gmtLastDelivery):''
- async function copy(){try{await navigator.clipboard.writeText(sn);setCopied(true);notify('Nomor pesanan disalin.')}catch{notify('Tidak dapat menyalin nomor pesanan.',true)}}
- return <article className="order-card"><header className="order-card-top"><span className={'platform-pill platform-'+platform}>{display(platform)}</span><span className={'status-badge status-'+state}>{display(state)}</span></header><div className="order-number"><strong>{sn||'—'}</strong><button type="button" className="icon-button" aria-label={'Salin nomor pesanan '+sn} disabled={!sn} onClick={()=>void copy()}>{copied?'✓':<svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>}</button></div><div className="order-money"><div><small>{row.shopName||row.platformShopName?'Toko':'ID toko'}</small><strong>{display(row.shopName??row.platformShopName??row.shopId)}</strong></div><div><small>Nilai pesanan</small><strong>{formatField('orderAmount',row.orderAmount,row.currency)}</strong></div></div><dl className="order-dates"><div><dt>Tanggal pesanan</dt><dd>{formatWib(row.gmtOrderStart)}</dd></div><div className={urgency?'deadline':''}><dt>Batas kirim</dt><dd>{formatWib(row.gmtLastDelivery)}{urgency&&<small>{urgency}</small>}</dd></div>{row.courier!=null&&<div><dt>Kurir</dt><dd>{display(row.courier)}</dd></div>}{row.itemCount!=null&&<div><dt>Jumlah item</dt><dd>{display(row.itemCount)}</dd></div>}</dl><footer className="order-footer">{action}{shipping}</footer></article>
+ const sn=String(value??'')
+ async function copy(){try{await navigator.clipboard.writeText(sn);setCopied(true);notify(label+' disalin.')}catch{notify('Tidak dapat menyalin '+label.toLowerCase()+'.',true)}}
+ return <div className="copy-number"><strong>{sn||'—'}</strong>{sn&&<button type="button" className="icon-button" aria-label={'Salin '+label.toLowerCase()+' '+sn} onClick={()=>void copy()}>{copied?'✓':<svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>}</button>}</div>
+}
+export function Marketplace({platform}:{platform:unknown}){
+ const p=String(platform??'unknown').toLowerCase()
+ const brand=['shopee','tiktok','lazada'].includes(p)?p:null
+ return <span className={'platform-pill platform-'+p}>{brand&&<img className="marketplace-logo" src={'/marketplaces/'+brand+'.svg'} alt="" width="16" height="16"/>}{display(p)}</span>
+}
+function Items({row,detail=false}:{row:Row;detail?:boolean}){
+ const items=rowArray(row.items)
+ return <section className="order-items"><small>Produk</small>{items.length?items.map((item,i)=><div className="order-item" key={String(item.opOrderItemId??i)}><ProductPhoto key={String(item.picUrl)} src={item.picUrl} title={String(item.title??'Produk')}/><div><strong>{display(item.title)}</strong><small>Varian: {display(item.skuSubName)}</small><span>Jumlah: {display(item.quantity??item.itemQuantity)}</span>{detail&&<DataFields row={item} keys={['platformOuterSkuId','platformSkuId','originalPrice','discountedPrice','weight','warehouseName','trackingCode']} currency={row.currency}/>}</div></div>):<p className="muted">Rincian produk tidak tersedia{row.itemQuantity!=null?' · Jumlah '+display(row.itemQuantity):''}</p>}</section>
+}
+export function OrderCard({row,action,shipping,detail=false}:{row:Row;action?:ReactNode;shipping?:ReactNode;detail?:boolean}){
+ const state=phase(row),tracking=row.logisticsNo||row.trackingNo
+ const urgency=['to_process','to_ship','packed','ready_to_ship','awaiting_collection','to_process_easyboss'].includes(state)?deadline(row.gmtLastDelivery):''
+ return <article className={'order-card '+(detail?'order-card-detail':'')}>
+ <header className="order-identities"><div><CopyNumber value={row.platformOrderSn} label="Nomor pesanan"/><div className="order-meta"><Marketplace platform={row.platform}/><small>{display(row.buyerDisplay)}</small></div></div><div><CopyNumber value={tracking} label="Nomor resi"/><small>{display(row.logisticsCompany??row.shippingMethod)}</small></div></header>
+ <Items row={row} detail={detail}/>
+ <div className="order-status-line"><small>Status</small><span className={'status-badge status-'+state}>{orderStatus(row)}</span>{row.gmtPrintWaybill?<small>Resi dicetak {formatWib(row.gmtPrintWaybill)}</small>:row.gmtPrintWaybill===null?<small>Belum tercatat cetak resi di EasyBoss</small>:null}
+ {state==='packed'&&<small>Belum dikonfirmasi siap dikirim di Lazada.</small>}</div>
+ <dl className="order-dates order-facts"><div><dt>Tanggal pesanan</dt><dd>{formatWib(row.gmtOrderStart)}</dd></div><div className={urgency?'deadline':''}><dt>Batas kirim</dt><dd>{formatWib(row.gmtLastDelivery)}{urgency&&<small>{urgency}</small>}</dd></div><div><dt>Metode pembayaran</dt><dd>{String(row.isCod)==='1'?'COD':display(row.paymentMethod)}</dd></div><div><dt>Kota tujuan</dt><dd>{display(row.city)}</dd></div></dl>
+ <div className="order-money"><div><small>Toko</small><strong>{shopName(row)}</strong>{shopName(row)==='Nama toko belum tersedia'&&row.shopId!=null&&<small>ID toko: {display(row.shopId)}</small>}</div><div><small>Nilai pesanan</small><strong>{formatField('orderAmount',row.orderAmount,row.currency)}</strong></div></div>
+ <div className="order-note"><small>Catatan untuk Penjual</small><p>{display(row.buyerMessage||null)}</p></div>
+ {(action||shipping)&&<footer className="order-footer">{shipping}{action}</footer>}
+ </article>
+}
+export function OrderDetail({row}:{row:Row}){
+ return <div className="order-detail"><OrderCard row={row} detail/>
+ <DataSection title="Pembayaran & nilai transaksi" open><DataFields row={row} keys={['productAmount','discountAmount','payAmount','estimatedShippingFee','actualShippingCost','commissionFee','escrowAmount','refundAmount','currency','gmtPay','gmtSettlement']}/><DataFields row={rowObject(row.amountDetail)} currency={row.currency}/></DataSection>
+ <DataSection title="Rincian pendapatan dari EasyBoss"><p className="muted">Angka sumber EasyBoss, bukan perhitungan pendapatan bersih ERP.</p><DataFields row={rowObject(row.incomeDetail)} currency={row.currency}/></DataSection>
+ <DataSection title="Paket, logistik & status asli" open><DataFields row={row} keys={['platformPackageId','appPackageNo','platformPackageNo','platformOrderStatus','platformPackageStatus','appPackageOperateStatus','logisticsNo','logisticsMethod','logisticsChannel','deliveryOption','gmtReadyToShip','gmtDelivery','gmtFinish','gmtPrintWaybill','sellerNote','cancelBy','cancelReason','gmtRefund']}/></DataSection>
+ {row.recipient!=null&&<DataSection title="Informasi penerima"><DataFields row={rowObject(row.recipient)}/></DataSection>}
+ </div>
 }
 export function Chips({label,options,value,onChange}:{label:string;options:Record<string,string>;value:string;onChange:(v:string)=>void}){
  return <div className="chip-group"><span>{label}</span><div className="chip-scroll" role="group" aria-label={label}>{Object.entries(options).map(([id,name])=><button type="button" className={'chip '+(id===value?'chip-active':'')} aria-pressed={id===value} key={id} onClick={()=>onChange(id)}>{name}</button>)}</div></div>

@@ -27,7 +27,7 @@ export function ProductActions({account,product,platform,status,refresh}:{accoun
    else setPreview(result)
   }catch(e){setError(err(e));notify(err(e),true);setPreview(null)}finally{pending.current=false;setBusy(false)}
  }
- return <div className="product-actions"><h3>SKU / varian</h3><Records variant="sku" rows={skus} keys={['platformSkuId','itemSkuId','skuSubName','outerSkuId','salePrice','originalPrice','stock']}/>
+ return <div className="product-actions" id="edit-price-stock"><h3>SKU / varian · Harga & stok</h3><Records variant="sku" rows={skus.map(s=>({...s,currency:product.currency}))} keys={['picUrl','platformSkuId','itemSkuId','skuSubName','outerSkuId','salePrice','originalPrice','stock','packageLength','packageWidth','packageHeight','packageWeight']}/>
  <Alert message={error}/>{message&&<p role="status">{message}</p>}
  {!canWrite?<p className="notice">Aksi tulis produk tidak diizinkan untuk akun atau status ini.</p>:<><label>SKU<select value={selected} disabled={busy} onChange={e=>{setSku(e.target.value);reset()}}><option value="">Pilih SKU</option>{skus.map(s=><option key={String(s.platformSkuId)} value={String(s.platformSkuId)}>{display(s.skuSubName??s.platformSkuId)}</option>)}</select></label>
  <label>Harga baru (Rp)<input inputMode="numeric" value={price===""?"":price.replace(/\B(?=(\d{3})+(?!\d))/g,".")} disabled={busy} onChange={e=>{const v=e.target.value.replace(/\./g,"");if(/^\d*$/.test(v)){setPrice(v);reset()}}}/></label>
