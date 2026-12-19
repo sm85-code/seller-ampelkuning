@@ -36,6 +36,7 @@ def test_inactive_store_blocks_detail_preview_and_preserves_history(product_mock
     c=session("admin")
     env.mode["inactive_store"]=True
     assert get(c,"stores",platform="tiktok").json()["stores"][0]["operational_status"]=="inactive"
+    assert next(x for x in get(c,"overview").json()["platforms"] if x["platform"]=="tiktok")["active_store_count"]==0
     for action,params in (("detail",{}),("price-stock",{"price":110}),("attribute",{"attribute":"brand","brand_id":"0"})):
         r=post(c,action,platform="tiktok",**params)
         assert r.status_code==403 and "nonaktif" in r.json()["detail"]
@@ -44,6 +45,7 @@ def test_inactive_store_blocks_detail_preview_and_preserves_history(product_mock
     assert get(c,"products",platform="tiktok").status_code==200
     env.mode["inactive_store"]=False
     assert get(c,"stores",platform="tiktok").json()["stores"][0]["operational_status"]=="active"
+    assert next(x for x in get(c,"overview").json()["platforms"] if x["platform"]=="tiktok")["active_store_count"]==1
     assert post(c,"detail",platform="tiktok").json()["detail"]["brandOptions"]==[{"brandId":"0","brandName":"No Brand"}]
 
 def test_inactive_store_blocks_order_actions(dashboard,monkeypatch):
