@@ -20,6 +20,7 @@ OPERATIONS = {
     "easyboss_product_update_attribute": ("Ubah atribut produk", "tulis"),
     "product_sku_code": ("Ubah kode SKU varian", "tulis"),
     "product_logistics": ("Ubah layanan logistik produk", "tulis"),
+    "product_category": ("Ubah kategori, atribut atau merek produk", "tulis"),
     "product_gallery": ("Ubah foto galeri produk", "tulis"),
     "product_sku_image": ("Ubah foto varian Shopee", "tulis"),
     "product_photo_upload": ("Unggah foto ke marketplace", "tulis"),
