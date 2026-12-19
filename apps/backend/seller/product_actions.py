@@ -33,6 +33,9 @@ class ProductTarget(Products):
     product_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN, description="itemId dari easyboss_list_products, bukan platformItemId.")
     title: str = Field("", max_length=512, description="Judul dari daftar produk untuk pencarian langsung.")
     include_logistics: bool = False
+    include_categories: bool = False
+    category_lookup_id: str | None = Field(None,pattern=r"^[0-9]{1,30}$")
+    brand_query: str = Field("",max_length=100)
 
 class PriceStock(ProductTarget):
     platform_sku_id: str | None = Field(None, min_length=1, max_length=100, pattern=ID_PATTERN, description="platformSkuId dari detail; wajib untuk produk bervarian jika item_sku_id tidak diisi.")
@@ -58,7 +61,7 @@ class PhotoUpload(ProductTarget):
 
 
 class AttributeChange(ProductTarget):
-    attribute: Literal["notes","weight","dims","parent_sku","cod","preorder","sku_code","gallery","brand","logistics","sku_image"]
+    attribute: Literal["notes","weight","dims","parent_sku","cod","preorder","sku_code","gallery","brand","logistics","sku_image","category"]
     text: str | None = Field(None,max_length=16000)
     platform_sku_id: str | None = Field(None,min_length=1,max_length=100,pattern=ID_PATTERN)
     image_order: list[int] | None = Field(None,min_length=1,max_length=9)
@@ -67,6 +70,9 @@ class AttributeChange(ProductTarget):
     image_urls: list[str] | None = Field(None,min_length=1,max_length=9)
     variation_option: list[int] | None = Field(None,min_length=2,max_length=2)
     variation_image: str | None = Field(None,max_length=4096)
+    category_id: str | None = Field(None,pattern=r"^[0-9]{1,30}$")
+    category_values: dict[str,list[str]] | None = Field(None,max_length=100)
+    confirm_category_change: bool = False
     description_mode: Literal["append","replace"] = "replace"
     weight_kg: str | None = Field(None,pattern=r"^\d{1,5}(?:\.\d{1,3})?$")
     dimensions_cm: list[str] | None = Field(None,min_length=3,max_length=3)
@@ -77,7 +83,7 @@ class AttributeChange(ProductTarget):
     confirm: bool = False
     intent_token: str | None = Field(None,max_length=4096)
 
-ATTRIBUTE_BATCH = {"notes":"notes","weight":"weight","dims":"packageSize","parent_sku":"itemNum","cod":"cod","preorder":"isPreSale","sku_code":"skuNum","gallery":"images","brand":"brand","logistics":"logistics","sku_image":"skuImages"}
+ATTRIBUTE_BATCH = {"notes":"notes","weight":"weight","dims":"packageSize","parent_sku":"itemNum","cod":"cod","preorder":"isPreSale","sku_code":"skuNum","gallery":"images","brand":"brand","logistics":"logistics","sku_image":"skuImages","category":"category"}
 # Observed UI save request fields; no arbitrary endpoint or body is accepted.
 ATTRIBUTE_METADATA = {
     ("shopee","notes"):("shopName","site"), ("tiktok","notes"):("shopName","site"), ("lazada","notes"):("shopName","site"),
@@ -92,6 +98,8 @@ ATTRIBUTE_METADATA = {
     ("tiktok","brand"):("shopName","site"),
     ("shopee","logistics"):("title","site","weight","cid","shopName","isCb","salePropType","picUrl","newTitle"),
     ("tiktok","logistics"):("shopName","site"),
+    ("shopee","category"):("site","cid","shopName","attributeList","brand","failReason"),
+    ("tiktok","category"):("site","cid","shopName","isSuppSizechart","isFail","failReason"),
     ("shopee","sku_image"):("title","site","itemNum","weight","cid","shopName","isCb","salePropType","picUrl","newTitle"),
 }
 
@@ -223,7 +231,8 @@ def product_xhr(broker, cookies, target, action, pid, kind=None, old=None, new=N
         if action == "save":
             item.update(oldValue=json.dumps(old, ensure_ascii=False, separators=(",",":"), allow_nan=False),
                         newValue=json.dumps(new, ensure_ascii=False, separators=(",",":"), allow_nan=False))
-        data = {"batchType":"deliveryOption" if kind=="logistics" and target.platform=="tiktok" else ATTRIBUTE_BATCH.get(kind,kind), "itemList":[item]}
+        batch = {"logistics":"deliveryOption","category":"productAttributes"}.get(kind,ATTRIBUTE_BATCH.get(kind,kind)) if target.platform=="tiktok" else ATTRIBUTE_BATCH.get(kind,kind)
+        data = {"batchType":batch, "itemList":[item]}
         if metadata is not None:
             expected=("shopName","site") if kind=="title" else ATTRIBUTE_METADATA.get((target.platform,kind))
             if action!="save" or expected is None or set(metadata)!=set(expected):
@@ -289,10 +298,10 @@ def attribute_plan(broker,cookies,target,pid,detail):
     fields=ATTRIBUTE_METADATA.get((platform,kind))
     if fields is None:
         raise ProductDenied("Edit atribut ini belum didukung untuk marketplace tersebut.")
-    provided={k for k in ("text","weight_kg","dimensions_cm","enabled","days","platform_sku_id","image_order","brand_id","service_ids","image_urls","variation_option","variation_image") if getattr(target,k) is not None}
+    provided={k for k in ("text","weight_kg","dimensions_cm","enabled","days","platform_sku_id","image_order","brand_id","service_ids","image_urls","variation_option","variation_image","category_id","category_values") if getattr(target,k) is not None}
     required={"notes":{"text"},"parent_sku":{"text"},"weight":{"weight_kg"},"dims":{"dimensions_cm"},"cod":{"enabled"},
               "preorder":{"enabled","days"} if target.enabled else {"enabled"},
-              "sku_code":{"text","platform_sku_id"},"gallery":{"image_urls"} if target.image_urls is not None else {"image_order"},"brand":{"brand_id"},"logistics":{"service_ids"},"sku_image":{"variation_option","variation_image"}}[kind]
+              "sku_code":{"text","platform_sku_id"},"gallery":{"image_urls"} if target.image_urls is not None else {"image_order"},"brand":{"brand_id"},"logistics":{"service_ids"},"sku_image":{"variation_option","variation_image"},"category":{"category_id","category_values"}|({"brand_id"} if target.brand_id is not None else set())}[kind]
     if provided!=required or (platform=="lazada" and kind in ("weight","dims"))!=target.all_variants:
         raise ProductDenied("Isi hanya atribut yang dipilih; Lazada berat/dimensi memerlukan persetujuan seluruh varian.")
     secrets=[c["value"] for c in cookies]
@@ -306,6 +315,10 @@ def attribute_plan(broker,cookies,target,pid,detail):
     old=item.get("oldValue")
     if not isinstance(old,dict):
         raise ProductDenied(INCOMPLETE)
+    if kind=="category":
+        from seller.product_categories import plan
+        before,after,new,meta=plan(broker,cookies,target,detail,item,old)
+        return {"kind":kind,"before":{"attribute":before},"after":{"attribute":after},"old":old,"new":new,"metadata":meta}
     if kind=="logistics":
         from seller.product_logistics import plan
         before,after,old,new,meta=plan(broker,cookies,target,detail,item,old)
@@ -789,6 +802,9 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
                     sku_row["stock"]=value["stock"]
             if target.platform=="tiktok":
                 detail["brandOptions"]=brand_choices
+            if target.include_categories:
+                from seller.product_categories import editor_options
+                detail["categoryEditor"]=editor_options(broker,cookies,target,detail)
             if target.include_logistics:
                 from seller.product_logistics import options
                 detail["logisticsOptions"]=options(broker,cookies,target,detail)
