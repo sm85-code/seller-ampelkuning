@@ -110,6 +110,16 @@ def test_upload_and_options_dashboard(product_mock,monkeypatch):
     assert post(c,"photo-upload",**{**args,"confirm":False}).status_code==422
     assert post(c,"photo-upload",**{**args,"image_base64":"invalid!!!!!!!!"}).status_code==403
     assert post(c,"photo-upload",**{**args,"image_base64":base64.b64encode(b"not an image").decode()}).status_code==403
+    original_access=p.access
+    calls=0
+    def changed_session(*a,**kw):
+        nonlocal calls
+        calls+=1
+        context,ciphertext=original_access(*a,**kw)
+        return context,ciphertext+"changed" if calls==3 else ciphertext
+    monkeypatch.setattr(p,"access",changed_session)
+    assert post(c,"photo-upload",**args).status_code==403
+    assert len(requests)==1 and not state["saves"]
 
 def test_upload_platform_validation(monkeypatch):
     from seller import mcp_read
