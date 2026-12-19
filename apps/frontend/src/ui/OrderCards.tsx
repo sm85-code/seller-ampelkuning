@@ -26,7 +26,8 @@ function CopyNumber({value,label}:{value:unknown;label:string}){
 }
 export function Marketplace({platform}:{platform:unknown}){
  const p=String(platform??'unknown').toLowerCase()
- return <span className={'platform-pill platform-'+p}>{display(p)}</span>
+ const brand=['shopee','tiktok','lazada'].includes(p)?p:null
+ return <span className={'platform-pill platform-'+p}>{brand&&<img className="marketplace-logo" src={'/marketplaces/'+brand+'.svg'} alt="" width="16" height="16"/>}{display(p)}</span>
 }
 function Items({row,detail=false}:{row:Row;detail?:boolean}){
  const items=rowArray(row.items)

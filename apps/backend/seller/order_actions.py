@@ -153,7 +153,7 @@ def preview(row, info, package_id, target, cookies):
     secrets = [c["value"] for c in cookies]
     return {"order_id": target.order_id, "store_id": target.store_id, "package_id": package_id,
             "platform": safe_value(info.get("platform"), secrets),
-            "courier": safe_value(row.get("logisticsName") or row.get("shippingMethodName") or row.get("logisticsProductName"), secrets),
+            "courier": safe_value(row.get("logisticsName") or row.get("shippingMethodName") or row.get("logisticsProductName") or row.get("logisticsCompany"), secrets),
             "collection_method": safe_value(row.get("deliveryOption") or row.get("packageCollectionMethod"), secrets),
             "supported_methods": ["platform_default"] if info.get("platform") in LABEL_STATES and not blocked(row, info) else [],
             "pickup_dropoff_selection_available": False,

@@ -1,5 +1,5 @@
 import type {ReactNode} from 'react'
-import {OrderCard} from './OrderCards'
+import {OrderCard,Marketplace} from './OrderCards'
 import {ProductListCard} from './CommerceDetails'
 import {ProductPhoto} from './ProductPhoto'
 import type {Row} from '../api'
@@ -8,6 +8,7 @@ import {display,formatField,formatChange} from '../format'
 export function Detail({row}:{row:Row}){return <dl className="detail">{Object.entries(row).map(([k,v])=><div key={k}><dt>{columnLabel(k)}</dt><dd><FieldValue name={k} value={v} currency={row.currency} kind={row.kind}/></dd></div>)}</dl>}
 function FieldValue({name,value,currency,kind}:{name:string;value:unknown;currency?:unknown;kind?:unknown}){
  if(name==='grants'&&Array.isArray(value))return <ul>{value.map((g,i)=><li key={i}>{String(g.account_label||g.easyboss_account_id)} · {g.store_ids===null?'Semua toko':(g.store_ids||[]).join(', ')} · {g.access_level==='baca_tulis'?'Baca & Tulis':'Baca saja'}</li>)}</ul>
+ if(name==='platform')return <Marketplace platform={value}/>
  if(name==='picUrl')return <ProductPhoto key={String(value)} src={value} title="Foto produk"/>
  if(['before','after'].includes(name))return <>{formatChange(kind,value)}</>
  if(Array.isArray(value))return <ul>{value.map((v,i)=><li key={i}><FieldValue name="" value={v}/></li>)}</ul>
@@ -18,7 +19,7 @@ function FieldValue({name,value,currency,kind}:{name:string;value:unknown;curren
 export function Records({rows,keys,action,variant,shipping,empty='Tidak ada data pada hasil ini.'}:{rows:Row[];keys:string[];action?:(r:Row)=>ReactNode;variant?:'orders'|'products'|'activity'|'sku';shipping?:(r:Row)=>ReactNode;empty?:string}){
  if(!rows.length)return <div className="empty"><span className="empty-icon" aria-hidden="true">◇</span><p>{empty}</p></div>
  const visible=keys.filter(k=>rows.some(r=>k in r))
- return <><div className="desktop-table"><table><thead><tr>{visible.map(k=><th key={k}>{columnLabel(k)}</th>)}{action&&<th>Aksi</th>}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{visible.map(k=><td key={k}><FieldValue name={k} value={r[k]} currency={r.currency} kind={r.kind}/></td>)}{action&&<td>{action(r)}</td>}</tr>)}</tbody></table></div><div className="mobile-cards">{rows.map((r,i)=>variant==='orders'?<OrderCard key={String(r.opOrderPackageId??r.platformOrderSn??i)} row={r} action={action?.(r)} shipping={shipping?.(r)}/>:variant==='products'||variant==='sku'?<ProductListCard key={String(r.itemSkuId??r.itemId??i)} row={r} action={action?.(r)} sku={variant==='sku'}/>:<article className={'record '+(variant==='activity'?'activity-card':'')} key={i}>{visible.map(k=><div key={k}><span>{columnLabel(k)}</span><strong><FieldValue name={k} value={r[k]} currency={r.currency} kind={r.kind}/></strong></div>)}{action&&action(r)}</article>)}</div></>
+ return <><div className="desktop-table"><table><thead><tr>{visible.map(k=><th key={k}>{columnLabel(k)}</th>)}{(action||shipping)&&<th>Aksi</th>}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{visible.map(k=><td key={k}><FieldValue name={k} value={r[k]} currency={r.currency} kind={r.kind}/></td>)}{(action||shipping)&&<td><div className="desktop-row-actions">{shipping?.(r)}{action?.(r)}</div></td>}</tr>)}</tbody></table></div><div className="mobile-cards">{rows.map((r,i)=>variant==='orders'?<OrderCard key={String(r.opOrderPackageId??r.platformOrderSn??i)} row={r} action={action?.(r)} shipping={shipping?.(r)}/>:variant==='products'||variant==='sku'?<ProductListCard key={String(r.itemSkuId??r.itemId??i)} row={r} action={action?.(r)} sku={variant==='sku'}/>:<article className={'record '+(variant==='activity'?'activity-card':'')} key={i}>{visible.map(k=><div key={k}><span>{columnLabel(k)}</span><strong><FieldValue name={k} value={r[k]} currency={r.currency} kind={r.kind}/></strong></div>)}{action&&action(r)}</article>)}</div></>
 }
 export function Metrics({row,keys}:{row:Row;keys:string[]}){return <div className="metrics">{keys.map(k=><div className="metric" key={k}><small>{columnLabel(k)}</small><strong>{formatField(k,row[k])}</strong></div>)}</div>}
 export function Skeleton(){return <div role="status" className="skeleton"><span>Memuat data…</span><i/><i/><i/></div>}

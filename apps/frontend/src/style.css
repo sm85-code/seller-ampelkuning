@@ -58,3 +58,5 @@ label{display:flex;flex-direction:column;gap:6px;color:var(--text);font-size:12p
 .bottom-nav .nav.selected{background:transparent}.bottom-nav .nav.selected .nav-icon{background:var(--soft)}
 .bottom-nav .nav-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.25}
 }
+
+.platform-pill{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.marketplace-logo{width:16px;height:16px;object-fit:contain;flex-shrink:0}.platform-shopee .marketplace-logo{filter:invert(29%) sepia(94%) saturate(1658%) hue-rotate(354deg) brightness(88%) contrast(92%)}.platform-tiktok .marketplace-logo{filter:invert(1)}.platform-lazada .marketplace-logo{width:49px;height:16px;background:#fff;border-radius:3px;padding:2px}.desktop-row-actions{display:flex;flex-wrap:wrap;gap:6px;min-width:100px}
