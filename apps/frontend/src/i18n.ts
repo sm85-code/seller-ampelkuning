@@ -13,3 +13,5 @@ Object.assign(columns,{shopDisplay:'Nama toko',order_phase:'Status pesanan',picU
 
 Object.assign(columns,{discountedPrice:'Harga setelah diskon',condition:'Kondisi',brand:'Merek',brandId:'ID merek',itemStatus:'Status item',logisticId:'ID layanan logistik',logisticName:'Layanan logistik',enabled:'Aktif',isFree:'Gratis ongkir',sizeId:'ID ukuran',isPreOrder:'Preorder',daysToShip:'Hari sebelum pengiriman',preOrderType:'Jenis preorder',itemDangerous:'Barang berbahaya',isCodOpen:'COD diizinkan',itemId:'ID internal produk',itemNum:'SKU induk',skuCount:'Jumlah varian',originalPrice:'Harga normal',salePrice:'Harga jual',packageWeightUnit:'Satuan berat paket',currentStock:'Stok saat ini',normalStock:'Stok normal',warehouseId:'ID gudang',warehouseCode:'Kode gudang'})
 Object.assign(translations,{NEW:'Baru',USED:'Bekas',NORMAL:'Normal',metric:'Metrik',imperial:'Imperial'})
+
+Object.assign(translations,{notes:'Deskripsi',weight:'Berat paket',dims:'Dimensi paket',parent_sku:'SKU induk',cod:'COD',preorder:'Preorder'})

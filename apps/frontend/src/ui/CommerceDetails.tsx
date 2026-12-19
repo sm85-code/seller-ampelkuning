@@ -72,7 +72,7 @@ export function ProductDetail({product,detail,canWrite}:{product:Row;detail:Row;
  </DataSection>
  <DataSection title="Rincian SKU & inventaris marketplace"><DataFields row={detail} keys={variants}/></DataSection>
  <DataSection title="Informasi teknis & tambahan marketplace"><DataFields row={product} keys={['platformItemId','itemId','itemNum','shopId','cid']}/><DataFields row={detail} keys={otherKeys}/></DataSection>
- <p className="muted">Nama produk, harga dan stok dapat diedit jika diizinkan. Atribut lain tetap dapat dibaca; edit diaktifkan sesuai kontrak yang terverifikasi.</p>
+ <p className="muted">Nama produk, harga, stok, deskripsi, berat dan dimensi dapat diedit sesuai kontrak marketplace. Pengaturan tambahan tersedia menurut platform dan izin akun.</p>
  </section>
 }
 export function ProductListCard({row,action,sku=false}:{row:Row;action?:ReactNode;sku?:boolean}){

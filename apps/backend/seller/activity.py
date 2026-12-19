@@ -11,6 +11,13 @@ router = APIRouter(prefix="/api/activity")
 WIB = timezone(timedelta(hours=7))
 OPERATIONS = {
     "order_arrange": ("Proses & atur pengiriman pesanan", "tulis"),
+    "product_notes": ("Ubah deskripsi produk", "tulis"),
+    "product_weight": ("Ubah berat produk", "tulis"),
+    "product_dims": ("Ubah dimensi produk", "tulis"),
+    "product_parent_sku": ("Ubah SKU induk", "tulis"),
+    "product_cod": ("Ubah COD produk", "tulis"),
+    "product_preorder": ("Ubah preorder produk", "tulis"),
+    "easyboss_product_update_attribute": ("Ubah atribut produk", "tulis"),
     "product_title": ("Ubah nama produk", "tulis"),
     "easyboss_product_update_title": ("Ubah nama produk", "tulis"),
     "product_price": ("Ubah harga produk", "tulis"),

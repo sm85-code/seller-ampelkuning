@@ -510,7 +510,7 @@ def test_stage3_mcp_product_channel(product_mock):
 
 def test_stage3_exact_mcp_directory():
     assert {t["name"] for t in directory(SCOPE)} == {
-        "easyboss_product_get_detail","easyboss_product_update_price_stock","easyboss_product_update_title",
+        "easyboss_product_get_detail","easyboss_product_update_price_stock","easyboss_product_update_title","easyboss_product_update_attribute",
         "easyboss_order_get_shipping_options","easyboss_order_arrange_shipment","easyboss_order_get_shipping_label",
         "easyboss_list_accounts","easyboss_account_status","easyboss_catalog_search","easyboss_catalog_get",
         "easyboss_list_stores","easyboss_list_orders","easyboss_get_order_detail","easyboss_list_products",
