@@ -15,3 +15,6 @@ Object.assign(columns,{discountedPrice:'Harga setelah diskon',condition:'Kondisi
 Object.assign(translations,{NEW:'Baru',USED:'Bekas',NORMAL:'Normal',metric:'Metrik',imperial:'Imperial'})
 
 Object.assign(translations,{notes:'Deskripsi',weight:'Berat paket',dims:'Dimensi paket',parent_sku:'SKU induk',cod:'COD',preorder:'Preorder'})
+
+Object.assign(columns,{operational_status:'Status operasional'})
+Object.assign(translations,{inactive:'Nonaktif',active:'Aktif',unknown:'Belum terverifikasi',variant_sku:'Kode SKU varian',gallery:'Urutan foto galeri',brand:'Merek'})

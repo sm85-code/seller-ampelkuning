@@ -18,6 +18,7 @@ from seller.mcp_oauth import expired
 from seller.mcp_read import xhr, request_json, project, string_ids, run_account, invalidate_rejected_read_session
 from seller.models import EasyBossAccount, Session, StaffScope, User, ProductWriteIntent
 from seller.policy import may_read_account, may_write_account
+from seller.store_operations import require_tiktok_active, StoreInactive
 
 ID_PATTERN = r"^[A-Za-z0-9_-]+$"
 HINT = "Produk tidak ditemukan atau ambigu; gunakan itemId dan shopId persis dari easyboss_list_products."
@@ -49,8 +50,11 @@ class TitleChange(ProductTarget):
 
 
 class AttributeChange(ProductTarget):
-    attribute: Literal["notes","weight","dims","parent_sku","cod","preorder"]
+    attribute: Literal["notes","weight","dims","parent_sku","cod","preorder","variant_sku","gallery","brand"]
     text: str | None = Field(None,max_length=16000)
+    platform_sku_id: str | None = Field(None,min_length=1,max_length=100,pattern=ID_PATTERN)
+    image_order: list[int] | None = Field(None,min_length=1,max_length=9)
+    brand_id: str | None = Field(None,pattern=r"^[0-9]{1,30}$")
     description_mode: Literal["append","replace"] = "replace"
     weight_kg: str | None = Field(None,pattern=r"^\d{1,5}(?:\.\d{1,3})?$")
     dimensions_cm: list[str] | None = Field(None,min_length=3,max_length=3)
@@ -61,7 +65,7 @@ class AttributeChange(ProductTarget):
     confirm: bool = False
     intent_token: str | None = Field(None,max_length=4096)
 
-ATTRIBUTE_BATCH = {"notes":"notes","weight":"weight","dims":"packageSize","parent_sku":"itemNum","cod":"cod","preorder":"isPreSale"}
+ATTRIBUTE_BATCH = {"notes":"notes","weight":"weight","dims":"packageSize","parent_sku":"itemNum","cod":"cod","preorder":"isPreSale","variant_sku":"skuNum","gallery":"images","brand":"brand"}
 # Observed UI save request fields; no arbitrary endpoint or body is accepted.
 ATTRIBUTE_METADATA = {
     ("shopee","notes"):("shopName","site"), ("tiktok","notes"):("shopName","site"), ("lazada","notes"):("shopName","site"),
@@ -69,6 +73,11 @@ ATTRIBUTE_METADATA = {
     ("shopee","dims"):("shopName","site"), ("tiktok","dims"):("shopName",), ("lazada","dims"):("shopName","showAll"),
     ("shopee","parent_sku"):("shopName","site","picUrl"), ("tiktok","cod"):("shopName","site"),
     ("shopee","preorder"):("shopName","site","showAll"), ("lazada","preorder"):("shopName",),
+    ("shopee","variant_sku"):("shopName","site","picUrl","salePropType"),
+    ("tiktok","variant_sku"):("shopName","site","picUrl","salePropType"),
+    ("shopee","gallery"):("title","shopName","site","imgUrls"),
+    ("tiktok","gallery"):("title","shopName","site","imgUrls"),
+    ("tiktok","brand"):("shopName","site"),
 }
 
 def access(db, actor, target, write):
@@ -265,9 +274,10 @@ def attribute_plan(broker,cookies,target,pid,detail):
     fields=ATTRIBUTE_METADATA.get((platform,kind))
     if fields is None:
         raise ProductDenied("Edit atribut ini belum didukung untuk marketplace tersebut.")
-    provided={k for k in ("text","weight_kg","dimensions_cm","enabled","days") if getattr(target,k) is not None}
+    provided={k for k in ("text","weight_kg","dimensions_cm","enabled","days","platform_sku_id","image_order","brand_id") if getattr(target,k) is not None}
     required={"notes":{"text"},"parent_sku":{"text"},"weight":{"weight_kg"},"dims":{"dimensions_cm"},"cod":{"enabled"},
-              "preorder":{"enabled","days"} if target.enabled else {"enabled"}}[kind]
+              "preorder":{"enabled","days"} if target.enabled else {"enabled"},
+              "variant_sku":{"text","platform_sku_id"},"gallery":{"image_order"},"brand":{"brand_id"}}[kind]
     if provided!=required or (platform=="lazada" and kind in ("weight","dims"))!=target.all_variants:
         raise ProductDenied("Isi hanya atribut yang dipilih; Lazada berat/dimensi memerlukan persetujuan seluruh varian.")
     secrets=[c["value"] for c in cookies]
@@ -281,8 +291,8 @@ def attribute_plan(broker,cookies,target,pid,detail):
     old=item.get("oldValue")
     if not isinstance(old,dict):
         raise ProductDenied(INCOMPLETE)
-    meta={k:(False if k=="showAll" else media_url(item.get(k),secrets) if k=="picUrl" else safe_value(item.get(k),secrets)) for k in fields}
-    if any(k!="showAll" and (not isinstance(v,str) or not v.strip()) for k,v in meta.items()):
+    meta={k:(False if k=="showAll" else media_url(item.get(k),secrets) if k=="picUrl" else old.get("imgUrls") if k=="imgUrls" else safe_value(item.get(k),secrets)) for k in fields}
+    if any(k not in ("showAll","imgUrls") and (not isinstance(v,str) or not v.strip()) for k,v in meta.items()):
         raise ProductDenied(INCOMPLETE)
     new=deepcopy(old)
     def exact(obj,keys):
@@ -328,6 +338,62 @@ def attribute_plan(broker,cookies,target,pid,detail):
             raise ProductDenied("SKU induk tidak valid.")
         same(before,detail.get("itemSku"))
         new["itemNum"]=after
+    elif kind=="variant_sku":
+        key,codefield,namefield,detailkey,detailid,detailcode=(
+            ("skus","skuItemNum","name","modelList","modelId","modelSku") if platform=="shopee"
+            else ("skuList","sellerSku","skuName","skus","id","sellerSku"))
+        exact(old,(key,"sourceItemInfo"))
+        source=old["sourceItemInfo"]
+        source_fields={"source","sourceNameFw","sourceAddress","sourceAddressFw","oriItemNum","price","sourceItemId","sourceSite"}
+        if source!=[] and (not isinstance(source,dict) or set(source)!=source_fields or any(safe_value(v,secrets,4096)!=v for v in source.values())):
+            raise ProductDenied(INCOMPLETE)
+        if meta["salePropType"] not in ("multiple","singleItem") or meta["salePropType"]!=detail.get("salePropType"):
+            raise ProductDenied(INCOMPLETE)
+        models=object_rows(detail.get(detailkey))
+        modelmap={str(v.get(detailid)):v for v in models}
+        entries=object_rows(old[key])
+        if len(models)!=len(modelmap) or len(entries)!=len(modelmap):
+            raise ProductDenied(INCOMPLETE)
+        before={}
+        for entry in entries:
+            exact(entry,("skuId",namefield,"skuNameList",codefield))
+            sid=str(entry["skuId"])
+            code=entry[codefield]
+            if not valid_id(entry["skuId"]) or sid in before or sid not in modelmap or not isinstance(code,str) or safe_value(code,secrets)!=code:
+                raise ProductDenied(INCOMPLETE)
+            if not isinstance(entry[namefield],str) or safe_value(entry[namefield],secrets)!=entry[namefield] or not isinstance(entry["skuNameList"],list) or any(not isinstance(x,str) or safe_value(x,secrets)!=x for x in entry["skuNameList"]):
+                raise ProductDenied(INCOMPLETE)
+            same(code,modelmap[sid].get(detailcode))
+            before[sid]=code
+        code=target.text
+        sid=target.platform_sku_id
+        if sid not in before or code!=code.strip() or len(code)>100 or safe_value(code,secrets)!=code or any(ord(c)<32 for c in code) or (code and any(s!=sid and v==code for s,v in before.items())):
+            raise ProductDenied("Kode SKU baru tidak valid atau sudah digunakan varian lain.")
+        after={**before,sid:code}
+        for entry in new[key]:
+            if str(entry["skuId"])==sid:
+                entry[codefield]=code
+    elif kind=="gallery":
+        exact(old,("imgUrls",))
+        before=old["imgUrls"]
+        if not isinstance(before,list) or not 1<=len(before)<=9 or any(not media_url(v,secrets) for v in before) or len(set(before))!=len(before):
+            raise ProductDenied(INCOMPLETE)
+        same(before,detail.get("imageUrls" if platform=="shopee" else "imgUrls"))
+        same(meta["title"],detail.get("itemName" if platform=="shopee" else "productName"))
+        if sorted(target.image_order)!=list(range(1,len(before)+1)):
+            raise ProductDenied("Urutan foto harus memuat semua foto yang sudah ada, masing-masing tepat satu kali.")
+        after=[before[i-1] for i in target.image_order]
+        new["imgUrls"]=after
+    elif kind=="brand":
+        exact(old,("brandId","brandName"))
+        before={"brandId":str(old["brandId"]),"brandName":old["brandName"]}
+        same(before,{"brandId":str(detail.get("brandId")),"brandName":detail.get("brandName")})
+        choices=require_tiktok_active(broker,cookies,platform,target.store_id)
+        available=[b for b in choices if b["brandId"]==target.brand_id]
+        if len(available)!=1:
+            raise ProductDenied("Merek tidak tersedia atau tidak diotorisasi oleh toko.")
+        after=available[0]
+        new.update(after)
     elif kind=="cod":
         exact(old,("isCodOpen",))
         if str(old["isCodOpen"]) not in ("0","1"):
@@ -582,6 +648,7 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
     try:
         if access(db,actor,target,True) != (context,ciphertext):
             raise ProductDenied("Sesi berubah; tidak ada mutasi.")
+        require_tiktok_active(broker,cookies,target.platform,target.store_id)
         # The durable reservation also protects this recheck across REST/MCP processes.
         current=search(broker,cookies,target,keyword)
         if str(current["platformItemId"]) != pid:
@@ -671,6 +738,10 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
             stores=xhr(broker,cookies,"stores",{"platform":target.platform})
             if not stores["complete"] or sum(valid_id(s.get("shopId")) and str(s["shopId"])==target.store_id for s in stores["stores"])!=1:
                 raise ProductDenied("shopId tidak ditemukan atau ambigu pada platform/akun ini.")
+            try:
+                brand_choices=require_tiktok_active(broker,cookies,target.platform,target.store_id)
+            except StoreInactive as exc:
+                raise ProductDenied(str(exc)) from None
             row=search(broker,cookies,target,target.title or target.keyword)
             pid=str(row["platformItemId"])
             keyword=str(row.get("itemTitle") or row.get("title") or target.title or target.keyword)
@@ -682,6 +753,8 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
                     value=snapshot[str(sku_row["platformSkuId"])]
                     sku_row["originalPrice"]=value["price"]
                     sku_row["stock"]=value["stock"]
+            if target.platform=="tiktok":
+                detail["brandOptions"]=brand_choices
             result={"product":row,"detail":detail,"detail_level":"platform_detail","sku_available":bool(snapshot)}
             if write:
                 if attribute_edit:

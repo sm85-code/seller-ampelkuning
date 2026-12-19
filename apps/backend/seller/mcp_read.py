@@ -231,6 +231,9 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
         s.verified_at = now()
         return {**account_status(db, a), "session_status": "verified"}
     _, args = resolve(key, arguments)
+    if key=="stores" and args.platform=="tiktok":
+        from seller.store_operations import enrich_tiktok_stores
+        return enrich_tiktok_stores(broker,cookies,xhr(broker,cookies,key,arguments))
     if key.startswith("products_"):
         shop_data = xhr(broker, cookies, "stores", {"platform": args.platform})
         if not shop_data["complete"] or any(row.get("shopId") is None for row in shop_data["stores"]):
