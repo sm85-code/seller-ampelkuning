@@ -14,19 +14,30 @@ from seller.mcp_catalog import resolve
 
 STORE_FIELDS=("shopId","shopName","platformShopName","platform","site","status")
 PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status","price","stock","currency",
-                "skuCount","salePrice","originalPrice","platformPromotionId","skus")
-SKU_FIELDS=("itemSkuId","platformSkuId","skuSubName","outerSkuId","salePrice","originalPrice","stock")
+                "skuCount","salePrice","originalPrice","platformPromotionId","skus","platform","site","platformStatus","picUrl",
+                "maxSkuOriginalPrice","maxSkuSalePrice","minSkuStock","maxSkuStock","weight","cid","brandName","breadcrumb",
+                "itemNum","sellCnt","ratingStar","isPreSell","saleAttrNames","packageDimensionUnit","gmtPlatformCreate","gmtPlatformModified")
+SKU_FIELDS=("itemSkuId","platformSkuId","skuSubName","outerSkuId","salePrice","originalPrice","stock","picUrl",
+            "saleAttrValues","reservedStock","status","packageLength","packageWidth","packageHeight","packageWeight")
 SOURCE_FIELDS=("source","sourceName","platform","site","name")
-ORDER_FIELDS=("opOrderPackageId","shopId","appPackageOperateStatus","gmtLastDelivery")
-ORDER_INFO_FIELDS=("platformOrderSn","platform","platformOrderStatus","orderAmount","gmtOrderStart","gmtLastDelivery")
+ORDER_FIELDS=("opOrderPackageId","shopId","appPackageOperateStatus","gmtLastDelivery","shopName","platformShopName",
+              "platformPackageId","appPackageNo","platformPackageNo","logisticsNo","logisticsCompany","logisticsMethod",
+              "deliveryOption","itemQuantity","itemVariety","gmtPrintWaybill","gmtDelivery","gmtFinish","gmtReadyToShip",
+              "isOnHoldOrder","isPendingStatus","isShipped","appPackageStatusText")
+ORDER_INFO_FIELDS=("platformOrderSn","platform","platformOrderStatus","orderAmount","gmtOrderStart","gmtLastDelivery",
+                   "currency","productAmount","discountAmount","estimatedShippingFee","actualShippingCost","payAmount",
+                   "escrowAmount","commissionFee","refundAmount","paymentMethod","isCod","trackingNo","shippingMethod",
+                   "logisticsChannel","buyerMessage","sellerNote","gmtPay","gmtRefund","gmtSettlement","gmtOrderModified",
+                   "cancelBy","cancelReason","site")
 ORDER_STATUS_FIELDS=("platformPackageStatus","cancelOrder","returnOrder")
 
 # EasyBoss workflow status is NOT the marketplace order lifecycle.
 STATUS_GROUPS = {
     "unpaid": {"unpaid","pending_payment","awaiting_payment","unpaid_order","unpay"},
     "to_process": {"ready_to_ship","awaiting_shipment","pending","to_ship","awaiting_pickup"},
-    "to_ship": {"processed","packed","awaiting_collection","ready_to_dispatch","partially_shipping"},
-    "shipping": {"shipped","in_transit","to_confirm_receive","delivered"},
+    "to_ship": {"processed","packed","awaiting_collection","ready_to_dispatch"},
+    "shipping": {"shipped","in_transit","to_confirm_receive","delivered","partially_shipping"},
+    "hold": {"on_hold","hold"},
     "completed": {"completed","finished","confirmed","success"},
     "cancelled": {"cancelled","canceled","in_cancel","cancel"},
     "return": {"return","returned","returning","refund","refunded","return_refund","return_to_seller","to_return","shipped_back_success","shipped_back","return_to_sender"},
@@ -75,10 +86,10 @@ DEADLINE=25.0  # wall-clock seconds for one upstream read, however slowly the bo
 QUOTA_FIELDS={"collect_box_quota":("currentCnt","maxLimit"),"collect_box_month":("totalNum","usedNum"),
               "lazada_choice_count":("count",),"warehouse_unauthorized_count":("unauthorizedCount",)}
 
-def safe_value(value,secrets):
+def safe_value(value,secrets,max_length=512):
     if value is None or type(value) in (int,bool) or (type(value) is float and math.isfinite(value)):
         return value
-    if isinstance(value,str) and len(value)<=512 and not any(v and v in value for v in secrets) and not any(0xD800<=ord(c)<=0xDFFF for c in value):
+    if isinstance(value,str) and len(value)<=max_length and not any(v and v in value for v in secrets) and not any(0xD800<=ord(c)<=0xDFFF for c in value):
         if not re.search(r"(?i)(bearer\s|(?:password|passwd|cookie|token|secret|authorization|api[_-]?key)\s*[:=])",value):
             return value
     return None
@@ -106,7 +117,8 @@ def page_info(total,a):
     return {"page":a.page,"page_size":a.page_size,"complete":complete,
             "next_page":a.page+1 if not complete and a.page<1000 else None}
 
-def output(key,result,a,secrets):
+def output(key,result,a,secrets, *, dashboard_detail=False):
+    from seller.display_data import enrich_order, enrich_product
     if key=="stores":
         stores=[project(r,STORE_FIELDS,secrets) for r in rows(result,"shopList")]
         total=safe_value(result.get("total"),secrets)
@@ -121,6 +133,7 @@ def output(key,result,a,secrets):
             item.update(info)
             item.update(project(r,ORDER_STATUS_FIELDS,secrets))
             item["order_status"] = normalized_status(item,getattr(a,"tab","all"))
+            enrich_order(item,r,secrets,detail=key=="order_detail",recipient=dashboard_detail)
             if item.get("platformOrderSn") is None or item.get("shopId") is None:
                 raise BrokerError("Skema pesanan berubah")
             data.append(item)
@@ -137,6 +150,7 @@ def output(key,result,a,secrets):
             if "skus" in row:
                 item["skus"]=[string_ids(project(s,SKU_FIELDS,secrets),("itemSkuId","platformSkuId","outerSkuId"))
                               for s in rows(row,"skus")] if isinstance(row["skus"],list) else None
+            enrich_product(item,row,secrets)
             products.append(item)
         if any(p.get("itemId") is None and p.get("platformItemId") is None for p in products):
             raise BrokerError("Skema produk berubah")
@@ -152,13 +166,13 @@ def output(key,result,a,secrets):
         raise BrokerError("Skema upstream berubah")
     return result
 
-def xhr(broker,cookies,key,arguments,shop_ids=()):
+def xhr(broker,cookies,key,arguments,shop_ids=(), *, dashboard_detail=False):
     binding,a=resolve(key,arguments)
     data=ReadGuard.check_mcp(key,binding.method,binding.path,arguments,shop_ids)
     result=request_json(broker,cookies,binding.method,binding.path,data)
     if result.get("result") is not True and result.get("result")!="success":
         raise BrokerError("EasyBoss menolak query")
-    return output(key,result,a,[c["value"] for c in cookies])
+    return output(key,result,a,[c["value"] for c in cookies],dashboard_detail=dashboard_detail)
 
 def request_json(broker,cookies,method,path,data):
     """Internal transport; callers must resolve an exact binding before calling."""
@@ -201,7 +215,7 @@ def account_status(db,a):
 def list_accounts(db):
     return [account_status(db,a) for a in db.scalars(select(EasyBossAccount).where(EasyBossAccount.state=="active").order_by(EasyBossAccount.id))]
 
-def _read_verified(db, broker, a, s, cookies, key, arguments):
+def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=False):
     if key == "status":
         s.verified_at = now()
         return {**account_status(db, a), "session_status": "verified"}
@@ -214,7 +228,7 @@ def _read_verified(db, broker, a, s, cookies, key, arguments):
         if not ids:
             return {"products": [], "total": 0, **page_info(0, args)}
         return xhr(broker, cookies, key, arguments, ids)
-    return xhr(broker, cookies, key, arguments)
+    return xhr(broker, cookies, key, arguments, dashboard_detail=dashboard_detail)
 
 
 _NOT_REJECTED = object()
@@ -243,7 +257,7 @@ def invalidate_rejected_read_session(db, account_id, rejected_cookie):
     db.commit()
 
 
-def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_REJECTED):
+def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_REJECTED, dashboard_detail=False):
     # Validate arguments before contacting EasyBoss or attempting authentication.
     if key != "status":
         resolve(key, arguments)
@@ -282,7 +296,7 @@ def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_
                     raise SessionExpired("Sesi tidak tersedia")
                 cookies = broker._box.open(original, purpose="cookie", account_id=a.id)
                 broker._identity(context, cookies, "cookie")
-                return _read_verified(db, broker, a, s, cookies, key, arguments)
+                return _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail)
             except SessionExpired:
                 _refresh_guard(db, account_id)
                 latest = current(lock=False, check_cookie=False)
@@ -292,7 +306,7 @@ def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_
                     db.commit()
                     cookies = broker._box.open(original, purpose="cookie", account_id=a.id)
                     broker._identity(context, cookies, "cookie")
-                    return _read_verified(db, broker, a, latest, cookies, key, arguments)
+                    return _read_verified(db, broker, a, latest, cookies, key, arguments, dashboard_detail)
                 original = latest.cookie_ciphertext if latest else None
                 # Exactly one fresh login using the account-bound encrypted credential.
                 # The outer broker lock is already held (non-reentrant).
@@ -316,7 +330,7 @@ def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_
                 original = encrypted
                 cookies = broker._box.open(encrypted, purpose="cookie", account_id=a.id)
                 # Only read-only operations can be replayed. Never retry recursively.
-                return _read_verified(db, broker, a, s, cookies, key, arguments)
+                return _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail)
         except (IdentityMismatch, SecretError):
             disable("quarantined")
             raise Denied("Identitas akun tidak cocok") from None

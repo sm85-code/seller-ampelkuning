@@ -161,6 +161,11 @@ def preview(row, info, package_id, target, cookies):
 
 def label_allowed(row, info):
     platform = info.get("platform")
+    if platform == "shopee" and info.get("platformOrderStatus") == "PROCESSED":
+        return (not blocked(row, info) and row.get("appPackageOperateStatus") == "wait_ship"
+                and bool(row.get("logisticsNo")))
+    if platform == "lazada" and info.get("platformOrderStatus") == "pending":
+        return not blocked(row, info) and row.get("platformPackageStatus") in LABEL_STATES["lazada"]
     return (platform in LABEL_STATES and not blocked(row, info)
             and info.get("platformOrderStatus") in LABEL_STATES[platform]
             and (platform != "lazada" or not row.get("platformPackageStatus") or row["platformPackageStatus"] in LABEL_STATES[platform]))

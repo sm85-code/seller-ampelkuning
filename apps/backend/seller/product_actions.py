@@ -145,8 +145,8 @@ def detail_view(result, platform, pid, cookies):
     id_field = "productId" if platform == "tiktok" else "platformItemId"
     if result.get("result") != "success" or not isinstance(d,dict) or str(d.get(id_field)) != pid:
         raise ProductDenied("Detail produk tidak tersedia; periksa otorisasi toko atau tautan eksternal EasyBoss.")
-    return string_ids(project(d, (id_field,"itemName","productName","title","itemStatus","productStatus","hasModel"),
-                   [c["value"] for c in cookies]),(id_field,))
+    from seller.display_data import product_detail_fields
+    return product_detail_fields(d,[c["value"] for c in cookies])
 
 def batch_values(result, target, pid, kind, sku, snapshot, value):
     if result.get("result") != "success":
