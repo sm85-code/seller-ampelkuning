@@ -39,7 +39,7 @@ def case(platform,kind):
     if kind=="weight":old["weight"]="1"
     return old,{**DIMS,"packageDimensionUnit":"metric","packageWeightUnit":"KILOGRAM","packageWeight":"1"},args
 
-CASES=[pair for pair in p.ATTRIBUTE_METADATA if pair[1] not in ("sku_code","gallery","brand")]
+CASES=[pair for pair in p.ATTRIBUTE_METADATA if pair[1] not in ("sku_code","gallery","brand","logistics","sku_image")]
 
 def fake_item(old,**kw):
     return {"shopId":"A","platformItemId":"PLATFORM","shopName":"Toko","site":"ID","picUrl":IMAGE,"oldValue":old,**kw}
@@ -114,7 +114,7 @@ def test_attribute_validation(monkeypatch):
     assert v["after"]["attribute"]=={"enabled":False,"days":1}
     old,detail,args=case("lazada","preorder")
     with pytest.raises(p.ProductDenied):plan(monkeypatch,"lazada","preorder",{**old,"preorderEnable":"Other"},detail,args)
-    with pytest.raises(p.ProductDenied):plan(monkeypatch,"lazada","preorder",old,detail,{"enabled":True,"days":3})
+    assert plan(monkeypatch,"lazada","preorder",old,detail,{"enabled":True,"days":3})["new"]["preorderDays"]=="3"
     v=plan(monkeypatch,"lazada","preorder",{**old,"preorderEnable":"No","preorderDays":""},{"preorderEnable":"No","preorderDays":""},args)
     assert v["before"]==v["after"]
     old,detail,args=case("lazada","weight")

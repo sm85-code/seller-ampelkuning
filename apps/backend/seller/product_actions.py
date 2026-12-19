@@ -32,6 +32,7 @@ class ProductTarget(Products):
     store_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN, description="shopId dari easyboss_list_products.")
     product_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN, description="itemId dari easyboss_list_products, bukan platformItemId.")
     title: str = Field("", max_length=512, description="Judul dari daftar produk untuk pencarian langsung.")
+    include_logistics: bool = False
 
 class PriceStock(ProductTarget):
     platform_sku_id: str | None = Field(None, min_length=1, max_length=100, pattern=ID_PATTERN, description="platformSkuId dari detail; wajib untuk produk bervarian jika item_sku_id tidak diisi.")
@@ -49,12 +50,23 @@ class TitleChange(ProductTarget):
     intent_token: str | None = Field(None, max_length=4096)
 
 
+class PhotoUpload(ProductTarget):
+    mime_type: Literal["image/jpeg","image/png"]
+    image_base64: str = Field(min_length=12,max_length=4194304)
+    dry_run: Literal[False] = False
+    confirm: Literal[True]
+
+
 class AttributeChange(ProductTarget):
-    attribute: Literal["notes","weight","dims","parent_sku","cod","preorder","sku_code","gallery","brand"]
+    attribute: Literal["notes","weight","dims","parent_sku","cod","preorder","sku_code","gallery","brand","logistics","sku_image"]
     text: str | None = Field(None,max_length=16000)
     platform_sku_id: str | None = Field(None,min_length=1,max_length=100,pattern=ID_PATTERN)
     image_order: list[int] | None = Field(None,min_length=1,max_length=9)
     brand_id: str | None = Field(None,pattern=r"^[0-9]{1,30}$")
+    service_ids: list[str] | None = Field(None,max_length=30)
+    image_urls: list[str] | None = Field(None,min_length=1,max_length=9)
+    variation_option: list[int] | None = Field(None,min_length=2,max_length=2)
+    variation_image: str | None = Field(None,max_length=4096)
     description_mode: Literal["append","replace"] = "replace"
     weight_kg: str | None = Field(None,pattern=r"^\d{1,5}(?:\.\d{1,3})?$")
     dimensions_cm: list[str] | None = Field(None,min_length=3,max_length=3)
@@ -65,7 +77,7 @@ class AttributeChange(ProductTarget):
     confirm: bool = False
     intent_token: str | None = Field(None,max_length=4096)
 
-ATTRIBUTE_BATCH = {"notes":"notes","weight":"weight","dims":"packageSize","parent_sku":"itemNum","cod":"cod","preorder":"isPreSale","sku_code":"skuNum","gallery":"images","brand":"brand"}
+ATTRIBUTE_BATCH = {"notes":"notes","weight":"weight","dims":"packageSize","parent_sku":"itemNum","cod":"cod","preorder":"isPreSale","sku_code":"skuNum","gallery":"images","brand":"brand","logistics":"logistics","sku_image":"skuImages"}
 # Observed UI save request fields; no arbitrary endpoint or body is accepted.
 ATTRIBUTE_METADATA = {
     ("shopee","notes"):("shopName","site"), ("tiktok","notes"):("shopName","site"), ("lazada","notes"):("shopName","site"),
@@ -78,6 +90,9 @@ ATTRIBUTE_METADATA = {
     ("shopee","gallery"):("title","shopName","site","imgUrls"),
     ("tiktok","gallery"):("title","shopName","site","imgUrls"),
     ("tiktok","brand"):("shopName","site"),
+    ("shopee","logistics"):("title","site","weight","cid","shopName","isCb","salePropType","picUrl","newTitle"),
+    ("tiktok","logistics"):("shopName","site"),
+    ("shopee","sku_image"):("title","site","itemNum","weight","cid","shopName","isCb","salePropType","picUrl","newTitle"),
 }
 
 def access(db, actor, target, write):
@@ -208,7 +223,7 @@ def product_xhr(broker, cookies, target, action, pid, kind=None, old=None, new=N
         if action == "save":
             item.update(oldValue=json.dumps(old, ensure_ascii=False, separators=(",",":"), allow_nan=False),
                         newValue=json.dumps(new, ensure_ascii=False, separators=(",",":"), allow_nan=False))
-        data = {"batchType":ATTRIBUTE_BATCH.get(kind,kind), "itemList":[item]}
+        data = {"batchType":"deliveryOption" if kind=="logistics" and target.platform=="tiktok" else ATTRIBUTE_BATCH.get(kind,kind), "itemList":[item]}
         if metadata is not None:
             expected=("shopName","site") if kind=="title" else ATTRIBUTE_METADATA.get((target.platform,kind))
             if action!="save" or expected is None or set(metadata)!=set(expected):
@@ -274,10 +289,10 @@ def attribute_plan(broker,cookies,target,pid,detail):
     fields=ATTRIBUTE_METADATA.get((platform,kind))
     if fields is None:
         raise ProductDenied("Edit atribut ini belum didukung untuk marketplace tersebut.")
-    provided={k for k in ("text","weight_kg","dimensions_cm","enabled","days","platform_sku_id","image_order","brand_id") if getattr(target,k) is not None}
+    provided={k for k in ("text","weight_kg","dimensions_cm","enabled","days","platform_sku_id","image_order","brand_id","service_ids","image_urls","variation_option","variation_image") if getattr(target,k) is not None}
     required={"notes":{"text"},"parent_sku":{"text"},"weight":{"weight_kg"},"dims":{"dimensions_cm"},"cod":{"enabled"},
               "preorder":{"enabled","days"} if target.enabled else {"enabled"},
-              "sku_code":{"text","platform_sku_id"},"gallery":{"image_order"},"brand":{"brand_id"}}[kind]
+              "sku_code":{"text","platform_sku_id"},"gallery":{"image_urls"} if target.image_urls is not None else {"image_order"},"brand":{"brand_id"},"logistics":{"service_ids"},"sku_image":{"variation_option","variation_image"}}[kind]
     if provided!=required or (platform=="lazada" and kind in ("weight","dims"))!=target.all_variants:
         raise ProductDenied("Isi hanya atribut yang dipilih; Lazada berat/dimensi memerlukan persetujuan seluruh varian.")
     secrets=[c["value"] for c in cookies]
@@ -291,6 +306,14 @@ def attribute_plan(broker,cookies,target,pid,detail):
     old=item.get("oldValue")
     if not isinstance(old,dict):
         raise ProductDenied(INCOMPLETE)
+    if kind=="logistics":
+        from seller.product_logistics import plan
+        before,after,old,new,meta=plan(broker,cookies,target,detail,item,old)
+        return {"kind":kind,"before":{"attribute":before},"after":{"attribute":after},"old":old,"new":new,"metadata":meta}
+    if kind=="sku_image":
+        from seller.product_media import sku_image_plan
+        before,after,new,meta=sku_image_plan(target,detail,item,old,secrets)
+        return {"kind":kind,"before":{"attribute":before},"after":{"attribute":after},"old":old,"new":new,"metadata":meta}
     meta={k:(False if k=="showAll" else media_url(item.get(k),secrets) if k=="picUrl" else old.get("imgUrls") if k=="imgUrls" else safe_value(item.get(k),secrets)) for k in fields}
     if any(k not in ("showAll","imgUrls") and (not isinstance(v,str) or not v.strip()) for k,v in meta.items()):
         raise ProductDenied(INCOMPLETE)
@@ -380,9 +403,13 @@ def attribute_plan(broker,cookies,target,pid,detail):
             raise ProductDenied(INCOMPLETE)
         same(before,detail.get("imageUrls" if platform=="shopee" else "imgUrls"))
         same(meta["title"],detail.get("itemName" if platform=="shopee" else "productName"))
-        if sorted(target.image_order)!=list(range(1,len(before)+1)):
-            raise ProductDenied("Urutan foto harus memuat semua foto yang sudah ada, masing-masing tepat satu kali.")
-        after=[before[i-1] for i in target.image_order]
+        if target.image_urls is not None:
+            from seller.product_media import gallery_urls
+            after=gallery_urls(platform,target.image_urls,before,secrets)
+        else:
+            if sorted(target.image_order)!=list(range(1,len(before)+1)):
+                raise ProductDenied("Urutan foto harus memuat semua foto yang sudah ada, masing-masing tepat satu kali.")
+            after=[before[i-1] for i in target.image_order]
         new["imgUrls"]=after
     elif kind=="brand":
         exact(old,("brandId","brandName"))
@@ -421,11 +448,10 @@ def attribute_plan(broker,cookies,target,pid,detail):
                 raise ProductDenied(INCOMPLETE)
             before={"enabled":old["preorderEnable"]=="Yes","days":number(old["preorderDays"]) if old["preorderDays"] not in ("",None) else None}
             same((old["preorderEnable"],str(old["preorderDays"])),(detail.get("preorderEnable"),str(detail.get("preorderDays"))))
-            # Lazada whitelist limits are store-specific; use only the observed disable contract.
-            if target.enabled:
-                raise ProductDenied("Aktivasi preorder Lazada memerlukan daftar hari yang disetujui toko; belum terverifikasi.")
-            after={"enabled":False,"days":None}
-            new.update(preorderEnable="No",preorderDays="")
+            # The exact EasyBoss UI sends Yes and a string day count; Lazada
+            # remains the authority for store-specific whitelist eligibility.
+            after={"enabled":target.enabled,"days":target.days if target.enabled else None}
+            new.update(preorderEnable="Yes" if target.enabled else "No",preorderDays=str(target.days) if target.enabled else "")
     else:
         dimkeys=("packageLength","packageWidth","packageHeight")
         value=numeric_attribute(target.weight_kg,3 if platform=="shopee" else 2,positive=True) if kind=="weight" else [numeric_attribute(v,2,positive=True) for v in target.dimensions_cm]
@@ -575,7 +601,7 @@ def digest(data):
 def intent_payload(actor, target, pid, sku, plans, ciphertext):
     return {"type":"product_write","actor":actor,"store":target.store_id,"platform":target.platform,
             "product":target.product_id,"platform_item":pid,"sku":sku,
-            "plan":digest([(p["kind"],p["before"],p["after"],p.get("old") if "metadata" in p else None,p.get("metadata")) for p in plans]),
+            "plan":digest([(p["kind"],p["before"],p["after"],p.get("old") if "metadata" in p else None,p.get("new") if "metadata" in p else None,p.get("metadata")) for p in plans]),
             "session":sha256(ciphertext.encode()).hexdigest()}
 
 def confirm_intent(broker, actor, target, pid, sku, plans, ciphertext):
@@ -656,7 +682,7 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
         if kind=="title" or kind in ATTRIBUTE_BATCH:
             detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
             fresh=(title_plan if kind=="title" else attribute_plan)(broker,cookies,target,pid,detail)
-            if fresh["before"]!=before or fresh["old"]!=plan["old"] or fresh["metadata"]!=plan["metadata"]:
+            if fresh["before"]!=before or fresh["old"]!=plan["old"] or fresh["new"]!=plan["new"] or fresh["metadata"]!=plan["metadata"]:
                 raise ProductDenied("Nama atau identitas batch berubah; ulangi pratinjau.")
             old,new=fresh["old"],fresh["new"]
         else:
@@ -716,8 +742,9 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
     aid=target.account_id if db.get(EasyBossAccount,target.account_id) else None
     title_edit=isinstance(target,TitleChange)
     attribute_edit=isinstance(target,AttributeChange)
-    general_edit=title_edit or attribute_edit
-    operation="product_"+target.attribute if attribute_edit else "product_title" if title_edit else "product_price_stock" if write else "product_detail"
+    photo_upload=isinstance(target,PhotoUpload)
+    general_edit=title_edit or attribute_edit or photo_upload
+    operation="product_photo_upload" if photo_upload else "product_"+target.attribute if attribute_edit else "product_title" if title_edit else "product_price_stock" if write else "product_detail"
     outcome="denied"
     try:
         access(db,actor,target,write)
@@ -746,6 +773,13 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
             pid=str(row["platformItemId"])
             keyword=str(row.get("itemTitle") or row.get("title") or target.title or target.keyword)
             detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
+            if photo_upload:
+                from seller.product_media import upload
+                if access(db,actor,target,True)!=(context,ciphertext):
+                    raise ProductDenied("Sesi berubah; tidak ada unggahan.")
+                image=upload(broker,cookies,target)
+                outcome="ok"
+                return {"image_url":image,"product_changed":False}
             snapshot={} if general_edit else current_snapshot(broker,cookies,target,row,pid,detail)
             if snapshot and target.platform=="shopee" and "modelList" in detail:
                 row["stock"]=sum(v["stock"] for v in snapshot.values())
@@ -755,6 +789,9 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
                     sku_row["stock"]=value["stock"]
             if target.platform=="tiktok":
                 detail["brandOptions"]=brand_choices
+            if target.include_logistics:
+                from seller.product_logistics import options
+                detail["logisticsOptions"]=options(broker,cookies,target,detail)
             result={"product":row,"detail":detail,"detail_level":"platform_detail","sku_available":bool(snapshot)}
             if write:
                 if attribute_edit:
