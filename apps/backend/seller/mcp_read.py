@@ -185,7 +185,7 @@ def xhr(broker,cookies,key,arguments,shop_ids=(), *, dashboard_detail=False):
         raise BrokerError("EasyBoss menolak query")
     return output(key,result,a,[c["value"] for c in cookies],dashboard_detail=dashboard_detail)
 
-def request_json(broker,cookies,method,path,data):
+def request_json(broker,cookies,method,path,data,*,files=None):
     """Internal transport; callers must resolve an exact binding before calling."""
     jar=broker._jar(cookies)
     if data is not None:
@@ -194,7 +194,7 @@ def request_json(broker,cookies,method,path,data):
     stop=time.monotonic()+DEADLINE
     try:
         with httpx.Client(cookies=jar,transport=broker._transport,trust_env=False,follow_redirects=False,timeout=20) as client:
-            with client.stream(method,ORIGIN+path,data=data,headers={
+            with client.stream(method,ORIGIN+path,data=data,files=files,headers={
                 "Accept":"application/json","X-Requested-With":"XMLHttpRequest","User-Agent":"Mozilla/5.0"}) as res:
                 if res.status_code in (401,403):
                     raise SessionExpired("Sesi kedaluwarsa")

@@ -118,3 +118,15 @@ it('selects one variant explicitly for SKU edits',async()=>{
  await screen.findByRole('button',{name:'Konfirmasi atribut baru'})
  expect(calls[0]).toMatchObject({attribute:'sku_code',platform_sku_id:'SKU',text:'NEW',dry_run:true})
 })
+
+it('edits the gallery including replacing and adding a CDN photo',async()=>{
+ render(<ProductAttributeActions account={account} product={product} detail={{imageUrls:['https://cf.shopee.co.id/file/a']}} platform="shopee" status="onsale" refresh={()=>{}}/>)
+ fireEvent.click(screen.getByText('Edit atribut produk'))
+ fireEvent.change(screen.getByLabelText('Atribut'),{target:{value:'gallery'}})
+ fireEvent.change(screen.getByLabelText('Mode foto'),{target:{value:'edit'}})
+ fireEvent.change(screen.getByLabelText('URL foto tambahan'),{target:{value:'https://cf.shopee.co.id/file/b'}})
+ fireEvent.click(screen.getByRole('button',{name:'Tambahkan foto'}))
+ fireEvent.click(screen.getByRole('button',{name:'Pratinjau atribut'}))
+ await screen.findByRole('button',{name:'Konfirmasi atribut baru'})
+ expect(calls[0]).toMatchObject({attribute:'gallery',image_urls:['https://cf.shopee.co.id/file/a','https://cf.shopee.co.id/file/b'],dry_run:true})
+})

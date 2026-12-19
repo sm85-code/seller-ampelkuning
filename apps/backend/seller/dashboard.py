@@ -12,7 +12,7 @@ from seller.mcp_read import run_account, account_status
 from seller.mcp_catalog import Platform
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
-from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, ProductDenied, execute_product
+from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, PhotoUpload, ProductDenied, execute_product
 
 router = APIRouter(prefix="/api")
 
@@ -269,4 +269,8 @@ def update_product_title(payload: TitleChange, request: Request, user: User = De
 
 @router.post("/dashboard/product-actions/attribute")
 def update_product_attribute(payload: AttributeChange, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
+    return product_action(request,user,db,payload,True)
+
+@router.post("/dashboard/product-actions/photo-upload")
+def upload_product_photo(payload: PhotoUpload, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
     return product_action(request,user,db,payload,True)

@@ -120,7 +120,7 @@ imageUrls imgUrls images imageUrl picUrl colorThumbnail video videoInfo productV
 weight dimension packageWeight packageWeightUnit packageDimensionUnit packageLength packageWidth packageHeight
 attributeList attributeId attributeName attributeValueList attributeValues valueId valueName customValue valueUnit
 productAttributes categoryList localDisplayName parentId id isLeaf brand brandId brandName
-logisticList logisticId logisticName enabled isFree estimatedShippingFee sizeId deliveryServices
+logisticList logisticId logisticName enabled isFree estimatedShippingFee sizeId deliveryServices deliveryServiceId deliveryOptionName deliveryOptionIds
 preOrder isPreOrder daysToShip preorderEnable preorderDays preOrderType wholesaleList condition
 sizeChart sizeChartId sizeChartInfo sizeChartObj sizeChartType itemDangerous
 modelList modelId modelSku modelStatus tierIndexList stockInfo currentStock normalStock reservedStock sellerStock
