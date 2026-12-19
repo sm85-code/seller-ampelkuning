@@ -305,7 +305,13 @@ def attribute_plan(broker,cookies,target,pid,detail):
         before=old["notes"]
         if not isinstance(before,str) or safe_value(before,secrets,65536)!=before or not isinstance(old["imgUrls"],list) or any(not media_url(u,secrets) for u in old["imgUrls"]):
             raise ProductDenied(INCOMPLETE)
-        same(before,detail.get("notes" if platform=="lazada" else "description"))
+        displayed=detail.get("notes" if platform=="lazada" else "description")
+        # Lazada detail rewrites its own CDN image URLs to WebP; batch uses the
+        # original JPG. Only normalize this exact observed image-src suffix,
+        # not arbitrary content, other hosts, or URLs elsewhere in the text.
+        if platform=="lazada" and isinstance(displayed,str):
+            displayed=re.sub(r'(<img\s+src="https://[a-z0-9-]+\.slatic\.net/p/[a-f0-9]+\.jpg)_webp(")',r'\1\2',displayed)
+        same(before,displayed)
         text=target.text
         if not text or not text.strip() or safe_value(text,secrets,16000)!=text or any(ord(c)<32 and c not in "\n\r\t" for c in text):
             raise ProductDenied("Deskripsi baru tidak valid.")

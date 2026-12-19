@@ -165,3 +165,15 @@ def test_lazada_representative_id_guard(monkeypatch):
     old,detail,args=case("lazada","notes")
     with pytest.raises(p.ProductDenied):
         plan(monkeypatch,"lazada","notes",{**old,"platformSkuId":None},detail,args)
+
+def test_lazada_description_cdn_webp_normalization(monkeypatch):
+    old,detail,args=case("lazada","notes")
+    url="https://id-live-01.slatic.net/p/0123abcd.jpg"
+    old["notes"]='<p><img src="'+url+'"></p>'
+    detail["notes"]=old["notes"].replace(".jpg",".jpg_webp")
+    v=plan(monkeypatch,"lazada","notes",old,detail,args)
+    assert v["before"]["attribute"]==old["notes"]
+    assert v["new"]["notes"].startswith(old["notes"])
+    for bad in (detail["notes"].replace("slatic.net","example.invalid"),detail["notes"]+" changed","<p>different</p>"):
+        with pytest.raises(p.ProductDenied):
+            plan(monkeypatch,"lazada","notes",old,{"notes":bad},args)
