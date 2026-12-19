@@ -22,6 +22,7 @@ from seller.mcp_oauth import expired
 from seller.mcp_read import safe_value, run_account, invalidate_rejected_read_session
 from seller.models import EasyBossAccount, Session, StaffScope, User, OrderWriteIntent
 from seller.policy import may_read_account, may_write_account
+from seller.store_operations import require_tiktok_active
 
 ID_PATTERN = r"^[A-Za-z0-9_-]+$"
 ORDER_SEARCH = "/api/order/package/searchOrderPackageList"
@@ -221,6 +222,7 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
             broker._identity(context, cookies, "cookie")
             tab = "waitProcess" if action == "arrange" else "all"
             row, info, pid = exact_order(xhr(broker, cookies, "search", target.order_id, tab=tab), target)
+            require_tiktok_active(broker,cookies,info.get("platform"),target.store_id)
             details = preview(row, info, pid, target, cookies)
             if action == "options" and details["supported_methods"]:
                 try:
@@ -266,6 +268,7 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                     claimed = True
                     if check_access(db, actor_id, target, True) != (context, ciphertext):
                         raise Denied("Sesi berubah")
+                    require_tiktok_active(broker,cookies,info.get("platform"),target.store_id)
                     outcome = "unknown"
                     sent = True
                     if save is not None:

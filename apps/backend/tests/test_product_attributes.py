@@ -39,7 +39,7 @@ def case(platform,kind):
     if kind=="weight":old["weight"]="1"
     return old,{**DIMS,"packageDimensionUnit":"metric","packageWeightUnit":"KILOGRAM","packageWeight":"1"},args
 
-CASES=list(p.ATTRIBUTE_METADATA)
+CASES=[pair for pair in p.ATTRIBUTE_METADATA if pair[1] not in ("sku_code","gallery","brand")]
 
 def fake_item(old,**kw):
     return {"shopId":"A","platformItemId":"PLATFORM","shopName":"Toko","site":"ID","picUrl":IMAGE,"oldValue":old,**kw}

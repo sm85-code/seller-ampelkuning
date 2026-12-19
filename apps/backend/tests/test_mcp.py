@@ -83,6 +83,12 @@ def mcp_env(db,monkeypatch):
             return httpx.Response(200,content=b"not-json",headers={"content-type":"application/json"})
         if mode["error"]=="failed":
             return httpx.Response(200,json={"result":False,"password":"synthetic-A"})
+        if path=="/api/platform/tiktok/item/item/searchBrandList":
+            assert parse_qs(req.content.decode())=={"shopId":[a]}
+            if mode.get("inactive_store"):
+                from seller.store_operations import INACTIVE
+                return httpx.Response(200,json={"result":"fail","reason":INACTIVE})
+            return httpx.Response(200,json={"result":"success","brandList":[{"brandId":"0","brandName":"No Brand","authorizedStatus":"AUTHORIZED","brandStatus":"AVAILABLE"}]})
         if path==CATALOG["stores"].path:
             return httpx.Response(200,json={"result":"success","shopList":[{"shopId":a,"shopName":"Store "+a,"password":"hidden","accessToken":"hidden","status":"sid=synthetic-"+a}],"total":1})
         if path=="/api/order/package/arrangeOpOrderPackages":

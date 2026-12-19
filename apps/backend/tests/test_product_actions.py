@@ -28,7 +28,7 @@ def product_mock(dashboard,monkeypatch):
     monkeypatch.setattr(p.time,"sleep",lambda seconds: None)
     def handler(req):
         path=req.url.path
-        if "/item/" not in path:
+        if "/item/" not in path or path.endswith("searchBrandList"):
             return old_transport.handle_request(req)
         assert req.method=="POST" and req.headers["X-Requested-With"]=="XMLHttpRequest"
         assert req.headers["content-type"]=="application/x-www-form-urlencoded"

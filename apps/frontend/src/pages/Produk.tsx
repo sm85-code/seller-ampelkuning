@@ -6,6 +6,7 @@ import {columns} from '../i18n'
 import {formatChange} from '../format'
 import {useOnline,notify,ConfirmDialog} from '../ui/Feedback'
 import {Sheet} from '../ui/Sheet'
+import {ProductPhoto} from '../ui/ProductPhoto'
 export function ProductActions({account,product,platform,status,refresh}:{account:Account;product:Row;platform:string;status:string;refresh:()=>void}){
  const [price,setPrice]=useState(''),[stock,setStock]=useState(''),[sku,setSku]=useState(''),[preview,setPreview]=useState<Row|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('')
  const pending=useRef(false)
@@ -62,7 +63,7 @@ export function ProductTitleActions({account,product,platform,status,refresh}:{a
  </div></details>
 }
 
-const attributeLabels:Record<string,string>={notes:'Deskripsi',weight:'Berat paket (kg)',dims:'Dimensi paket (cm)',parent_sku:'SKU induk',cod:'COD',preorder:'Preorder'}
+const attributeLabels:Record<string,string>={notes:'Deskripsi',weight:'Berat paket (kg)',dims:'Dimensi paket (cm)',parent_sku:'SKU induk',cod:'COD',preorder:'Preorder',sku_code:'Kode SKU varian',gallery:'Urutan foto galeri',brand:'Merek'}
 function attributeText(v:unknown):string{
  if(typeof v==='boolean')return v?'Aktif':'Nonaktif'
  if(Array.isArray(v))return v.map(attributeText).join(' × ')
@@ -71,15 +72,20 @@ function attributeText(v:unknown):string{
 }
 export function ProductAttributeActions({account,product,detail,platform,status,refresh}:{account:Account;product:Row;detail:Row;platform:string;status:string;refresh:()=>void}){
  const [kind,setKind]=useState('notes'),[text,setText]=useState(''),[mode,setMode]=useState('append'),[weight,setWeight]=useState(''),[dims,setDims]=useState(['','','']),[enabled,setEnabled]=useState(false),[days,setDays]=useState(''),[all,setAll]=useState(false)
+ const [skuId,setSkuId]=useState(''),[brandId,setBrandId]=useState(''),[imageOrder,setImageOrder]=useState<number[]>([])
  const [preview,setPreview]=useState<Row|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const pending=useRef(false),online=useOnline()
  if(!account.write_enabled||!account.permissions.products?.includes('write')||status!=='onsale')return null
- const options=['notes','weight','dims',...(platform==='shopee'?['parent_sku','preorder']:platform==='tiktok'?['cod']:['preorder'])]
+ const skus=Array.isArray(product.skus)?product.skus as Row[]:[]
+ const brands=Array.isArray(detail.brandOptions)?detail.brandOptions as Row[]:[]
+ const images=(platform==='shopee'?detail.imageUrls:detail.imgUrls)
+ const gallery=Array.isArray(images)?images.filter((s):s is string=>typeof s==='string'&&s.startsWith('https://')):[]
+ const options=['notes','weight','dims',...(platform==='shopee'?['parent_sku','preorder','sku_code','gallery']:platform==='tiktok'?['cod','sku_code','gallery','brand']:['preorder'])]
  const allNeeded=platform==='lazada'&&['weight','dims'].includes(kind)
  const validNumber=(v:string,places:number)=>new RegExp('^\\d{1,5}(?:\\.\\d{1,'+places+'})?$').test(v)&&Number(v)>0&&Number(v)<=10000
- const valid=(kind==='notes'?!!text.trim()&&text.length<=16000:kind==='parent_sku'?text.trim()===text&&text.length<=100:kind==='weight'?validNumber(weight,platform==='shopee'?3:2):kind==='dims'?dims.every(v=>validNumber(v,2)):kind==='preorder'&&enabled?/^[0-9]+$/.test(days)&&Number(days)>=1&&Number(days)<=30:true)&&(!allNeeded||all)
+ const valid=(kind==='notes'?!!text.trim()&&text.length<=16000:kind==='parent_sku'?text.trim()===text&&text.length<=100:kind==='sku_code'?!!skuId&&text.trim()===text&&text.length<=100:kind==='gallery'?imageOrder.length>1&&imageOrder.some((x,i)=>x!==i+1):kind==='brand'?!!brandId&&brands.some(b=>String(b.brandId)===brandId):kind==='weight'?validNumber(weight,platform==='shopee'?3:2):kind==='dims'?dims.every(v=>validNumber(v,2)):kind==='preorder'&&enabled?/^[0-9]+$/.test(days)&&Number(days)>=1&&Number(days)<=30:true)&&(!allNeeded||all)
  const reset=()=>{setPreview(null);setError('')}
- const target={account_id:account.id,store_id:String(product.shopId),product_id:String(product.itemId),platform,status,title:String(product.itemTitle??product.title??''),attribute:kind,...(kind==='notes'?{text,description_mode:mode}:kind==='parent_sku'?{text}:kind==='weight'?{weight_kg:weight}:kind==='dims'?{dimensions_cm:dims}:kind==='cod'?{enabled}:{enabled,...(enabled?{days:Number(days)}:{})}),...(allNeeded?{all_variants:all}:{})}
+ const target={account_id:account.id,store_id:String(product.shopId),product_id:String(product.itemId),platform,status,title:String(product.itemTitle??product.title??''),attribute:kind,...(kind==='notes'?{text,description_mode:mode}:kind==='parent_sku'?{text}:kind==='sku_code'?{text,platform_sku_id:skuId}:kind==='gallery'?{image_order:imageOrder}:kind==='brand'?{brand_id:brandId}:kind==='weight'?{weight_kg:weight}:kind==='dims'?{dimensions_cm:dims}:kind==='cod'?{enabled}:{enabled,...(enabled?{days:Number(days)}:{})}),...(allNeeded?{all_variants:all}:{})}
  async function submit(real:boolean){
   if(pending.current||!online||!valid)return
   if(real&&(typeof preview?.intent_token!=='string'||!window.confirm('Simpan perubahan atribut nyata di marketplace?')))return
@@ -90,12 +96,15 @@ export function ProductAttributeActions({account,product,detail,platform,status,
    else{setPreview(null);notify(result.applied===true?'Atribut produk terverifikasi.':'Belum ada perubahan terverifikasi. Periksa hasil sebelum mengulang.',result.applied!==true);if(result.applied===true)refresh()}
   }catch(e){setError(err(e));setPreview(null)}finally{pending.current=false;setBusy(false)}
  }
- const changeKind=(v:string)=>{setKind(v);setText(v==='parent_sku'?String(detail.itemSku??''):'');setWeight('');setDims(['','','']);setEnabled(false);setDays('');setAll(false);reset()}
+ const changeKind=(v:string)=>{setKind(v);setText(v==='parent_sku'?String(detail.itemSku??''):'');setWeight('');setDims(['','','']);setEnabled(false);setDays('');setAll(false);setSkuId('');setBrandId('');setImageOrder(gallery.map((_,i)=>i+1));reset()}
  const changes=Array.isArray(preview?.changes)?preview.changes as Row[]:[]
  return <details className="data-section product-attribute-edit"><summary>Edit atribut produk</summary><div className="data-section-body">
  <label>Atribut<select value={kind} disabled={busy} onChange={e=>changeKind(e.target.value)}>{options.map(k=><option key={k} value={k}>{attributeLabels[k]}</option>)}</select></label>
  {kind==='notes'&&<><label>Mode deskripsi<select value={mode} disabled={busy} onChange={e=>{setMode(e.target.value);reset()}}><option value="append">Tambahkan teks (pertahankan deskripsi lama)</option><option value="replace">Ganti deskripsi dengan teks baru</option></select></label><p className="muted">{mode==='replace'?'Teks baru menggantikan isi deskripsi termasuk format dan gambar yang tertanam. Foto galeri tidak diubah.':'Teks ditambahkan di akhir; isi lama dipertahankan.'}</p><label>Teks deskripsi<textarea value={text} maxLength={16000} disabled={busy} onChange={e=>{setText(e.target.value);reset()}}/></label></>}
  {kind==='parent_sku'&&<label>SKU induk baru<input value={text} maxLength={100} disabled={busy} onChange={e=>{setText(e.target.value);reset()}}/></label>}
+ {kind==='sku_code'&&<><label>Varian<select value={skuId} disabled={busy} onChange={e=>{setSkuId(e.target.value);setText(String(skus.find(s=>String(s.platformSkuId)===e.target.value)?.outerSkuId??''));reset()}}><option value="">Pilih varian</option>{skus.map(s=><option key={String(s.platformSkuId)} value={String(s.platformSkuId)}>{String(s.skuSubName??s.outerSkuId??s.platformSkuId)}</option>)}</select></label><label>Kode SKU baru<input value={text} maxLength={100} disabled={busy} onChange={e=>{setText(e.target.value);reset()}}/></label></>}
+ {kind==='gallery'&&<><p className="muted">Pindahkan foto yang sudah ada. Foto pertama menjadi foto utama. Tidak menghapus atau mengunggah foto.</p><div className="variant-list">{imageOrder.map((id,i)=><div className="variant-row" key={id}><ProductPhoto src={gallery[id-1]} title={'Foto '+id}/><div><strong>{i===0?'Foto utama':'Foto '+(i+1)}</strong><div className="actions"><button className="quiet" aria-label={'Naikkan foto '+(i+1)} disabled={busy||i===0} onClick={()=>{setImageOrder(v=>v.map((x,j)=>j===i?v[i-1]:j===i-1?v[i]:x));reset()}}>↑</button><button className="quiet" aria-label={'Turunkan foto '+(i+1)} disabled={busy||i===imageOrder.length-1} onClick={()=>{setImageOrder(v=>v.map((x,j)=>j===i?v[i+1]:j===i+1?v[i]:x));reset()}}>↓</button></div></div></div>)}</div></>}
+ {kind==='brand'&&<label>Merek yang diotorisasi<select value={brandId} disabled={busy} onChange={e=>{setBrandId(e.target.value);reset()}}><option value="">Pilih merek</option>{brands.map(b=><option key={String(b.brandId)} value={String(b.brandId)}>{String(b.brandName)}</option>)}</select></label>}
  {kind==='weight'&&<label>Berat baru (kg)<input inputMode="decimal" value={weight} disabled={busy} onChange={e=>{setWeight(e.target.value.replace(',','.'));reset()}}/></label>}
  {kind==='dims'&&<div className="product-metrics">{['Panjang','Lebar','Tinggi'].map((label,i)=><label key={label}>{label} (cm)<input inputMode="decimal" value={dims[i]} disabled={busy} onChange={e=>{setDims(d=>d.map((v,j)=>j===i?e.target.value.replace(',','.'):v));reset()}}/></label>)}</div>}
  {(kind==='cod'||kind==='preorder')&&<label>Status<select value={String(enabled)} disabled={busy} onChange={e=>{setEnabled(e.target.value==='true');reset()}}><option value="false">Nonaktif</option>{(kind!=='preorder'||platform!=='lazada')&&<option value="true">Aktif</option>}</select></label>}
@@ -104,6 +113,6 @@ export function ProductAttributeActions({account,product,detail,platform,status,
  {allNeeded&&<label className="select-order"><input type="checkbox" checked={all} disabled={busy} onChange={e=>{setAll(e.target.checked);reset()}}/> Terapkan ke seluruh varian Lazada; nilai setiap SKU ditampilkan pada pratinjau.</label>}
  <Alert message={error}/>
  <button className="quiet" disabled={busy||!online||!valid} onClick={()=>void submit(false)}>Pratinjau atribut</button>
- {preview&&<Sheet title="Konfirmasi atribut produk" busy={busy} onClose={()=>setPreview(null)}><p>{attributeLabels[kind]}</p>{changes.map((c,i)=><div key={i} className="price-preview"><strong>Sebelum</strong><pre className="attribute-preview">{attributeText((c.before as Row)?.attribute)}</pre><strong>Sesudah</strong><pre className="attribute-preview">{attributeText((c.after as Row)?.attribute)}</pre></div>)}<button className="primary" disabled={busy||!online||typeof preview.intent_token!=='string'} onClick={()=>void submit(true)}>Konfirmasi atribut baru</button></Sheet>}
+ {preview&&<Sheet title="Konfirmasi atribut produk" busy={busy} onClose={()=>setPreview(null)}><p>{attributeLabels[kind]}</p>{changes.map((c,i)=><div key={i} className="price-preview"><strong>Sebelum</strong>{kind==='gallery'&&Array.isArray((c.before as Row)?.attribute)?<div className="gallery-preview">{((c.before as Row).attribute as string[]).map((src,i)=><ProductPhoto key={i} src={src} title={'Foto '+(i+1)}/>)}</div>:<pre className="attribute-preview">{attributeText((c.before as Row)?.attribute)}</pre>}<strong>Sesudah</strong>{kind==='gallery'&&Array.isArray((c.after as Row)?.attribute)?<div className="gallery-preview">{((c.after as Row).attribute as string[]).map((src,i)=><ProductPhoto key={i} src={src} title={'Foto '+(i+1)}/>)}</div>:<pre className="attribute-preview">{attributeText((c.after as Row)?.attribute)}</pre>}</div>)}<button className="primary" disabled={busy||!online||typeof preview.intent_token!=='string'} onClick={()=>void submit(true)}>Konfirmasi atribut baru</button></Sheet>}
  </div></details>
 }

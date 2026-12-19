@@ -115,7 +115,7 @@ def enrich_product(item,raw,secrets):
 DETAIL_FIELDS=set("""
 platformItemId productId shopId categoryId cid itemName productName title description descriptionEn
 descriptionType notes shortNotes shortDescriptionEn nameEn itemSku packageContent packageContentsEn
-itemStatus productStatus platformStatus status hasModel currency site createTime updateTime
+itemStatus productStatus platformStatus status hasModel salePropType currency site createTime updateTime
 imageUrls imgUrls images imageUrl picUrl colorThumbnail video videoInfo productVideo videoId fileUrl
 weight dimension packageWeight packageWeightUnit packageDimensionUnit packageLength packageWidth packageHeight
 attributeList attributeId attributeName attributeValueList attributeValues valueId valueName customValue valueUnit

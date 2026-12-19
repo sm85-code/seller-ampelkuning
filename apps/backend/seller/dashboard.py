@@ -105,8 +105,12 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
             try:
                 data = read(db,request,user,account_id,"home","stores",{"platform":platform},record_audit=False)
                 item["store_count"] = data["total"]
-                if allowed is None and data.get("complete") and all(r.get("status") is not None for r in data["stores"]):
-                    item["active_store_count"] = sum(str(r["status"]).lower() in ("normal","active","enabled","true","1") for r in data["stores"])
+                if allowed is None and data.get("complete"):
+                    if platform == "tiktok":
+                        if all(r.get("operational_status") in ("active","inactive") for r in data["stores"]):
+                            item["active_store_count"] = sum(r["operational_status"]=="active" for r in data["stores"])
+                    elif all(r.get("status") is not None for r in data["stores"]):
+                        item["active_store_count"] = sum(str(r["status"]).lower() in ("normal","active","enabled","true","1") for r in data["stores"])
             except HTTPException:
                 item["error"] = error
                 partial = True
