@@ -18,7 +18,8 @@ describe('Seller Studio mobile UI',()=>{
   render(<OrderCard row={{platform:'shopee',platformOrderSn:'ABC',shopId:'123',orderAmount:125000,order_status:'to_process',gmtLastDelivery:Date.now()+3600000}}/>)
   expect(screen.getByText('Perlu diproses')).toHaveClass('status-to_process')
   expect(screen.getByText('Rp125.000')).toBeInTheDocument()
-  expect(screen.getByText('ID toko')).toBeInTheDocument()
+  expect(screen.getByText('Nama toko belum tersedia')).toBeInTheDocument()
+  expect(screen.getByText('ID toko: 123')).toBeInTheDocument()
   expect(screen.getByText('Batas kirim < 24 jam')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button',{name:'Salin nomor pesanan ABC'}))
   await waitFor(()=>expect(writeText).toHaveBeenCalledWith('ABC'))
@@ -41,4 +42,17 @@ describe('Seller Studio mobile UI',()=>{
   fireEvent.keyDown(document,{key:'Escape'})
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
  })
+})
+
+it('shows genuine product images, item variants and distinct Lazada phases',()=>{
+ const r={platform:'lazada',platformOrderSn:'ORDER',shopName:'Toko Asli',logisticsNo:'TRACK',order_status:'to_ship',order_phase:'packed',gmtPrintWaybill:null,items:[{opOrderItemId:'I',title:'Produk A',skuSubName:'Merah',quantity:'2',picUrl:'https://example.invalid/product.jpg'}]}
+ render(<OrderCard row={r}/>)
+ expect(screen.getByText('Dikemas')).toBeInTheDocument()
+ expect(screen.getByText('Toko Asli')).toBeInTheDocument()
+ expect(screen.getByText('Produk A')).toBeInTheDocument()
+ expect(screen.getByText('Varian: Merah')).toBeInTheDocument()
+ expect(screen.getByRole('img',{name:'Produk A'})).toHaveAttribute('src','https://example.invalid/product.jpg')
+ expect(screen.getByRole('button',{name:'Salin nomor resi TRACK'})).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Perbesar foto Produk A'}))
+ expect(screen.getByRole('dialog',{name:'Foto produk'})).toBeInTheDocument()
 })
