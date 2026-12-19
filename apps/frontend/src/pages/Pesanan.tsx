@@ -5,9 +5,11 @@ import {Records,Detail,Metrics,display,Skeleton} from '../ui/Records'
 import {columns} from '../i18n'
 import {useOnline,notify,ConfirmDialog} from '../ui/Feedback'
 import {Sheet} from '../ui/Sheet'
+import {LabelPdf,labelTarget} from '../ui/LabelPdf'
 export function ShippingActions({account,order,refresh,autoOpen=false}:{account:Account;order:Row;refresh:()=>void;autoOpen?:boolean}){
  const [preview,setPreview]=useState<Row|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('')
  const [method,setMethod]=useState('platform_default'),[slot,setSlot]=useState(''),[slug,setSlug]=useState(''),[branchId,setBranchId]=useState(''),[tracking,setTracking]=useState('')
+ const [labelOpen,setLabelOpen]=useState(false)
  const pending=useRef(false)
  const online=useOnline()
  const canWrite=account.write_enabled&&account.permissions.orders?.includes('write')
@@ -27,18 +29,13 @@ export function ShippingActions({account,order,refresh,autoOpen=false}:{account:
     await api<Row>('/dashboard/order-actions/arrange','POST',{...selection,dry_run:false,confirm:true,intent_token:dry.intent_token})
     setMessage('Pesanan berhasil diproses. Muat ulang untuk memeriksa status.');notify('Pesanan berhasil diproses.');setPreview(null);refresh()
    }
-   if(action==='label'){
-    const result=await api<Row>('/dashboard/order-actions/label','POST',target)
-    const bytes=Uint8Array.from(atob(String(result.pdf_base64)),c=>c.charCodeAt(0))
-    const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}))
-    const link=document.createElement('a');link.href=url;link.download='resi-'+target.order_id+'.pdf';link.click()
-    setTimeout(()=>URL.revokeObjectURL(url),1000)
-   }
+   if(action==='label')setLabelOpen(true)
   }catch(e){setError(err(e));notify(err(e),true);if(action==='arrange'&&sent)setPreview(null)}finally{pending.current=false;setBusy(false)}
  }
  useEffect(()=>{if(autoOpen)void run('options')},[])
  return <div className="shipping-actions"><Alert message={preview?'':error}/>{message&&<p role="status">{message}</p>}
  {!account.write_enabled?<p className="notice">Mode tulis belum diaktifkan Super Admin.</p>:!canWrite?<p className="notice">Anda tidak memiliki izin tulis pesanan.</p>:null}
+ {order.labelAvailable===true&&<button className="primary" disabled={busy||!online} onClick={()=>setLabelOpen(true)}>Cetak PDF resi</button>}
  <button className="quiet" disabled={busy||!online} onClick={()=>void run('options')}>{canWrite&&(!order.order_status||order.order_status==='to_process'||order.order_status==='unknown')?'Proses & Atur Pengiriman':'Periksa pengiriman / resi'}</button>
  {preview&&<Sheet title="Pratinjau pengiriman" busy={busy} onClose={()=>setPreview(null)}>
  <Alert message={error}/><p>Nomor: {target.order_id}</p><p>Kurir: {display(preview.courier)}</p><p>Metode: {display(preview.collection_method)}</p>
@@ -51,5 +48,6 @@ export function ShippingActions({account,order,refresh,autoOpen=false}:{account:
  <div className="actions">{canWrite&&Array.isArray(preview.supported_methods)&&preview.supported_methods.includes(method)&&<button className="primary" disabled={busy||!online||(method==='pickUp'&&Array.isArray(preview.pickup_slots)&&preview.pickup_slots.length>0&&!slot)||(method==='dropOff'&&((Array.isArray(preview.dropoff_slugs)&&preview.dropoff_slugs.length>0&&!slug)||(Array.isArray(preview.dropoff_branch_ids)&&preview.dropoff_branch_ids.length>0&&!branchId)))} onClick={()=>{if(window.confirm('Proses pesanan nyata ini dengan metode dan pilihan yang ditampilkan?'))void run('arrange')}}>Konfirmasi proses</button>}
  {preview.label_available===true&&<button className="quiet" disabled={busy} onClick={()=>void run('label')}>Cetak Resi</button>}
  </div></Sheet>}
+ {labelOpen&&<LabelPdf targets={[labelTarget(account.id,order)]} onClose={()=>setLabelOpen(false)}/>}
  </div>
 }

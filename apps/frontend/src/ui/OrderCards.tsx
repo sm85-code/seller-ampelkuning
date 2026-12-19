@@ -5,11 +5,11 @@ import {ProductPhoto} from './ProductPhoto'
 import {DataFields,DataSection,rowArray,rowObject,shopName} from './CommerceDetails'
 import {notify} from './Feedback'
 
-export function OrderSummary({rows}:{rows:Row[]}){
- const count=(status:string)=>rows.filter(r=>r.order_status===status).length
+export function OrderSummary({rows,counts}:{rows:Row[];counts?:Record<string,number|null>}){
+ const count=(status:string)=>counts?counts[status]??'—':rows.filter(r=>r.order_status===status).length
  const amounts=rows.map(r=>r.currency&&r.currency!=='IDR'?NaN:typeof r.orderAmount==='number'||typeof r.orderAmount==='string'&&/^-?\d+(\.\d+)?$/.test(r.orderAmount)?Number(r.orderAmount):NaN)
  const known=amounts.filter(Number.isFinite)
- return <section className="order-summary" aria-label="Ringkasan pesanan halaman ini"><div className="summary-heading"><strong>Ringkasan pesanan</strong><small>Halaman ini · {rows.length} pesanan</small></div><div className="order-stats">{[['Perlu diproses',count('to_process'),'warn'],['Menunggu kirim',count('to_ship'),'info'],['Sedang dikirim',count('shipping'),'success']].map(([label,n,tone])=><div key={label} className={'order-stat '+tone}><small>{label}</small><strong>{n}</strong></div>)}</div><div className="summary-total"><span>Total nilai pesanan{known.length!==rows.length?' (data tersedia)':''}</span><strong>{known.length?formatRupiah(known.reduce((a,b)=>a+b,0)):'—'}</strong></div></section>
+ return <section className="order-summary" aria-label="Ringkasan pesanan"><div className="summary-heading"><strong>Ringkasan pesanan</strong><small>{counts?"Semua halaman · platform & toko":"Halaman ini · "+rows.length+" pesanan"}</small></div><div className="order-stats">{[['Perlu diproses',count('to_process'),'warn'],['Menunggu kirim',count('to_ship'),'info'],['Sedang dikirim',count('shipping'),'success']].map(([label,n,tone])=><div key={label} className={'order-stat '+tone}><small>{label}</small><strong>{n}</strong></div>)}</div><div className="summary-total"><span>Nilai pesanan halaman ini{known.length!==rows.length?' (data tersedia)':''}</span><strong>{known.length?formatRupiah(known.reduce((a,b)=>a+b,0)):'—'}</strong></div></section>
 }
 
 function deadline(value:unknown){
@@ -31,19 +31,20 @@ export function Marketplace({platform}:{platform:unknown}){
 }
 function Items({row,detail=false}:{row:Row;detail?:boolean}){
  const items=rowArray(row.items)
- return <section className="order-items"><small>Produk</small>{items.length?items.map((item,i)=><div className="order-item" key={String(item.opOrderItemId??i)}><ProductPhoto key={String(item.picUrl)} src={item.picUrl} title={String(item.title??'Produk')}/><div><strong>{display(item.title)}</strong><small>Varian: {display(item.skuSubName)}</small><span>Jumlah: {display(item.quantity??item.itemQuantity)}</span>{detail&&<DataFields row={item} keys={['platformOuterSkuId','platformSkuId','originalPrice','discountedPrice','weight','warehouseName','trackingCode']} currency={row.currency}/>}</div></div>):<p className="muted">Rincian produk tidak tersedia{row.itemQuantity!=null?' · Jumlah '+display(row.itemQuantity):''}</p>}</section>
+ return <section className="order-items">{items.length?items.map((item,i)=><div className="order-item" key={String(item.opOrderItemId??i)}><ProductPhoto key={String(item.picUrl)} src={item.picUrl} title={String(item.title??'Produk')}/><div><strong>{display(item.title)}</strong><small>Varian: {display(item.skuSubName)}</small><span>Jumlah: {display(item.quantity??item.itemQuantity)}</span>{detail&&<DataFields row={item} keys={['platformOuterSkuId','platformSkuId','originalPrice','discountedPrice','weight','warehouseName','trackingCode']} currency={row.currency}/>}</div></div>):<p className="muted">Rincian produk tidak tersedia{row.itemQuantity!=null?' · Jumlah '+display(row.itemQuantity):''}</p>}</section>
 }
-export function OrderCard({row,action,shipping,detail=false}:{row:Row;action?:ReactNode;shipping?:ReactNode;detail?:boolean}){
+export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;action?:ReactNode;shipping?:ReactNode;selection?:ReactNode;detail?:boolean}){
  const state=phase(row),tracking=row.logisticsNo||row.trackingNo
  const urgency=['to_process','to_ship','packed','ready_to_ship','awaiting_collection','to_process_easyboss'].includes(state)?deadline(row.gmtLastDelivery):''
  return <article className={'order-card '+(detail?'order-card-detail':'')}>
+ {selection&&<div className="order-selection">{selection}</div>}
  <header className="order-identities"><div><CopyNumber value={row.platformOrderSn} label="Nomor pesanan"/><div className="order-meta"><Marketplace platform={row.platform}/><small>{display(row.buyerDisplay)}</small></div></div><div><CopyNumber value={tracking} label="Nomor resi"/><small>{display(row.logisticsCompany??row.shippingMethod)}</small></div></header>
  <Items row={row} detail={detail}/>
- <div className="order-status-line"><small>Status</small><span className={'status-badge status-'+state}>{orderStatus(row)}</span>{row.gmtPrintWaybill?<small>Resi dicetak {formatWib(row.gmtPrintWaybill)}</small>:row.gmtPrintWaybill===null?<small>Belum tercatat cetak resi di EasyBoss</small>:null}
+ <div className="order-status-line"><span className={'status-badge status-'+state}>{orderStatus(row)}</span>{row.gmtPrintWaybill?<small>Resi dicetak {formatWib(row.gmtPrintWaybill)}</small>:row.gmtPrintWaybill===null?<small>Resi belum tercatat dicetak</small>:null}
  {state==='packed'&&<small>Belum dikonfirmasi siap dikirim di Lazada.</small>}</div>
  <dl className="order-dates order-facts"><div><dt>Tanggal pesanan</dt><dd>{formatWib(row.gmtOrderStart)}</dd></div><div className={urgency?'deadline':''}><dt>Batas kirim</dt><dd>{formatWib(row.gmtLastDelivery)}{urgency&&<small>{urgency}</small>}</dd></div><div><dt>Metode pembayaran</dt><dd>{String(row.isCod)==='1'?'COD':display(row.paymentMethod)}</dd></div><div><dt>Kota tujuan</dt><dd>{display(row.city)}</dd></div></dl>
- <div className="order-money"><div><small>Toko</small><strong>{shopName(row)}</strong>{shopName(row)==='Nama toko belum tersedia'&&row.shopId!=null&&<small>ID toko: {display(row.shopId)}</small>}</div><div><small>Nilai pesanan</small><strong>{formatField('orderAmount',row.orderAmount,row.currency)}</strong></div></div>
- <div className="order-note"><small>Catatan untuk Penjual</small><p>{display(row.buyerMessage||null)}</p></div>
+ <div className="order-money"><div><small>Toko</small><strong>{shopName(row)}</strong>{shopName(row)==='Nama toko belum tersedia'&&row.shopId!=null&&<small>ID toko: {display(row.shopId)}</small>}</div><div><small>Nilai pesanan</small><strong>{formatField('orderAmount',row.orderAmount,row.currency)}</strong>{row.platform==='shopee'&&row.shopeeNetIncome!=null&&<div className="net-income"><small>Pendapatan bersih{row.shopeeIncomeSettled===true?'':' (belum final)'}</small><strong>{formatRupiah(row.shopeeNetIncome)}</strong></div>}</div></div>
+ {(detail||String(row.buyerMessage??"").trim())&&<div className="order-note"><small>Catatan pembeli</small><p>{display(row.buyerMessage||null)}</p></div>}
  {(action||shipping)&&<footer className="order-footer">{shipping}{action}</footer>}
  </article>
 }

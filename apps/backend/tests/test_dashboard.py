@@ -130,3 +130,11 @@ def test_admin_controls(env):
     staff=s.post("/api/staff",json={"full_name":"Staff","email":"staff@example.invalid","password":"synthetic-only-123","easyboss_account_ids":[aid],"permissions":{"home":["read"]}}).json()["id"]
     assert s.delete("/api/staff/"+staff).status_code==200
     assert s.patch("/api/admin/users/"+staff,json={"active":True}).status_code==409
+
+def test_order_counts_scope(dashboard):
+    _,session=dashboard
+    assert get(session("admin"),"order-counts",tab="waitProcess").json()=={"count":103,"tab":"waitProcess"}
+    assert get(session("staff"),"order-counts",tab="waitShip").json()=={"count":4,"tab":"waitShip"}
+    assert get(session("staff"),"order-counts",store_id="OTHER").status_code==403
+    assert get(session("admin"),"order-counts",tab="invalid").status_code==403
+    assert get(session("admin"),"order-counts",platform="tiktok").status_code==503
