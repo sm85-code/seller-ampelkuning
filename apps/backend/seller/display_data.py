@@ -58,7 +58,9 @@ def order_phase(item):
 
 def enrich_order(item,raw,secrets,*,detail=False,recipient=False):
     info=raw["orderInfo"]
+    from seller.order_actions import label_allowed
     item["order_phase"]=order_phase(item)
+    item["labelAvailable"]=bool(label_allowed(raw,info))
     item["buyerDisplay"]=masked_name(info.get("buyerUsername"),secrets)
     address=raw.get("consigneeInfo")
     if isinstance(address,dict):
@@ -73,6 +75,21 @@ def enrich_order(item,raw,secrets,*,detail=False,recipient=False):
         for line in item["items"]:
             line["picUrl"]=media_url(line.get("picUrl") or line.get("picUrlThumb"),secrets)
             line.pop("picUrlThumb",None)
+    # Shopee income is reported by EasyBoss, not calculated from order gross.
+    # Require matching order/package/income amounts for an unsplit IDR order.
+    if info.get("platform")=="shopee" and info.get("currency")=="IDR" and raw.get("isSplit")==0:
+        amounts=raw.get("orderPackageAmountDetail")
+        if isinstance(amounts,dict) and isinstance(amounts.get("incomeDetail"),dict):
+            from decimal import Decimal, InvalidOperation
+            sources=[safe_value(info.get("escrowAmount"),secrets),safe_value(amounts.get("escrowAmount"),secrets),
+                     safe_value(amounts["incomeDetail"].get("escrowAmount"),secrets)]
+            try:
+                values=[Decimal(str(v)) for v in sources]
+                if all(v.is_finite() and v>=0 for v in values) and len(set(values))==1:
+                    item["shopeeNetIncome"]=str(values[0])
+                    item["shopeeIncomeSettled"]=bool(info.get("gmtSettlement"))
+            except InvalidOperation:
+                pass
     if detail:
         amounts=raw.get("orderPackageAmountDetail")
         if isinstance(amounts,dict):

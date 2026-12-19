@@ -40,6 +40,10 @@ class Orders(Page):
     platform: Literal["","shopee","tiktok","lazada"] = ""
     tab: Literal["waitProcess","waitShip","submitPlatform","waitReceiverConfirm","finished","closed","all"] = "all"
 
+class OrderCounts(Args):
+    platform: Platform = "shopee"
+    tab: Literal["waitProcess","waitShip","submitPlatform","waitReceiverConfirm","finished","closed","all"] = "all"
+
 class OrderDetail(Args):
     order_number: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
 
@@ -72,6 +76,7 @@ class Binding:
 CATALOG = {
     "stores":Binding("POST","/api/auth/shop/getShopList",Stores,"stores","Daftar toko per platform"),
     "orders":Binding("POST","/api/order/package/searchOrderPackageList",Orders,"orders","Daftar pesanan per tab"),
+    "order_counts":Binding("POST","/api/order/package/getShopAndOrderCountMap",OrderCounts,"orders","Jumlah pesanan per toko dan tab"),
     "order_detail":Binding("POST","/api/order/package/searchOrderPackageList",OrderDetail,"orders","Cari nomor pesanan persis"),
     "products_shopee":Binding("POST","/api/platform/shopee/item/item/searchItemList",Products,"products","Daftar produk Shopee"),
     "products_tiktok":Binding("POST","/api/platform/tiktok/item/item/searchItemList",Products,"products","Daftar produk TikTok"),
@@ -108,6 +113,8 @@ def payload(key,a,shop_ids=()):
     if key=="orders":
         return {"pageSize":a.page_size,"page":a.page,"appPackageTab":a.tab,"platform":a.platform,
                 "sortField":"gmtOrderStart","sortType":"desc"}
+    if key=="order_counts":
+        return {"appPackageTab":a.tab,"platform":a.platform,"isShopGroup":0}
     if key=="order_detail":
         return {"pageSize":5,"page":1,"appPackageTab":"all","platformOrderSns":a.order_number}
     if key.startswith("products_"):

@@ -94,6 +94,10 @@ def mcp_env(db,monkeypatch):
         if path=="/api/order/waybill/getPackageIdAndWaybillPdfBase64Map":
             assert parse_qs(req.content.decode())=={"opOrderPackageIds[0]":[a],"type":["requestPrintWaybill"]}
             return httpx.Response(200,json={"result":"success","opPackageIdAndWaybillPdfDataBase64Map":{a:base64.b64encode(b"%PDF-1.4\n").decode()}})
+        if path==CATALOG["order_counts"].path:
+            return httpx.Response(200,json={"result":"success","shopAndCountMap":[
+                {"shopId":a,"platform":"shopee","orderCount":4},
+                {"shopId":"OTHER","platform":"shopee","orderCount":99}]})
         if path==CATALOG["orders"].path:
             if mode.get("gate"):
                 mode["entered"].set()

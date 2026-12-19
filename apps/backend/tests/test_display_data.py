@@ -99,3 +99,32 @@ def test_label_eligibility():
  assert label_allowed({"isSplit":0,"platformPackageStatus":"packed"},la)
  assert not label_allowed({"isSplit":0,"platformPackageStatus":"pending"},la)
  assert not label_allowed({"isSplit":1,"platformPackageStatus":"packed"},la)
+
+def test_order_counts_schema():
+    from seller.mcp_read import output
+    from seller.mcp_catalog import resolve, payload
+    from seller.easyboss import BrokerError
+    _,args=resolve("order_counts",{"platform":"shopee","tab":"waitShip"})
+    assert payload("order_counts",args)=={"platform":"shopee","appPackageTab":"waitShip","isShopGroup":0}
+    good={"shopId":123,"platform":"shopee","orderCount":7}
+    assert output("order_counts",{"shopAndCountMap":[good]},args,[])["stores"]==[dict(good,shopId="123")]
+    for bad in ({**good,"orderCount":-1},{**good,"orderCount":"7"},{**good,"shopId":None},{**good,"platform":"tiktok"}):
+        with pytest.raises(BrokerError):output("order_counts",{"shopAndCountMap":[bad]},args,[])
+    with pytest.raises(BrokerError):output("order_counts",{"shopAndCountMap":[good,good]},args,[])
+
+@pytest.mark.parametrize("currency,split,platform,amounts,expected",[
+ ("IDR",0,"shopee",("15.00","15","15"),"15.00"),
+ ("IDR",0,"shopee",("15","12","15"),None),
+ ("IDR",0,"shopee",("NaN","15","15"),None),
+ ("IDR",0,"shopee",("bad","15","15"),None),
+ ("IDR",0,"tiktok",("15","15","15"),None),
+ ("USD",0,"shopee",("15","15","15"),None),
+ ("IDR",1,"shopee",("15","15","15"),None),
+])
+def test_shopee_net_income(currency,split,platform,amounts,expected):
+    item={"order_status":"shipping","platform":platform}
+    raw={"isSplit":split,"orderInfo":{"platform":platform,"currency":currency,"escrowAmount":amounts[0],"gmtSettlement":"2026-12-19"},
+         "orderPackageAmountDetail":{"escrowAmount":amounts[1],"incomeDetail":{"escrowAmount":amounts[2]}}}
+    enrich_order(item,raw,[])
+    assert item.get("shopeeNetIncome")==expected
+    assert ("shopeeIncomeSettled" in item)==(expected is not None)

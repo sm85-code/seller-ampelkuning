@@ -56,3 +56,11 @@ it('shows genuine product images, item variants and distinct Lazada phases',()=>
  fireEvent.click(screen.getByRole('button',{name:'Perbesar foto Produk A'}))
  expect(screen.getByRole('dialog',{name:'Foto produk'})).toBeInTheDocument()
 })
+
+it('distinguishes full scoped counts from page-only amount and hides empty notes',()=>{
+ render(<><OrderSummary rows={[{order_status:'to_process',orderAmount:'1000'}]} counts={{to_process:43,to_ship:17,shipping:208}}/><OrderCard row={{platformOrderSn:'ONE',platform:'shopee',shopName:'Store',buyerMessage:''}}/></>)
+ expect(screen.getByText('43')).toBeInTheDocument();expect(screen.getByText('17')).toBeInTheDocument();expect(screen.getByText('208')).toBeInTheDocument()
+ expect(screen.getByText('Semua halaman · platform & toko')).toBeInTheDocument()
+ expect(screen.getByText('Nilai pesanan halaman ini')).toBeInTheDocument()
+ expect(screen.queryByText('Catatan pembeli')).not.toBeInTheDocument()
+})

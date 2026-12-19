@@ -48,7 +48,7 @@ def read(db, request, user, aid, menu, key, args, store_id=None, *, record_audit
         db.expire_all()
         allowed = scope_for(db, user, aid, menu, store_id)
         if allowed is not None and key != "status":
-            field = "stores" if key == "stores" else "products" if key.startswith("products_") else "orders"
+            field = "stores" if key in ("stores","order_counts") else "products" if key.startswith("products_") else "orders"
             result[field] = [r for r in result[field] if r.get("shopId") is not None and str(r["shopId"]) in allowed]
             # Never return counts, completeness or next-page hints derived from other stores.
             result = {field: result[field], "total": None, "complete": False,
@@ -141,6 +141,14 @@ def orders(request: Request, account_id: str, platform: str = "", tab: str = "al
            user: User = Depends(current), db: DB = Depends(db_dep)):
     return read(db, request, user, account_id, "orders", "orders",
                 {"platform": platform, "tab": tab, "page": page, "page_size": page_size}, store_id)
+
+@router.get("/dashboard/order-counts")
+def order_counts(request: Request, account_id: str, platform: Platform = "shopee", tab: str = "all",
+                 store_id: str | None = None, user: User = Depends(current), db: DB = Depends(db_dep)):
+    data = read(db, request, user, account_id, "orders", "order_counts",
+                {"platform": platform, "tab": tab}, store_id)
+    return {"count": sum(row["orderCount"] for row in data["stores"]), "tab": tab}
+
 
 @router.get("/dashboard/orders/{order_id}")
 def order_detail(request: Request, account_id: str, order_id: str, store_id: str | None = None,

@@ -123,6 +123,17 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
         stores=[project(r,STORE_FIELDS,secrets) for r in rows(result,"shopList")]
         total=safe_value(result.get("total"),secrets)
         return {"stores":stores,"total":total,"complete":type(total) is int and total==len(stores)}
+    if key=="order_counts":
+        counts=[]
+        seen=set()
+        for row in rows(result,"shopAndCountMap"):
+            item=string_ids(project(row,("shopId","platform","orderCount"),secrets),("shopId",))
+            if (not item.get("shopId") or item["shopId"] in seen or item.get("platform")!=a.platform
+                    or type(item.get("orderCount")) is not int or item["orderCount"]<0):
+                raise BrokerError("Skema jumlah pesanan berubah")
+            seen.add(item["shopId"])
+            counts.append(item)
+        return {"stores":counts,"total":len(counts),"complete":True}
     if key in ("orders","order_detail"):
         data=[]
         for r in rows(result,"packageList"):
