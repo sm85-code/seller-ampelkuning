@@ -19,7 +19,7 @@ IMG=b"\x89PNG\r\n\x1a\n"+b"synthetic"
 def shopee():
     old={"logistics":{"8003":{"logisticId":8003,"logisticName":"Reguler","enabled":True,"isFree":False,"sizeId":0},
                       "8005":{"logisticId":8005,"logisticName":"Kargo","enabled":False,"isFree":False,"sizeId":0}}}
-    detail={"itemName":"Product","weight":1,"categoryId":"101175","logisticList":list(old["logistics"].values())}
+    detail={"itemName":"Product","weight":1,"categoryId":"101175","logisticList":[{**v,"logisticId":str(v["logisticId"]),"sizeId":str(v["sizeId"])} for v in old["logistics"].values()]}
     item={"shopId":"A","platformItemId":"PLATFORM","title":"Product","site":"ID","weight":"1.000","cid":"101175","shopName":"Toko","isCb":"0","salePropType":"multiple","picUrl":A}
     choices={"result":"success","shopLogisticOptionsList":[{"shopId":"A","logisticOptions":[{"value":k,"label":v["logisticName"],"feeType":"SIZE_INPUT","isEnableEditShippingFee":False} for k,v in old["logistics"].items()]}]}
     return old,detail,item,choices

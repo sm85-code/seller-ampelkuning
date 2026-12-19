@@ -77,7 +77,7 @@ def plan(broker,cookies,target,detail,item,old):
         for ident,o in entries.items():
             require(isinstance(o,dict) and set(o) in (set(fields),set(fields)|{"estimatedShippingFee"}))
             require(str(o["logisticId"])==ident and str(live[ident].get("logisticId"))==ident and o["sizeId"]==0)
-            require(type(o["enabled"]) is bool and type(o["isFree"]) is bool and all(o[k]==live[ident].get(k) for k in ("enabled","isFree","sizeId")))
+            require(type(o["enabled"]) is bool and type(o["isFree"]) is bool and all(o[k]==live[ident].get(k) for k in ("enabled","isFree")) and str(o["sizeId"])==str(live[ident].get("sizeId")))
             before[ident]={"enabled":o["enabled"],"free_shipping":o["isFree"]}
             enabled=ident in selected
             n={"logisticId":ident,"logisticName":available[ident]["name"],"enabled":enabled,"isFree":o["isFree"] if enabled else False,"sizeId":0}
