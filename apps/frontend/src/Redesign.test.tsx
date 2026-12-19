@@ -64,3 +64,16 @@ it('distinguishes full scoped counts from page-only amount and hides empty notes
  expect(screen.getByText('Nilai pesanan halaman ini')).toBeInTheDocument()
  expect(screen.queryByText('Catatan pembeli')).not.toBeInTheDocument()
 })
+
+it('hides shipping actions, print warning and zero green income on cancelled orders',()=>{
+ render(<OrderCard row={{platform:'shopee',platformOrderSn:'CANCEL',order_status:'cancelled',order_phase:'cancelled',gmtPrintWaybill:null,shopeeNetIncome:'0',orderAmount:10000}} shipping={<button>Cetak resi</button>} action={<button>Rincian</button>}/>)
+ expect(screen.queryByRole('button',{name:'Cetak resi'})).not.toBeInTheDocument()
+ expect(screen.queryByText('Resi belum tercatat dicetak')).not.toBeInTheDocument()
+ expect(screen.queryByText(/Pendapatan bersih/)).not.toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'Rincian'})).toBeInTheDocument()
+})
+
+it('uses the fullscreen dialog mode for long mobile detail',()=>{
+ render(<Sheet title="Detail produk" fullscreen onClose={()=>{}}><p>Data</p></Sheet>)
+ expect(screen.getByRole('dialog',{name:'Detail produk'})).toHaveClass('sheet-fullscreen')
+})

@@ -12,7 +12,7 @@ from seller.mcp_read import run_account, account_status
 from seller.mcp_catalog import Platform
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
-from seller.product_actions import ProductTarget, PriceStock, ProductDenied, execute_product
+from seller.product_actions import ProductTarget, PriceStock, TitleChange, ProductDenied, execute_product
 
 router = APIRouter(prefix="/api")
 
@@ -257,4 +257,8 @@ def full_product_detail(payload: ProductTarget, request: Request, user: User = D
 
 @router.post("/dashboard/product-actions/price-stock")
 def update_product(payload: PriceStock, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
+    return product_action(request,user,db,payload,True)
+
+@router.post("/dashboard/product-actions/title")
+def update_product_title(payload: TitleChange, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
     return product_action(request,user,db,payload,True)

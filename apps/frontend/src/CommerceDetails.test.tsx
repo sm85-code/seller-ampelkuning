@@ -15,3 +15,15 @@ it('uses EasyBoss UTC+8 for space-separated timestamps',()=>{
  expect(formatWib('2026-12-19 07:10:45')).toBe('19 Des 2026, 06:10 WIB')
  expect(formatWib('2026-12-22 00:59:59')).toBe('21 Des 2026, 23:59 WIB')
 })
+
+it('renders product variations, a readable category path and concise logistics with explicit units',()=>{
+ render(<ProductDetail canWrite={false} product={{title:'Produk B',platform:'shopee',shopName:'Toko A',brandName:'Merek A',breadcrumb:'A>B>C',skus:[{itemSkuId:'A',skuSubName:'Merah',outerSkuId:'RED',salePrice:15000,stock:3}]}} detail={{weight:'1.000',dimension:{packageLength:12,packageWidth:10,packageHeight:9},logisticList:[{logisticId:8003,logisticName:'Reguler',enabled:true},{logisticId:1,logisticName:'Kargo',enabled:false}],preOrder:{isPreOrder:false,daysToShip:2}}}/>)
+ expect(screen.getByText('Merah')).toBeInTheDocument()
+ expect(screen.getByText('SKU: RED')).toBeInTheDocument()
+ expect(screen.getByLabelText('Kategori produk')).toHaveTextContent('ABC')
+ fireEvent.click(screen.getByText('Berat, dimensi & pengiriman'))
+ expect(screen.getByText('1 kg')).toBeInTheDocument()
+ expect(screen.getByText('12 × 10 × 9 cm')).toBeInTheDocument()
+ expect(screen.getAllByText('Reguler').length).toBeGreaterThan(0)
+ expect(screen.getByText('Nonaktif')).toBeInTheDocument()
+})

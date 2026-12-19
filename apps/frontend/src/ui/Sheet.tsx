@@ -5,7 +5,7 @@ const stack: HTMLElement[]=[]
 let previousOverflow=''
 let rootWasInert=false
 const focusable='button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]'
-export function Sheet({title,onClose,children,wide=false,busy=false}:{title:string;onClose:()=>void;children:ReactNode;wide?:boolean;busy?:boolean}){
+export function Sheet({title,onClose,children,wide=false,busy=false,fullscreen=false}:{title:string;onClose:()=>void;children:ReactNode;wide?:boolean;busy?:boolean;fullscreen?:boolean}){
  const ref=useRef<HTMLDivElement>(null)
  const close=useRef(onClose);close.current=onClose
  const locked=useRef(busy);locked.current=busy
@@ -28,5 +28,5 @@ export function Sheet({title,onClose,children,wide=false,busy=false}:{title:stri
   document.addEventListener('keydown',key)
   return()=>{document.removeEventListener('keydown',key);const index=stack.indexOf(el);if(index>=0)stack.splice(index,1);const top=stack.at(-1);top?.removeAttribute('aria-hidden');top?.removeAttribute('inert');if(!top){document.body.style.overflow=previousOverflow;if(!rootWasInert)document.getElementById('root')?.removeAttribute('inert')} if(previous?.isConnected)previous.focus()}
  },[])
- return createPortal(<div className="sheet-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)onClose()}}><div ref={ref} className={'sheet '+(wide?'sheet-wide':'')} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}><div className="sheet-handle"/><header className="sheet-header"><div><p className="eyebrow">AMPEL KUNING · SELLER</p><h2>{title}</h2></div><button className="quiet sheet-close" disabled={busy} onClick={onClose}>Tutup</button></header><div className="sheet-body">{children}</div></div></div>,document.body)
+ return createPortal(<div className="sheet-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)onClose()}}><div ref={ref} className={'sheet '+(wide?'sheet-wide':'')+(fullscreen?' sheet-fullscreen':'')} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}><div className="sheet-handle"/><header className="sheet-header"><div><p className="eyebrow">AMPEL KUNING · SELLER</p><h2>{title}</h2></div><button className="quiet sheet-close" disabled={busy} onClick={onClose}>Tutup</button></header><div className="sheet-body">{children}</div></div></div>,document.body)
 }
