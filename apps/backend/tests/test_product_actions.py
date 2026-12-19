@@ -593,3 +593,35 @@ def test_title_payload_metadata_only_for_title():
     t=p.TitleChange(**TARGET,new_title="New")
     with pytest.raises(p.ProductDenied):
         p.product_xhr(None,[],t,"build","PLATFORM","title",metadata={"shopName":"Toko","site":"ID"})
+
+def test_title_confirm_rejects_target_and_batch_drift(product_mock,monkeypatch):
+    e,session,state=product_mock;c=session("admin")
+    args={"new_title":"New title"}
+    dry=post(c,"title",**args).json()
+    original=p.search
+    calls=0
+    def changed_target(*a,**kw):
+        nonlocal calls
+        calls+=1
+        row=original(*a,**kw)
+        if calls==3:
+            row["platformItemId"]="OTHER"
+        return row
+    monkeypatch.setattr(p,"search",changed_target)
+    assert post(c,"title",**args,dry_run=False,confirm=True,intent_token=dry["intent_token"]).status_code==403
+    assert not state["saves"]
+    monkeypatch.setattr(p,"search",original)
+    original_plan=p.title_plan
+    calls=0
+    def changed_plan(*a,**kw):
+        nonlocal calls
+        calls+=1
+        plan=original_plan(*a,**kw)
+        if calls==2:
+            plan["metadata"]={"shopName":"Different","site":"ID"}
+        return plan
+    monkeypatch.setattr(p,"title_plan",changed_plan)
+    assert post(c,"title",**args,dry_run=False,confirm=True,intent_token=dry["intent_token"]).status_code==403
+    assert not state["saves"]
+    with DB(e.db) as d:
+        assert d.query(ProductWriteIntent).count()==0
