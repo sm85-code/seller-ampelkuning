@@ -1,7 +1,7 @@
 import {render,screen,fireEvent,waitFor} from '@testing-library/react'
 import {describe,it,expect,vi,beforeEach} from 'vitest'
 import {ProductActions} from './Pages'
-import {ProductTitleActions} from './pages/Produk'
+import {ProductTitleActions,ProductAttributeActions} from './pages/Produk'
 import type {Account} from './api'
 const account:Account={id:'A',account_label:'Uji',state:'active',session_status:'verified',read_enabled:true,write_enabled:true,store_ids:null,permissions:{products:['read','write']}}
 const product={itemId:'ITEM',shopId:'A',title:'Product',skus:[{platformSkuId:'SKU',itemSkuId:'LOCAL',originalPrice:100,stock:8}]}
@@ -65,5 +65,24 @@ it('edits title only after preview and explicit confirmation',async()=>{
  await waitFor(()=>expect(refresh).toHaveBeenCalled())
  expect(calls[0]).toMatchObject({product_id:'ITEM',new_title:'New product name',dry_run:true,confirm:false})
  expect(calls[1]).toMatchObject({product_id:'ITEM',new_title:'New product name',dry_run:false,confirm:true,intent_token:'synthetic-intent'})
+ confirm.mockRestore()
+})
+
+it('previews attributes with identical payload and explicit confirmation',async()=>{
+ const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+ const refresh=vi.fn()
+ render(<ProductAttributeActions account={account} product={product} detail={{}} platform="lazada" status="onsale" refresh={refresh}/>)
+ fireEvent.click(screen.getByText('Edit atribut produk'))
+ fireEvent.change(screen.getByLabelText('Atribut'),{target:{value:'weight'}})
+ fireEvent.change(screen.getByLabelText('Berat baru (kg)'),{target:{value:'2.5'}})
+ expect(screen.getByRole('button',{name:'Pratinjau atribut'})).toBeDisabled()
+ fireEvent.click(screen.getByRole('checkbox'))
+ fireEvent.click(screen.getByRole('button',{name:'Pratinjau atribut'}))
+ const button=await screen.findByRole('button',{name:'Konfirmasi atribut baru'})
+ fireEvent.click(button);expect(calls).toHaveLength(1)
+ fireEvent.click(button)
+ await waitFor(()=>expect(refresh).toHaveBeenCalled())
+ expect(calls[0]).toMatchObject({attribute:'weight',weight_kg:'2.5',all_variants:true,dry_run:true,confirm:false})
+ expect(calls[1]).toMatchObject({attribute:'weight',weight_kg:'2.5',all_variants:true,dry_run:false,confirm:true,intent_token:'synthetic-intent'})
  confirm.mockRestore()
 })

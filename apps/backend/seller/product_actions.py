@@ -6,6 +6,8 @@ import json
 import re
 import time
 from types import SimpleNamespace
+from typing import Literal
+from html import escape
 from pydantic import Field
 from sqlalchemy.exc import IntegrityError, OperationalError
 from seller.auth import audit
@@ -45,6 +47,29 @@ class TitleChange(ProductTarget):
     confirm: bool = False
     intent_token: str | None = Field(None, max_length=4096)
 
+
+class AttributeChange(ProductTarget):
+    attribute: Literal["notes","weight","dims","parent_sku","cod","preorder"]
+    text: str | None = Field(None,max_length=16000)
+    description_mode: Literal["append","replace"] = "replace"
+    weight_kg: str | None = Field(None,pattern=r"^\d{1,5}(?:\.\d{1,3})?$")
+    dimensions_cm: list[str] | None = Field(None,min_length=3,max_length=3)
+    enabled: bool | None = None
+    days: int | None = Field(None,ge=1,le=30)
+    all_variants: bool = False
+    dry_run: bool = True
+    confirm: bool = False
+    intent_token: str | None = Field(None,max_length=4096)
+
+ATTRIBUTE_BATCH = {"notes":"notes","weight":"weight","dims":"packageSize","parent_sku":"itemNum","cod":"cod","preorder":"isPreSale"}
+# Observed UI save request fields; no arbitrary endpoint or body is accepted.
+ATTRIBUTE_METADATA = {
+    ("shopee","notes"):("shopName","site"), ("tiktok","notes"):("shopName","site"), ("lazada","notes"):("shopName","site"),
+    ("shopee","weight"):("shopName","site"), ("tiktok","weight"):("shopName",), ("lazada","weight"):("shopName","showAll"),
+    ("shopee","dims"):("shopName","site"), ("tiktok","dims"):("shopName",), ("lazada","dims"):("shopName","showAll"),
+    ("shopee","parent_sku"):("shopName","site","picUrl"), ("tiktok","cod"):("shopName","site"),
+    ("shopee","preorder"):("shopName","site","showAll"), ("lazada","preorder"):("shopName",),
+}
 
 def access(db, actor, target, write):
     u = db.get(User, actor, populate_existing=True)
@@ -174,11 +199,12 @@ def product_xhr(broker, cookies, target, action, pid, kind=None, old=None, new=N
         if action == "save":
             item.update(oldValue=json.dumps(old, ensure_ascii=False, separators=(",",":"), allow_nan=False),
                         newValue=json.dumps(new, ensure_ascii=False, separators=(",",":"), allow_nan=False))
-        data = {"batchType":kind, "itemList":[item]}
+        data = {"batchType":ATTRIBUTE_BATCH.get(kind,kind), "itemList":[item]}
         if metadata is not None:
-            if action!="save" or kind!="title":
+            expected=("shopName","site") if kind=="title" else ATTRIBUTE_METADATA.get((target.platform,kind))
+            if action!="save" or expected is None or set(metadata)!=set(expected):
                 raise ProductDenied(INCOMPLETE)
-            item.update(shopName=metadata["shopName"],site=metadata["site"])
+            item.update(metadata)
             data["_notDialog"]=True
     pause(target.platform)
     return request_json(broker,cookies,method,path,data)
@@ -218,6 +244,179 @@ def title_plan(broker,cookies,target,pid,detail):
         raise ProductDenied(INCOMPLETE)
     new={**old,"title":new_name}
     return {"kind":"title","before":{"title":name},"after":{"title":new_name},"old":old,"new":new,"metadata":meta}
+
+
+def numeric_attribute(value,places=3,*,positive=False):
+    try:
+        if type(value) not in (str,int,float) or not re.fullmatch(r"\d{1,5}(?:\.\d{1,6})?",str(value)):
+            raise ValueError()
+        n=Decimal(str(value))
+        if n>10000 or (positive and n<=0) or n!=n.quantize(Decimal(10)**-places):
+            raise ValueError()
+        return format(n.normalize(),"f")
+    except (InvalidOperation,ValueError):
+        raise ProductDenied("Berat/dimensi tidak valid atau satuannya tidak didukung.") from None
+
+def attribute_plan(broker,cookies,target,pid,detail):
+    from seller.mcp_read import safe_value
+    from seller.display_data import media_url
+    kind=target.attribute
+    platform=target.platform
+    fields=ATTRIBUTE_METADATA.get((platform,kind))
+    if fields is None:
+        raise ProductDenied("Edit atribut ini belum didukung untuk marketplace tersebut.")
+    provided={k for k in ("text","weight_kg","dimensions_cm","enabled","days") if getattr(target,k) is not None}
+    required={"notes":{"text"},"parent_sku":{"text"},"weight":{"weight_kg"},"dims":{"dimensions_cm"},"cod":{"enabled"},
+              "preorder":{"enabled","days"} if target.enabled else {"enabled"}}[kind]
+    if provided!=required or (platform=="lazada" and kind in ("weight","dims"))!=target.all_variants:
+        raise ProductDenied("Isi hanya atribut yang dipilih; Lazada berat/dimensi memerlukan persetujuan seluruh varian.")
+    secrets=[c["value"] for c in cookies]
+    result=product_xhr(broker,cookies,target,"build",pid,kind)
+    if result.get("result")!="success":
+        raise ProductDenied("EasyBoss menolak persiapan edit atribut.")
+    items=object_rows(result.get("itemList"))
+    if len(items)!=1 or str(items[0].get("shopId"))!=target.store_id or str(items[0].get("platformItemId"))!=pid:
+        raise ProductDenied(INCOMPLETE)
+    item=items[0]
+    old=item.get("oldValue")
+    if not isinstance(old,dict):
+        raise ProductDenied(INCOMPLETE)
+    meta={k:(False if k=="showAll" else media_url(item.get(k),secrets) if k=="picUrl" else safe_value(item.get(k),secrets)) for k in fields}
+    if any(k!="showAll" and (not isinstance(v,str) or not v.strip()) for k,v in meta.items()):
+        raise ProductDenied(INCOMPLETE)
+    new=deepcopy(old)
+    def exact(obj,keys):
+        if not isinstance(obj,dict) or set(obj)!=set(keys):
+            raise ProductDenied(INCOMPLETE)
+    def same(a,b):
+        if a!=b:
+            raise ProductDenied("Detail dan batch atribut berbeda; muat ulang.")
+    def rep_sku():
+        if not valid_id(old.get("platformSkuId")) or not isinstance(old.get("skuItemNum"),str):
+            raise ProductDenied(INCOMPLETE)
+        same(safe_value(old["skuItemNum"],secrets),old["skuItemNum"])
+    def norm_map(obj,keys,places=2):
+        return {k:numeric_attribute(obj.get(k),places) for k in keys}
+    if kind=="notes":
+        exact(old,("notes","imgUrls","descriptionType","isSupportRichTextDesc") if platform=="shopee" else ("notes","imgUrls","skuItemNum","platformSkuId") if platform=="lazada" else ("notes","imgUrls"))
+        if platform=="lazada":rep_sku()
+        if platform=="shopee" and (old["descriptionType"]!="normal" or old["isSupportRichTextDesc"] is not False):
+            raise ProductDenied("Deskripsi kaya Shopee memerlukan editor khusus; tidak ada perubahan.")
+        before=old["notes"]
+        if not isinstance(before,str) or safe_value(before,secrets,65536)!=before or not isinstance(old["imgUrls"],list) or any(not media_url(u,secrets) for u in old["imgUrls"]):
+            raise ProductDenied(INCOMPLETE)
+        displayed=detail.get("notes" if platform=="lazada" else "description")
+        # Lazada detail rewrites its own CDN image URLs to WebP; batch uses the
+        # original JPG. Only normalize this exact observed image-src suffix,
+        # not arbitrary content, other hosts, or URLs elsewhere in the text.
+        if platform=="lazada" and isinstance(displayed,str):
+            displayed=re.sub(r'(<img\s+src="https://[a-z0-9-]+\.slatic\.net/p/[a-f0-9]+\.jpg)_webp(")',r'\1\2',displayed)
+        same(before,displayed)
+        text=target.text
+        if not text or not text.strip() or safe_value(text,secrets,16000)!=text or any(ord(c)<32 and c not in "\n\r\t" for c in text):
+            raise ProductDenied("Deskripsi baru tidak valid.")
+        content=text if platform=="shopee" else "<p>"+escape(text).replace("\r\n","\n").replace("\n","<br>")+"</p>"
+        after=(before+("\n" if platform=="shopee" else "")+content) if target.description_mode=="append" else content
+        if len(after)>65536:
+            raise ProductDenied("Deskripsi terlalu panjang.")
+        new["notes"]=after
+    elif kind=="parent_sku":
+        exact(old,("itemNum",))
+        before=old["itemNum"]
+        after=target.text
+        if not isinstance(before,str) or safe_value(before,secrets)!=before or after!=after.strip() or len(after)>100 or safe_value(after,secrets)!=after or any(ord(c)<32 for c in after):
+            raise ProductDenied("SKU induk tidak valid.")
+        same(before,detail.get("itemSku"))
+        new["itemNum"]=after
+    elif kind=="cod":
+        exact(old,("isCodOpen",))
+        if str(old["isCodOpen"]) not in ("0","1"):
+            raise ProductDenied(INCOMPLETE)
+        before=str(old["isCodOpen"])=="1"
+        same(str(old["isCodOpen"]),str(detail.get("isCodOpen")))
+        after=target.enabled
+        new["isCodOpen"]="1" if after else "0"
+    elif kind=="preorder":
+        if platform=="shopee":
+            exact(old,("preOrderType","isPreSale","daysToShip"))
+            if old["preOrderType"]!="spu" or type(old["isPreSale"]) is not bool:
+                raise ProductDenied("Preorder per SKU belum didukung.")
+            pre=detail.get("preOrder")
+            if not isinstance(pre,dict):
+                raise ProductDenied(INCOMPLETE)
+            before={"enabled":old["isPreSale"],"days":number(old["daysToShip"])}
+            same(before,{"enabled":pre.get("isPreOrder"),"days":number(pre.get("daysToShip"))})
+            after={"enabled":target.enabled,"days":target.days if target.enabled else 1}
+            new.update(isPreSale=after["enabled"],daysToShip=after["days"])
+        else:
+            exact(old,("platformSkuId","skuItemNum","preorderEnable","preorderDays"))
+            rep_sku()
+            if old["preorderEnable"] not in ("Yes","No"):
+                raise ProductDenied(INCOMPLETE)
+            before={"enabled":old["preorderEnable"]=="Yes","days":number(old["preorderDays"]) if old["preorderDays"] not in ("",None) else None}
+            same((old["preorderEnable"],str(old["preorderDays"])),(detail.get("preorderEnable"),str(detail.get("preorderDays"))))
+            # Lazada whitelist limits are store-specific; use only the observed disable contract.
+            if target.enabled:
+                raise ProductDenied("Aktivasi preorder Lazada memerlukan daftar hari yang disetujui toko; belum terverifikasi.")
+            after={"enabled":False,"days":None}
+            new.update(preorderEnable="No",preorderDays="")
+    else:
+        dimkeys=("packageLength","packageWidth","packageHeight")
+        value=numeric_attribute(target.weight_kg,3 if platform=="shopee" else 2,positive=True) if kind=="weight" else [numeric_attribute(v,2,positive=True) for v in target.dimensions_cm]
+        if platform=="lazada":
+            exact(old,("skus",))
+            entries=object_rows(old["skus"])
+            models=detail.get("skuMap")
+            if not isinstance(models,dict) or len(models)!=len(entries):
+                raise ProductDenied(INCOMPLETE)
+            modelmap={str(v.get("platformSkuId")):v for v in object_rows(list(models.values()))}
+            if len(modelmap)!=len(entries):
+                raise ProductDenied(INCOMPLETE)
+            before={};after={}
+            for o,n in zip(entries,new["skus"]):
+                keys=("weight",) if kind=="weight" else ("length","width","height")
+                exact(o,("skuId","name","itemNum",*keys))
+                sid=str(o["skuId"])
+                if not valid_id(o["skuId"]) or sid in before or sid not in modelmap or not isinstance(o["itemNum"],str):
+                    raise ProductDenied(INCOMPLETE)
+                same(o["itemNum"],modelmap[sid].get("itemNum"))
+                oldvals=[numeric_attribute(o[k],2) for k in keys]
+                same(oldvals,[numeric_attribute(modelmap[sid].get(k),2) for k in (("weight",) if kind=="weight" else dimkeys)])
+                before[sid]=oldvals[0] if kind=="weight" else oldvals
+                after[sid]=value
+                if kind=="weight":n["weight"]=format(Decimal(value),".2f")
+                else:n.update({k:float(v) for k,v in zip(keys,value)})
+            same(set(before),set(modelmap))
+        elif platform=="shopee":
+            if kind=="weight":
+                exact(old,("weight",))
+                before=numeric_attribute(old["weight"])
+                same(before,numeric_attribute(detail.get("weight")))
+                after=value
+                new["weight"]=format(Decimal(value),".3f")
+            else:
+                exact(old,("dimension",));exact(old["dimension"],dimkeys)
+                before=list(norm_map(old["dimension"],dimkeys).values())
+                if not isinstance(detail.get("dimension"),dict):
+                    raise ProductDenied(INCOMPLETE)
+                same(before,list(norm_map(detail["dimension"],dimkeys).values()))
+                after=value
+                new["dimension"]={k:float(v) for k,v in zip(dimkeys,value)}
+        else:
+            exact(old,(*dimkeys,"packageDimensionUnit",*(("weight",) if kind=="weight" else ())))
+            if old["packageDimensionUnit"]!="metric" or detail.get("packageDimensionUnit")!="metric" or detail.get("packageWeightUnit")!="KILOGRAM":
+                raise ProductDenied("Satuan TikTok selain kg/cm belum didukung.")
+            same(norm_map(old,dimkeys),norm_map(detail,dimkeys))
+            if kind=="weight":
+                before=numeric_attribute(old["weight"],2)
+                same(before,numeric_attribute(detail.get("packageWeight"),2))
+                after=value
+                new["weight"]=format(Decimal(value),".2f")
+            else:
+                before=list(norm_map(old,dimkeys).values())
+                after=value
+                new.update({k:v for k,v in zip(dimkeys,value)})
+    return {"kind":kind,"before":{"attribute":before},"after":{"attribute":after},"old":old,"new":new,"metadata":meta}
 
 
 def batch_values(result, target, pid, kind, sku, snapshot, value):
@@ -310,7 +509,7 @@ def digest(data):
 def intent_payload(actor, target, pid, sku, plans, ciphertext):
     return {"type":"product_write","actor":actor,"store":target.store_id,"platform":target.platform,
             "product":target.product_id,"platform_item":pid,"sku":sku,
-            "plan":digest([(p["kind"],p["before"],p["after"],p.get("old") if p["kind"]=="title" else None,p.get("metadata")) for p in plans]),
+            "plan":digest([(p["kind"],p["before"],p["after"],p.get("old") if "metadata" in p else None,p.get("metadata")) for p in plans]),
             "session":sha256(ciphertext.encode()).hexdigest()}
 
 def confirm_intent(broker, actor, target, pid, sku, plans, ciphertext):
@@ -331,9 +530,9 @@ def values(snapshot, kind):
 
 def observed(broker,cookies,target,keyword,pid,kind,before,after):
     try:
-        if kind=="title":
+        if kind=="title" or kind in ATTRIBUTE_BATCH:
             detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
-            current=title_plan(broker,cookies,target,pid,detail)["before"]
+            current=(title_plan if kind=="title" else attribute_plan)(broker,cookies,target,pid,detail)["before"]
         else:
             row=search(broker,cookies,target,keyword)
             if str(row["platformItemId"]) != pid:
@@ -387,9 +586,9 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
         current=search(broker,cookies,target,keyword)
         if str(current["platformItemId"]) != pid:
             raise ProductDenied("Nilai SKU berubah setelah reservasi; tidak ada mutasi.")
-        if kind=="title":
+        if kind=="title" or kind in ATTRIBUTE_BATCH:
             detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
-            fresh=title_plan(broker,cookies,target,pid,detail)
+            fresh=(title_plan if kind=="title" else attribute_plan)(broker,cookies,target,pid,detail)
             if fresh["before"]!=before or fresh["old"]!=plan["old"] or fresh["metadata"]!=plan["metadata"]:
                 raise ProductDenied("Nama atau identitas batch berubah; ulangi pratinjau.")
             old,new=fresh["old"],fresh["new"]
@@ -409,7 +608,7 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
     message="Respons tulis tidak pasti; rekonsiliasi tanpa retry."
     rejected=success=False
     try:
-        response=product_xhr(broker,cookies,target,"save",pid,kind,old,new,**({"metadata":plan["metadata"]} if kind=="title" else {}))
+        response=product_xhr(broker,cookies,target,"save",pid,kind,old,new,**({"metadata":plan["metadata"]} if "metadata" in plan else {}))
         success=strict_success(response)
         rejected=explicit_rejection(response)
         if success or rejected:
@@ -449,12 +648,14 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
     actor=user.id
     aid=target.account_id if db.get(EasyBossAccount,target.account_id) else None
     title_edit=isinstance(target,TitleChange)
-    operation="product_title" if title_edit else "product_price_stock" if write else "product_detail"
+    attribute_edit=isinstance(target,AttributeChange)
+    general_edit=title_edit or attribute_edit
+    operation="product_"+target.attribute if attribute_edit else "product_title" if title_edit else "product_price_stock" if write else "product_detail"
     outcome="denied"
     try:
         access(db,actor,target,write)
         if write:
-            if not title_edit and target.price is None and target.stock is None:
+            if not general_edit and target.price is None and target.stock is None:
                 raise ProductDenied("Isi price atau stock.")
             if target.status != "onsale":
                 raise ProductDenied("Aksi tulis hanya untuk produk aktif.")
@@ -474,7 +675,7 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
             pid=str(row["platformItemId"])
             keyword=str(row.get("itemTitle") or row.get("title") or target.title or target.keyword)
             detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
-            snapshot={} if title_edit else current_snapshot(broker,cookies,target,row,pid,detail)
+            snapshot={} if general_edit else current_snapshot(broker,cookies,target,row,pid,detail)
             if snapshot and target.platform=="shopee" and "modelList" in detail:
                 row["stock"]=sum(v["stock"] for v in snapshot.values())
                 for sku_row in row["skus"]:
@@ -483,7 +684,10 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
                     sku_row["stock"]=value["stock"]
             result={"product":row,"detail":detail,"detail_level":"platform_detail","sku_available":bool(snapshot)}
             if write:
-                if title_edit:
+                if attribute_edit:
+                    sku="attribute"
+                    plans=[attribute_plan(broker,cookies,target,pid,detail)]
+                elif title_edit:
                     sku="title"
                     plans=[title_plan(broker,cookies,target,pid,detail)]
                 else:
@@ -510,7 +714,7 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
                     for plan in plans:
                         # Recheck exact current SKU values before each independent write.
                         current=search(broker,cookies,target,keyword)
-                        if str(current["platformItemId"]) != pid or (not title_edit and values(current_snapshot(broker,cookies,target,current,pid),plan["kind"]) != plan["before"]):
+                        if str(current["platformItemId"]) != pid or (not general_edit and values(current_snapshot(broker,cookies,target,current,pid),plan["kind"]) != plan["before"]):
                             outcomes.append({"kind":plan["kind"],"status":"unknown","message":"Nilai berubah sebelum tulis; ulangi pembacaan."})
                             break
                         item=save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,plan,channel=channel)
