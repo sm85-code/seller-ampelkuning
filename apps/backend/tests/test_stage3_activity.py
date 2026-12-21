@@ -56,20 +56,15 @@ def test_history(dashboard):
 def test_overview(dashboard,monkeypatch):
     env, session = dashboard
     from seller import dashboard as module
-    original=module.run_account
+    from seller.easyboss import BrokerError
     def fake(d,broker,aid,key,args):
-        if env.mode.get("error")=="redirect" and key in ("status","orders"):
-            from seller.easyboss import BrokerError
+        assert key == "_dashboard_overview"
+        if env.mode.get("error")=="redirect":
             raise BrokerError("synthetic")
-        if key=="stores":
-            if args["platform"]=="lazada":
-                from seller.easyboss import BrokerError
-                raise BrokerError("synthetic")
-            return {"stores":[{"shopId":"A","status":"normal"}],"total":1,"complete":True}
-        if key=="orders":
-            assert args["tab"] == "waitProcess" and args["page_size"] == 1
-            return {"orders":[{"shopId":"A"}],"total":2}
-        return original(d,broker,aid,key,args)
+        return {(platform,kind): (None if platform=="lazada" and kind=="stores" else
+                {"stores":[{"shopId":"A","status":"normal","operational_status":"active"}],"total":1,"complete":True}
+                if kind=="stores" else {"orders":[{"shopId":"A"}],"total":2})
+                for platform in ("shopee","tiktok","lazada") for kind in ("stores","orders")}
     monkeypatch.setattr(module,"run_account",fake)
     a,st=session("admin"),session("staff")
     result=get(a,"overview").json()

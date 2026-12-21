@@ -1,5 +1,6 @@
 """Account-bound read executor. Bounded session recovery; no raw response or arbitrary URL."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import math
 import re
@@ -226,7 +227,37 @@ def account_status(db,a):
 def list_accounts(db):
     return [account_status(db,a) for a in db.scalars(select(EasyBossAccount).where(EasyBossAccount.state=="active").order_by(EasyBossAccount.id))]
 
+def _overview_data(broker, cookies):
+    """Fixed, read-only requests with the same already verified account identity.
+
+    Workers never touch the database, session state or credential recovery. A rejected
+    session propagates to the single bounded recovery in run_account.
+    """
+    jobs = [(platform, key) for platform in ("shopee", "tiktok", "lazada")
+            for key in ("stores", "orders")]
+    def probe(job):
+        platform, key = job
+        args = {"platform": platform}
+        if key == "orders":
+            args.update(tab="waitProcess", page=1, page_size=1)
+        try:
+            data = xhr(broker, cookies, key, args)
+            if key == "stores" and platform == "tiktok":
+                from seller.store_operations import enrich_tiktok_stores
+                data = enrich_tiktok_stores(broker, cookies, data)
+            return data
+        except SessionExpired:
+            raise
+        except BrokerError:
+            return None
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return dict(zip(jobs, pool.map(probe, jobs)))
+
 def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=False):
+    if key == "_dashboard_overview":
+        data = _overview_data(broker, cookies)
+        s.verified_at = now()
+        return data
     if key == "status":
         s.verified_at = now()
         return {**account_status(db, a), "session_status": "verified"}
@@ -273,7 +304,7 @@ def invalidate_rejected_read_session(db, account_id, rejected_cookie):
 
 def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_REJECTED, dashboard_detail=False):
     # Validate arguments before contacting EasyBoss or attempting authentication.
-    if key != "status":
+    if key not in ("status", "_dashboard_overview"):
         resolve(key, arguments)
     with broker._locked(account_id):
         a = db.get(EasyBossAccount, account_id, populate_existing=True)

@@ -400,6 +400,7 @@ def me(user: User = Depends(current), db: DB = Depends(db_dep)):
         accounts = accounts.where(EasyBossAccount.owner_id == user.id)
     if user.role == "staff":
         accounts = accounts.join(StaffScope, StaffScope.account_id == EasyBossAccount.id).where(StaffScope.user_id == user.id)
+    from seller.mcp_read import account_status
     result = []
     for a in db.scalars(accounts):
         if user.role == "staff":
@@ -410,7 +411,8 @@ def me(user: User = Depends(current), db: DB = Depends(db_dep)):
         else:
             menus = {m: ([ "read"] if a.read_enabled else []) + (["write"] if a.write_enabled else []) for m in MENUS}
             stores = None
-        result.append({**account_view(a), "permissions": menus, "store_ids": stores})
+        result.append({**account_view(a), "permissions": menus, "store_ids": stores,
+                       "session_status": account_status(db, a)["session_status"]})
     return {**user_view(user), "accounts": result, "menus": sorted({m for a in result for m, actions in a["permissions"].items() if actions}),
             "can_manage_staff": user.role in ("super_admin","account_admin"), "can_review_requests": user.role == "super_admin"}
 

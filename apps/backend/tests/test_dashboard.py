@@ -77,6 +77,23 @@ def test_overview_recovers_expired_session(dashboard):
     assert response.json()["account"]["connection_label"]=="Terhubung"
     assert env.relogins==["a@example.invalid"]
 
+def test_overview_uses_single_identity_and_preserves_scope(dashboard):
+    from seller.easyboss import IDENTITY
+    env, session = dashboard
+    a = session("admin")
+    assert a.get("/api/auth/me").json()["accounts"] == a.get("/api/accounts").json()
+    before = len(env.seen)
+    result = get(a,"overview").json()
+    assert result["account"]["connection"] == "terhubung"
+    assert sum(x[2] == IDENTITY for x in env.seen[before:]) == 1
+    assert [p["platform"] for p in result["platforms"]] == ["shopee","tiktok","lazada"]
+    restricted = get(session("staff"),"overview").json()
+    assert restricted["scope_filtered"]
+    assert all(v is None for v in restricted["totals"].values())
+    assert get(session("other"),"overview").status_code == 403
+    env.mode["error"] = "identity"
+    assert get(a,"overview").status_code == 403
+
 def test_staff_scope(dashboard):
     env, session=dashboard
     c=session("staff")
