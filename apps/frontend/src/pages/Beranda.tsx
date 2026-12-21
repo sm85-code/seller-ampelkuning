@@ -6,7 +6,7 @@ type Overview={account:Row;platforms:Row[];totals:Row;write_mode:Row;scope_filte
 const platforms=['shopee','tiktok','lazada']
 export function Beranda({account,go}:{account:Account;go:(page:string)=>void}){
  const [data,setData]=useState<Overview|null>(null),[error,setError]=useState(''),[version,setVersion]=useState(0),[busy,setBusy]=useState(true)
- useEffect(()=>{const c=new AbortController();const timer=window.setTimeout(()=>{c.abort();setBusy(false);setError('Pembaruan EasyBoss terlalu lama. Silakan coba lagi.')},60000);setBusy(true);setError('');api<Overview>('/dashboard/overview'+query({account_id:account.id}),'GET',undefined,c.signal).then(r=>{if(!c.signal.aborted)setData(r)}).catch(e=>{if(!c.signal.aborted)setError(err(e))}).finally(()=>{window.clearTimeout(timer);if(!c.signal.aborted)setBusy(false)});return()=>{window.clearTimeout(timer);c.abort()}},[account.id,version])
+ useEffect(()=>{const c=new AbortController();const timer=window.setTimeout(()=>{c.abort();setData(null);setBusy(false);setError('Pembaruan EasyBoss terlalu lama. Silakan coba lagi.')},60000);setBusy(true);setError('');api<Overview>('/dashboard/overview'+query({account_id:account.id}),'GET',undefined,c.signal).then(r=>{if(!c.signal.aborted)setData(r)}).catch(e=>{if(!c.signal.aborted){setData(null);setError(err(e))}}).finally(()=>{window.clearTimeout(timer);if(!c.signal.aborted)setBusy(false)});return()=>{window.clearTimeout(timer);c.abort()}},[account.id,version])
  const retry=()=>setVersion(v=>v+1)
  const pending=busy&&!data
  const metric=(value:unknown)=>pending?'…':display(value)

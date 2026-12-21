@@ -69,13 +69,18 @@ def test_dashboard_reads(dashboard):
     with DB(env.db) as d:
         assert d.get(EasyBossAccount,"A").state=="quarantined"
 
-def test_overview_recovers_expired_session(dashboard):
+@pytest.mark.parametrize("mode", ["expiry-identity", "expiry-business"])
+def test_overview_recovers_expired_session(dashboard, mode):
     env, session=dashboard
-    env.mode["error"]="expiry-identity"
+    env.mode["error"]=mode
     response=get(session("admin"),"overview")
     assert response.status_code==200
     assert response.json()["account"]["connection_label"]=="Terhubung"
     assert env.relogins==["a@example.invalid"]
+    env.mode["error"] = "redirect"
+    partial = get(session("admin"), "overview").json()
+    assert all(p["error"] for p in partial["platforms"])
+    assert all(v is None for v in partial["totals"].values())
 
 def test_overview_uses_single_identity_and_preserves_scope(dashboard):
     from seller.easyboss import IDENTITY
