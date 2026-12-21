@@ -479,17 +479,46 @@ def test_dashboard_broker_busy_is_bounded(env):
 
 
 def test_super_admin_easyboss_login(env):
-    # Bootstrap remains independent until a separately approved EasyBoss identity is linked.
     s=admin()
-    r=s.post("/api/accounts/requests",json={"account_label":"Own EasyBoss","easyboss_email":"super-eb@example.invalid","easyboss_password":PW})
-    assert r.status_code==201
-    r=s.post("/api/admin/requests/"+r.json()["id"]+"/approve")
-    assert r.status_code==200,r.text
+    assert s.post("/api/accounts/requests",json={"account_label":"Reserved","easyboss_email":"super@example.invalid","easyboss_password":PW}).status_code==409
+    ids=[]
+    for email in ("super-eb@example.invalid", "other-eb@example.invalid"):
+        r=s.post("/api/accounts/requests",json={"account_label":email,"easyboss_email":email,"easyboss_password":PW})
+        assert r.status_code==201
+        r=s.post("/api/admin/requests/"+r.json()["id"]+"/approve")
+        assert r.status_code==200,r.text
+        ids.append(r.json()["account_id"])
     other=client()
     assert login(other,"super-eb@example.invalid","wrong").status_code==422
-    assert login(other,"super-eb@example.invalid").json()["role"]=="super_admin"
-    assert other.get("/api/admin/accounts").status_code==200
+    result=login(other,"super-eb@example.invalid").json()
+    assert result["role"]=="account_admin" and result["email"]=="super-eb@example.invalid"
+    me=other.get("/api/auth/me").json()
+    assert [a["id"] for a in me["accounts"]]==[ids[0]]
+    assert not me["can_review_requests"]
+    for endpoint in ("accounts","users","requests","audit-logs"):
+        assert other.get("/api/admin/"+endpoint).status_code==403
+    assert other.patch("/api/admin/accounts/"+ids[0],json={"write_enabled":True}).status_code==403
+    with DB(env.db) as d:
+        u=d.scalar(select(User).where(User.email==result["email"]))
+        assert d.get(EasyBossAccount,ids[0]).owner_id==u.id
+        with pytest.raises(HTTPException) as exc:
+            authorize(d,u,ids[1],"home","read")
+        assert exc.value.status_code==403
+        # A legacy/unmigrated mapping must fail closed, even with correct EasyBoss credentials.
+        d.get(EasyBossAccount,ids[0]).owner_id=d.scalar(select(User.id).where(User.role=="super_admin"))
+        d.commit()
+    assert login(client(),"super-eb@example.invalid").status_code==401
     assert login(client(),"super@example.invalid").json()["role"]=="super_admin"
+    assert len(s.get("/api/auth/me").json()["accounts"])==2
+
+
+def test_legacy_super_admin_alias_fails_closed(env):
+    with DB(env.db) as d:
+        u=d.scalar(select(User).where(User.role=="super_admin"))
+        d.add(EasyBossAccount(id="legacy",owner_id=u.id,alias="Legacy",login_email="legacy@example.invalid",upstream_id="legacy",credential_ciphertext=env.broker.seal_credentials("legacy","legacy@example.invalid",PW),state="active"))
+        d.commit()
+    assert login(client(),"legacy@example.invalid").status_code==401
+    assert not env.form.calls
 
 
 def test_identity_accepts_registered_email_different_from_login_identifier(env):
@@ -502,3 +531,38 @@ def test_identity_accepts_registered_email_different_from_login_identifier(env):
     assert ident.upstream_id == "12345678" and ident.source == "form"
     with pytest.raises(IdentityMismatch):
         b.verify_easyboss_login(AccountContext("a", "login-name@example.invalid", "999"), credential_ciphertext=cred, require_fresh_password=True)
+
+
+def test_migrate_super_admin_identity(env):
+    from pathlib import Path
+    from alembic import command
+    from alembic.config import Config
+    cfg=Config(str(Path(__file__).parents[1]/"alembic.ini"))
+    command.downgrade(cfg,"0007_audit_context")
+    s=admin()
+    with DB(env.db) as d:
+        u=d.scalar(select(User).where(User.role=="super_admin"))
+        d.add(EasyBossAccount(id="legacy-migrate",owner_id=u.id,alias="Legacy",login_email="legacy-migrate@example.invalid",upstream_id="legacy-migrate@example.invalid",credential_ciphertext=env.broker.seal_credentials("legacy-migrate","legacy-migrate@example.invalid",PW),state="active",write_enabled=True))
+        d.commit()
+    command.upgrade(cfg,"head")
+    assert s.get("/api/auth/me").status_code==401
+    with DB(env.db) as d:
+        a=d.get(EasyBossAccount,"legacy-migrate")
+        u=d.get(User,a.owner_id)
+        assert u.role=="account_admin" and u.email==a.login_email and a.write_enabled
+    c=client()
+    assert login(c,"legacy-migrate@example.invalid").json()["role"]=="account_admin"
+    assert c.get("/api/admin/users").status_code==403
+    assert login(s,"super@example.invalid").json()["role"]=="super_admin"
+
+
+def test_legacy_pending_super_email_is_rejected(env):
+    s=admin()
+    r=s.post("/api/accounts/requests",json={"account_label":"Old","easyboss_email":"legacy-pending@example.invalid","easyboss_password":PW})
+    rid=r.json()["id"]
+    with DB(env.db) as d:
+        req=d.get(AccountRequest,rid)
+        req.login_email="super@example.invalid"
+        req.credential_ciphertext=env.box.seal({"email":req.login_email,"password":PW},purpose="request",account_id=rid)
+        d.commit()
+    assert s.post("/api/admin/requests/"+rid+"/approve").status_code==409

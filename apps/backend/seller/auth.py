@@ -255,6 +255,8 @@ def request_view(db, r):
             "account_id": r.account_id, "reviewer_id": r.reviewer_id, "created_at": r.created_at, "reviewed_at": r.reviewed_at}
 
 def add_request(db, box, user, payload, kind):
+    if user.role == "super_admin" and payload.easyboss_email == user.email:
+        fail(409, "Email Super Admin tidak boleh digunakan untuk login EasyBoss.")
     if db.scalar(select(User.id).where(User.email == payload.easyboss_email, User.id != user.id)) or db.scalar(
         select(EasyBossAccount.id).where(EasyBossAccount.login_email == payload.easyboss_email)) or db.scalar(
         select(AccountRequest.id).where(AccountRequest.login_email == payload.easyboss_email, AccountRequest.status == "pending")):
@@ -305,13 +307,15 @@ def persist_session(db, a, cookie):
 def login(payload: Login, request: Request, response: Response, db: DB = Depends(db_dep)):
     u = db.scalar(select(User).where(User.email == payload.email))
     pw = payload.password.get_secret_value()
-    # Additional EasyBoss emails are credentials for their owning account admin.
+    # EasyBoss credentials may authenticate account admins, never Super Admin.
     a = db.scalar(select(EasyBossAccount).where(EasyBossAccount.login_email == payload.email, EasyBossAccount.state == "active"))
     if not u and a:
         u = db.get(User, a.owner_id)
+        if u and u.role != "account_admin":
+            fail(401, "Email/password salah atau akun belum aktif.")
     if not u or not u.active:
         fail(401, "Email/password salah atau akun belum aktif.")
-    if u.role == "account_admin" or (u.role == "super_admin" and a and a.owner_id == u.id):
+    if u.role == "account_admin":
         if not a or a.owner_id != u.id:
             fail(401, "Akun EasyBoss tidak aktif.")
         # Snapshot only scalars. End the read transaction before waiting on
@@ -451,6 +455,12 @@ def approve(id: str, request: Request, user: User = Depends(super_admin), db: DB
     if db.scalar(select(User.id).where(User.email == r.login_email, User.id != owner.id)) or db.scalar(select(EasyBossAccount.id).where((EasyBossAccount.upstream_id == identity.upstream_id) |
                                                   (EasyBossAccount.login_email == r.login_email))):
         fail(409, "Identitas EasyBoss sudah terdaftar.")
+    if owner.role == "super_admin":
+        if r.login_email == owner.email:
+            fail(409, "Email Super Admin tidak boleh digunakan untuk login EasyBoss.")
+        owner = User(id=uid(), email=r.login_email, full_name=r.account_label, role="account_admin", active=True)
+        db.add(owner)
+        db.flush()
     a = EasyBossAccount(id=aid, owner_id=owner.id, alias=r.account_label, upstream_id=identity.upstream_id,
                        login_email=r.login_email, credential_ciphertext=ciphertext, state="active")
     db.add(a)
