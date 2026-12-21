@@ -8,7 +8,7 @@ from seller.auth import (current, db_dep, me, authorize, fail, audit, super_admi
                          Input, user_view, revoke)
 from seller.models import User, EasyBossAccount, StaffScope, MCPOAuthClient, MCPOAuthToken, AccountRequest, now
 from seller.easyboss import Denied, BrokerError
-from seller.mcp_read import run_account, account_status
+from seller.mcp_read import run_account
 from seller.mcp_catalog import Platform
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
@@ -18,8 +18,7 @@ router = APIRouter(prefix="/api")
 
 @router.get("/accounts")
 def accounts(user: User = Depends(current), db: DB = Depends(db_dep)):
-    return [{**a, "session_status": account_status(db, db.get(EasyBossAccount, a["id"]))["session_status"]}
-            for a in me(user, db)["accounts"]]
+    return me(user, db)["accounts"]
 
 def scope_for(db, user, aid, menu, store_id=None):
     scope = db.get(StaffScope, (user.id, aid)) if user.role == "staff" else None
@@ -79,59 +78,63 @@ def summary(request: Request, account_id: str, platform: Platform = "shopee",
 
 @router.get("/dashboard/overview")
 def overview(request: Request, account_id: str, user: User = Depends(current), db: DB = Depends(db_dep)):
-    allowed = scope_for(db, user, account_id, "home")
-    a = db.get(EasyBossAccount, account_id)
-    account = {"id":a.id,"label":a.alias,"session_status":"unavailable",
-               "connection":"tidak_diketahui","connection_label":"Tidak diketahui"}
-    grant = db.get(StaffScope,(user.id,account_id)) if user.role == "staff" else None
-    def can_write(menu):
-        return a.write_enabled and a.read_enabled and (grant is None or
-            {"read","write"}.issubset(grant.menus.get(menu,[])))
-    write_mode = {"account_write_enabled":a.write_enabled,
-                  "user_can_write_orders":can_write("orders"),"user_can_write_products":can_write("products")}
-    error = "Tidak dapat memuat data EasyBoss. Coba lagi."
-    platforms = []
-    totals = {"store_count":0,"active_store_count":0,"orders_to_process":0}
-    partial = False
+    scope_for(db, user, account_id, "home")
+    partial = True
     try:
+        # One account-bound identity check and bounded parallel upstream reads.
+        # Keep existing session recovery, store scope and final authorization checks.
         try:
-            status = read(db,request,user,account_id,"home","status",{},record_audit=False)
-            account.update(session_status=status["session_status"],connection="terhubung",connection_label="Terhubung")
-        except HTTPException:
-            partial = True
-            account.update(connection="bermasalah",connection_label="Bermasalah")
-        for platform in ("shopee","tiktok","lazada"):
-            item = {"platform":platform,"store_count":None,"active_store_count":None,"orders_to_process":None,"error":None}
-            try:
-                data = read(db,request,user,account_id,"home","stores",{"platform":platform},record_audit=False)
-                item["store_count"] = data["total"]
-                if allowed is None and data.get("complete"):
-                    if platform == "tiktok":
-                        if all(r.get("operational_status") in ("active","inactive") for r in data["stores"]):
-                            item["active_store_count"] = sum(r["operational_status"]=="active" for r in data["stores"])
-                    elif all(r.get("status") is not None for r in data["stores"]):
-                        item["active_store_count"] = sum(str(r["status"]).lower() in ("normal","active","enabled","true","1") for r in data["stores"])
-            except HTTPException:
+            snapshot = run_account(db, request.app.state.broker, account_id, "_dashboard_overview", {})
+        except Denied:
+            fail(403, "Akun atau parameter tidak diizinkan.")
+        except BrokerError:
+            snapshot = None
+        db.refresh(user)
+        db.flush()
+        db.expire_all()
+        allowed = scope_for(db, user, account_id, "home")
+        a = db.get(EasyBossAccount, account_id)
+        account = {"id": a.id, "label": a.alias,
+                   "session_status": "verified" if snapshot is not None else "unavailable",
+                   "connection": "terhubung" if snapshot is not None else "bermasalah",
+                   "connection_label": "Terhubung" if snapshot is not None else "Bermasalah"}
+        grant = db.get(StaffScope, (user.id, account_id)) if user.role == "staff" else None
+        def can_write(menu):
+            return a.write_enabled and a.read_enabled and (grant is None or
+                {"read", "write"}.issubset(grant.menus.get(menu, [])))
+        write_mode = {"account_write_enabled": a.write_enabled,
+                      "user_can_write_orders": can_write("orders"), "user_can_write_products": can_write("products")}
+        error = "Tidak dapat memuat data EasyBoss. Coba lagi."
+        platforms = []
+        totals = {"store_count": 0, "active_store_count": 0, "orders_to_process": 0}
+        partial = snapshot is None
+        for platform in ("shopee", "tiktok", "lazada"):
+            item = {"platform": platform, "store_count": None, "active_store_count": None, "orders_to_process": None, "error": None}
+            stores = (snapshot or {}).get((platform, "stores"))
+            orders = (snapshot or {}).get((platform, "orders"))
+            if stores is None or orders is None:
                 item["error"] = error
                 partial = True
-            try:
-                data = read(db,request,user,account_id,"home","orders",{"platform":platform,"tab":"waitProcess","page":1,"page_size":1},record_audit=False)
-                item["orders_to_process"] = data["total"]
-            except HTTPException:
-                item["error"] = error
-                partial = True
+            # Restricted staff must never receive account-wide counts or hints.
+            if allowed is None:
+                if stores is not None:
+                    item["store_count"] = stores["total"]
+                    if stores.get("complete"):
+                        if platform == "tiktok":
+                            if all(r.get("operational_status") in ("active", "inactive") for r in stores["stores"]):
+                                item["active_store_count"] = sum(r["operational_status"] == "active" for r in stores["stores"])
+                        elif all(r.get("status") is not None for r in stores["stores"]):
+                            item["active_store_count"] = sum(str(r["status"]).lower() in ("normal", "active", "enabled", "true", "1") for r in stores["stores"])
+                if orders is not None:
+                    item["orders_to_process"] = orders["total"]
             for key in totals:
-                if item[key] is None or totals[key] is None:
-                    totals[key] = None
-                else:
-                    totals[key] += item[key]
+                totals[key] = None if item[key] is None or totals[key] is None else totals[key] + item[key]
             platforms.append(item)
-        return {"account":account,"platforms":platforms,"totals":totals,"write_mode":write_mode,
-                "scope_filtered":allowed is not None,"generated_at":now()}
+        return {"account": account, "platforms": platforms, "totals": totals, "write_mode": write_mode,
+                "scope_filtered": allowed is not None, "generated_at": now()}
     finally:
-        audit(db,user.id,"dashboard_overview","failed" if partial else "ok",account=account_id)
+        audit(db, user.id, "dashboard_overview", "failed" if partial else "ok", account=account_id)
         db.commit()
-
 
 @router.get("/dashboard/stores")
 def stores(request: Request, account_id: str, platform: Platform = "shopee",

@@ -36,8 +36,8 @@ export default function App(){
  useEffect(()=>{document.documentElement.classList.toggle('dark',dark);localStorage.setItem('seller-theme',dark?'dark':'light');document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#111827':'#f6f7f9')},[dark])
  useEffect(()=>{const handler=()=>{setRoute(location.hash.slice(1)||'home');setMore(false)};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler)},[])
  function go(page:string){location.hash=page;setRoute(page);setMore(false)}
- async function refresh(signal?:AbortSignal){const u=await api<User>('/auth/me','GET',undefined,signal);const a=await api<Account[]>('/accounts','GET',undefined,signal);setUser(u);setAccounts(a);setAid(prev=>a.some(x=>x.id===prev)?prev:a[0]?.id||'')}
- useEffect(()=>{refresh().catch(e=>{if(!(e instanceof ApiError&&e.status===401))setError(err(e))}).finally(()=>setLoading(false))},[])
+ async function refresh(signal?:AbortSignal){const u=await api<User>('/auth/me','GET',undefined,signal);const a=u.accounts;setUser(u);setAccounts(a);setAid(prev=>a.some(x=>x.id===prev)?prev:a[0]?.id||'')}
+ useEffect(()=>{const c=new AbortController();const timer=window.setTimeout(()=>c.abort(),12000);refresh(c.signal).catch(e=>{if(!(e instanceof ApiError&&e.status===401))setError(c.signal.aborted?'Pemeriksaan sesi terlalu lama. Silakan masuk lagi.':err(e))}).finally(()=>{window.clearTimeout(timer);setLoading(false)});return()=>{window.clearTimeout(timer);c.abort()}},[])
  const online=useOnline()
  useEffect(()=>{if(!user)return;const expire=()=>{setUser(null);setAccounts([]);setAid('');setAdd(false);setError('Sesi berakhir. Silakan masuk lagi.')};window.addEventListener('seller-session-expired',expire);return()=>window.removeEventListener('seller-session-expired',expire)},[user])
  const account=accounts.find(a=>a.id===aid)
