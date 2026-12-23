@@ -88,6 +88,9 @@ for name, label in {
     "get_product_detail": "Lihat detail produk", "product_get_detail": "Lihat detail produk",
     "list_collect_box": "Lihat Collect Box", "list_collect_box_items": "Daftar item Collect Box", "get_reports": "Lihat laporan", "native_realtime_orders": "Ringkasan transaksi realtime",
     "native_hourly_sales": "Tren penjualan per jam", "native_platform_ranking": "Peringkat platform",
+    "native_list_warehouses": "Daftar gudang internal", "native_list_warehouse_shelves": "Referensi rak",
+    "native_list_warehouse_providers": "Daftar penyedia gudang", "native_list_warehouse_goods": "Daftar SKU gudang",
+    "native_warehouse_goods_counts": "Jumlah barang gudang",
     "readonly_xhr_query": "Baca data EasyBoss", "order_get_shipping_options": "Lihat opsi pengiriman",
     "order_get_shipping_label": "Ambil resi",
 }.items():

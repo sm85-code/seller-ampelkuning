@@ -23,6 +23,9 @@ SKU_FIELDS=("itemSkuId","platformSkuId","skuSubName","outerSkuId","salePrice","o
             "saleAttrValues","reservedStock","status","packageLength","packageWidth","packageHeight","packageWeight")
 COLLECT_ITEM_FIELDS=("commonCollectBoxDetailId","title","sourceItemId","source","price","minSkuPrice","maxSkuPrice",
                      "salePrice","minSkuSalePrice","maxSkuSalePrice","currency","stock","status","gmtCreate")
+WAREHOUSE_FIELDS=("warehouseId","warehouseName","isDefault","isNegativeInventory","isDefaultReturnWarehouse","sort","gmtCreate","gmtModified")
+WAREHOUSE_PROVIDER_FIELDS=("thirdWarehouseProviderId","providerCode","providerName","isRecommend","isEnablePushGoods","isPlatformWarehouse","providerPlatform","status","isThirdWarehouseLogistics")
+WAREHOUSE_GOODS_FIELDS=("goodsSkuId","goodsName","goodsSkuSubName","goodsSkuOuterId","goodsSkuCustomCode","goodsMode","goodsStatus","goodsGroupName","purchasePrice","stockNum","availableStockNum","faultyStockNum","lockedStockNum","onWayNum","onPlanNum","weight","length","width","height")
 SOURCE_FIELDS=("source","sourceName","platform","site","name")
 ORDER_FIELDS=("opOrderPackageId","shopId","appPackageOperateStatus","gmtLastDelivery","shopName","platformShopName",
               "platformPackageId","appPackageNo","platformPackageNo","logisticsNo","logisticsCompany","logisticsMethod",
@@ -198,6 +201,34 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
                                          for point in rows(row,"orderAmountTrendData")]
             platforms.append(item)
         return {"date_type":"day","exclude_marketing_orders":False,"platforms":platforms}
+    if key=="warehouse_list":
+        return {"warehouses":[string_ids(project(row,WAREHOUSE_FIELDS,secrets),("warehouseId",))
+                              for row in rows(result,"warehouseList")],"scope":"internal"}
+    if key=="warehouse_shelf_lookup":
+        return {"shelves":[string_ids(project(row,("warehouseShelfId","shelfName"),secrets),("warehouseShelfId",))
+                           for row in rows(result,"warehouseShelfList")]}
+    if key=="warehouse_provider_list":
+        return {"providers":[string_ids(project(row,WAREHOUSE_PROVIDER_FIELDS,secrets),("thirdWarehouseProviderId",))
+                             for row in rows(result,"list")],"scope":"provider_directory"}
+    if key=="warehouse_goods_counts":
+        counts=project(result.get("goodsModeAndGoodsCountMap"),("single","multi","bundle","all"),secrets)
+        if set(counts)!={"single","multi","bundle","all"} or any(type(v) is not int or v<0 for v in counts.values()):
+            raise BrokerError("Skema jumlah barang gudang berubah")
+        return {"counts":counts}
+    if key=="warehouse_goods_single":
+        goods=[]
+        seen=set()
+        for row in rows(result,"goodsSkuList"):
+            item=string_ids(project(row,WAREHOUSE_GOODS_FIELDS,secrets),("goodsSkuId","goodsSkuOuterId","goodsSkuCustomCode"))
+            identifier=item.get("goodsSkuId")
+            if not isinstance(identifier,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",identifier) or identifier in seen:
+                raise BrokerError("Identitas SKU gudang tidak valid")
+            seen.add(identifier)
+            goods.append(item)
+        total=result.get("total")
+        if type(total) is not int or total<0 or len(goods)!=min(a.page_size,max(0,total-(a.page-1)*a.page_size)):
+            raise BrokerError("Pagination barang gudang tidak konsisten")
+        return {"goods":goods,"total":total,"goods_mode":"single",**page_info(total,a)}
     if key=="collect_box_items":
         items=[]
         seen=set()

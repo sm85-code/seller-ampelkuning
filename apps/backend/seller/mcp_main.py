@@ -13,7 +13,7 @@ from seller.auth import configure, db_dep, audit
 from seller.models import EasyBossAccount
 from seller.easyboss import BrokerError, Denied
 from seller.mcp_oauth import router, principal, ISSUER, SCOPE, bounded_body, error
-from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CollectBoxItems, RealTimeDay, CATALOG, metadata, resolve
+from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CollectBoxItems, RealTimeDay, WarehouseGoods, CATALOG, metadata, resolve
 from seller.mcp_read import run_account, list_accounts
 from seller.mcp_catalog import Platform, Tracking, TrackingDetail
 from seller.sync_engine import eligible, enqueue, status_view
@@ -41,6 +41,7 @@ class AccountProductDetail(AccountProducts):
     item_id: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
 class AccountReports(Reports,Account): pass
 class AccountRealTimeDay(RealTimeDay,Account): pass
+class AccountWarehouseGoods(WarehouseGoods,Account): pass
 class AccountCollectBoxItems(CollectBoxItems,Account): pass
 class AccountTracking(Tracking,Account): pass
 class AccountTrackingDetail(TrackingDetail,Account): pass
@@ -116,13 +117,21 @@ TOOLS = {
     "easyboss_native_realtime_orders":(AccountRealTimeDay,"Native Real-Time Data ringkasan pesanan hari ini/kemarin, termasuk pesanan marketing. Baca saja."),
     "easyboss_native_hourly_sales":(Account,"Native tren penjualan per jam hari ini; rincian SKU belum terverifikasi. Baca saja."),
     "easyboss_native_platform_ranking":(Account,"Native peringkat platform dan tren penjualan harian; termasuk pesanan marketing. Baca saja."),
+    "easyboss_native_list_warehouses":(Account,"Daftar gudang internal EasyBoss; tanpa alamat dan kontak. Baca saja."),
+    "easyboss_native_list_warehouse_shelves":(Account,"Referensi rak native, bukan daftar slot. Baca saja."),
+    "easyboss_native_list_warehouse_providers":(Account,"Direktori penyedia gudang pihak ketiga, bukan otorisasi. Tidak mengeluarkan kredensial."),
+    "easyboss_native_list_warehouse_goods":(AccountWarehouseGoods,"Daftar SKU barang gudang native mode single, 20 per halaman. Baca saja."),
+    "easyboss_native_warehouse_goods_counts":(Account,"Jumlah barang gudang native per mode single/multi/bundle/all. Baca saja."),
     "easyboss_get_reports":(AccountReports,"Ringkasan laporan profit atau settlement"),
     "easyboss_readonly_xhr_query":(Query,"Jalankan binding katalog yang persis diizinkan; tidak menerima URL, header, atau body mentah"),
 }
 ROUTES={"easyboss_list_stores":"stores","easyboss_list_orders":"orders","easyboss_get_order_detail":"order_detail",
         "easyboss_list_tracking":"tracking","easyboss_get_reports":"reports","easyboss_account_status":"status","easyboss_list_collect_box":"collect_box_sources","easyboss_list_collect_box_items":"collect_box_items",
         "easyboss_native_realtime_orders":"realtime_order_summary","easyboss_native_hourly_sales":"realtime_hourly_sales",
-        "easyboss_native_platform_ranking":"realtime_platform_ranking"}
+        "easyboss_native_platform_ranking":"realtime_platform_ranking",
+        "easyboss_native_list_warehouses":"warehouse_list","easyboss_native_list_warehouse_shelves":"warehouse_shelf_lookup",
+        "easyboss_native_list_warehouse_providers":"warehouse_provider_list","easyboss_native_list_warehouse_goods":"warehouse_goods_single",
+        "easyboss_native_warehouse_goods_counts":"warehouse_goods_counts"}
 VERSIONS=("2025-11-25","2025-06-18","2025-03-26")
 
 def directory(scope):
