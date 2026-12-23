@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import {api,err,query,type Account,type User} from '../api'
 import {Alert,Panel} from '../App'
+import {Skeleton} from '../ui/Records'
 import {useOnline} from '../ui/Feedback'
 
 type Slot={dataset:string;status:string;attempts:number;row_count:number|null;synced_at:string|null;error_code:string|null;interval_minutes:number|null;next_due_at:string|null}
@@ -14,11 +15,11 @@ function DatasetRow({slot,superAdmin,online,busy,onQueue}:{slot:Slot;superAdmin:
  const [interval,setIntervalValue]=useState(slot.interval_minutes===null?'':String(slot.interval_minutes))
  useEffect(()=>{setIntervalValue(slot.interval_minutes===null?'':String(slot.interval_minutes))},[slot.interval_minutes])
  const [domain,platform,variant]=slot.dataset.split(':')
- const sub=domain==='tracking'?(platform==='normal'?'Normal':'Terhenti'):(platforms[platform]||platform)+(variant?' · '+(variant==='onsale'?'Aktif':variant==='waitProcess'?'Perlu diproses':'Nonaktif'):'')
+ const sub=domain==='tracking'?(platform==='normal'?'Normal':'Terhenti'):(platforms[platform]||platform)+(variant?' · '+(variant==='onsale'?'Aktif':variant==='waitProcess'?'Perlu diproses':'Kelompok offline'):'')
  const active=slot.status==='queued'||slot.status==='running'
- return <section className="panel" aria-label={slot.dataset}>
+ return <section className="panel dataset-card" aria-label={slot.dataset}>
   <h3>{domains[domain]||domain} · {sub}</h3>
-  <p><strong>{stateLabels[slot.status]||slot.status}</strong>{slot.row_count!==null?' · '+slot.row_count.toLocaleString('id-ID')+' data':''}</p>
+  <p><strong className={'status-badge status-'+(slot.status==='success'?'ok':slot.status==='failed'?'failed':'pending')}>{stateLabels[slot.status]||slot.status}</strong>{slot.row_count!==null?' · '+slot.row_count.toLocaleString('id-ID')+' data':''}</p>
   <p className="muted">Berhasil diperbarui: {date(slot.synced_at)} WIB · Jadwal berikutnya: {date(slot.next_due_at)} WIB</p>
   {slot.error_code&&<p role="status">{errors[slot.error_code]||'Sinkronisasi belum berhasil.'}{slot.synced_at?' Data sebelumnya tetap tersimpan.':''}</p>}
   <div className="actions"><button className="primary" disabled={!online||busy||active} onClick={()=>void onQueue(slot.dataset)}>Sinkronkan data</button></div>
@@ -29,14 +30,15 @@ function DatasetRow({slot,superAdmin,online,busy,onQueue}:{slot:Slot;superAdmin:
 export function Sinkronisasi({account,user}:{account:Account;user:User}){
  const [slots,setSlots]=useState<Slot[]>([]),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[version,setVersion]=useState(0)
  const online=useOnline()
+ const [loaded,setLoaded]=useState(false),[domain,setDomain]=useState(''),[state,setState]=useState('')
  useEffect(()=>{
   const controller=new AbortController()
   let timer:ReturnType<typeof setTimeout>|undefined
   async function load(){
    try{const data=await api<{datasets:Slot[]}>('/sync/datasets'+query({account_id:account.id}),'GET',undefined,controller.signal)
     if(controller.signal.aborted)return
-    setSlots(data.datasets);setError('')
-   }catch(e){if(!controller.signal.aborted)setError(err(e))}
+    setSlots(data.datasets);setLoaded(true);setError('')
+   }catch(e){if(!controller.signal.aborted){setLoaded(true);setError(err(e))}}
    if(!controller.signal.aborted&&online)timer=setTimeout(load,10000)
   }
   if(online)void load()
@@ -48,5 +50,6 @@ export function Sinkronisasi({account,user}:{account:Account;user:User}){
    setSlots(old=>old.map(x=>x.dataset===slot.dataset?slot:x));setNotice('Permintaan sinkronisasi tersimpan.');setVersion(v=>v+1)
   }catch(e){setError(err(e))}finally{setBusy(false)}
  }
- return <><Alert message={error}/>{notice&&<p role="status">{notice}</p>}<Panel title="Sinkronisasi data Seller"><p>Refresh data EasyBoss ke penyimpanan Seller. Tidak mengubah pesanan, harga, stok, atau status pada marketplace.</p><p className="muted">Daftar pesanan/produk dan ringkasan beranda memakai snapshot lengkap yang masih segar. Muat ulang membuka data live. Pelacakan mencakup normal dan terhenti. Refresh ini tidak memicu aksi sinkronisasi marketplace.</p></Panel>{slots.map(slot=><DatasetRow key={account.id+slot.dataset} slot={slot} superAdmin={user.role==='super_admin'} online={online} busy={busy} onQueue={queue}/>)}</>
+ const visible=slots.filter(s=>(!domain||s.dataset.startsWith(domain+':'))&&(!state||s.status===state))
+ return <><Alert message={error}/>{notice&&<p role="status">{notice}</p>}<Panel title="Sinkronisasi data Seller"><p>Refresh data EasyBoss ke penyimpanan Seller. Tidak mengubah pesanan, harga, stok, atau status pada marketplace.</p><p className="muted">Daftar pesanan dan ringkasan beranda memakai snapshot lengkap yang masih segar; katalog produk menampilkan sumber dan kesegaran data. Pelacakan mencakup normal dan terhenti. Refresh ini tidak memicu aksi sinkronisasi marketplace.</p></Panel>{!loaded&&online&&<Skeleton/>}{loaded&&<><div className="metrics sync-overview">{[['success','Berhasil'],['queued','Dalam antrean'],['running','Berjalan'],['failed','Gagal']].map(([k,label])=><div className="metric" key={k}><small>{label} · dataset</small><strong>{slots.filter(s=>s.status===k).length}</strong></div>)}</div><div className="filters"><label>Jenis dataset<select value={domain} onChange={e=>setDomain(e.target.value)}><option value="">Semua</option>{Object.entries(domains).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label>Status dataset<select value={state} onChange={e=>setState(e.target.value)}><option value="">Semua</option>{Object.entries(stateLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><button className="quiet" disabled={!online} onClick={()=>setVersion(v=>v+1)}>Muat ulang</button></div>{visible.length===0&&<p className="empty">Tidak ada dataset pada filter ini.</p>}</>}<div className="dataset-grid">{visible.map(slot=><DatasetRow key={account.id+slot.dataset} slot={slot} superAdmin={user.role==='super_admin'} online={online} busy={busy} onQueue={queue}/>)}</div></>
 }
