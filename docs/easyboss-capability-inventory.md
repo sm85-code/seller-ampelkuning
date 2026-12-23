@@ -1,0 +1,140 @@
+# EasyBoss page-level capability inventory
+
+Source: read-only audit 11 December 2026, 133 page dispositions, 351 observed XHR. Source SHA-256: 5e469b2efa04942ccade0e389c186a60962bf956b96721c43f4f100be0ffcf87.
+UI status is observation, not verified wire contract. Proposed operations below are historical proposals, not executable tools. Unless explicitly supported in the final column, they are held. No raw payloads, credentials, customer data or arbitrary endpoints are included.
+
+| # | Domain | Page / variant | UI status | Proposed read | Proposed write | Seller/MCP contract coverage |
+|---:|---|---|---|---|---|---|
+| 1 | HOME | /welcome | verified | schedule_get, notices_list, sales_summary, shortcuts_list | schedule_update | Local Seller overview (partial; not native schedule/notices) |
+| 2 | PRODUCTS | /common_collect_box/index (Scrape Products) | empty | list, detail, preview_link, preview_keyword | scrape_link, scrape_keyword, scrape_extension, scrape_store, delete, claim | Collect Box source/quota/month only; item list and mutation held |
+| 3 | PRODUCTS | /common_collect_box/collect_setting (Scrape Products) | verified | get | update | Held; no verified runtime contract for this page |
+| 4 | PRODUCTS | /common_collect_box/claim_setting (Scrape Products) | verified | get, keywords_list, groups_list | update, keywords_update, groups_update | Held; no verified runtime contract for this page |
+| 5 | PRODUCTS | /common/selecting_products_tiktok (Scrape Products) | paid | list, entitlement_get | — | Held; no verified runtime contract for this page |
+| 6 | PRODUCTS | /common/selecting_products_shopee (Scrape Products) | paid | list, entitlement_get | — | Held; no verified runtime contract for this page |
+| 7 | PRODUCTS | /common_collect_box/selecting_products_lazada (Scrape Products) | paid | list, entitlement_get | — | Held; no verified runtime contract for this page |
+| 8 | PRODUCTS | /common_collect_box/product_template (General Functions) | empty | list, detail | create, update, delete | Held; no verified runtime contract for this page |
+| 9 | PRODUCTS | /common_collect_box/product_move (General Functions) | verified | list, preview | copy, copy_store, sync | Held; no verified runtime contract for this page |
+| 10 | PRODUCTS | /common_collect_box/price_template/index (General Functions) | empty | list, detail, calculate_preview | create, update, delete | Held; no verified runtime contract for this page |
+| 11 | PRODUCTS | /common_collect_box/watermark/index (General Functions) | empty | list, detail, groups_list | create, update, delete, groups_update | Held; no verified runtime contract for this page |
+| 12 | PRODUCTS | /picture/index (General Functions) | empty | list, detail, download, recycle_bin_list, groups_list, capacity_get | upload, bulk_delete, groups_update, restore, purge, upgrade | Held; no verified runtime contract for this page |
+| 13 | PRODUCTS | /common_collect_box/price_warning/index (General Functions) | verified | get | update | Held; no verified runtime contract for this page |
+| 14 | PRODUCTS | /common_collect_box/item_info_united/index (General Functions) | empty | list, detail | create, update, delete | Held; no verified runtime contract for this page |
+| 15 | PRODUCTS | /lazada/collect_box/items (Lazada (Products)) | empty | list, detail | create, update, delete, publish, unlist, bulk_update, sync | Held; no verified runtime contract for this page |
+| 16 | PRODUCTS | /lazada/item/item (Lazada (Products)) | verified | list, detail | create, update, delete, publish, unlist, bulk_update, sync | List/detail/price/stock/title/typed attributes/local sync; lifecycle and creation held |
+| 17 | PRODUCTS | /lazada/marketing/voucher (Lazada (Products)) | verified | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
+| 18 | PRODUCTS | /shopee/collect_box/items (Shopee (Products)) | empty | list, detail | create, update, delete, publish, unlist, bulk_update, sync | Held; no verified runtime contract for this page |
+| 19 | PRODUCTS | /shopee/item/item (Shopee (Products)) | verified | list, detail | create, update, delete, publish, unlist, bulk_update, sync | List/detail/price/stock/title/typed attributes/local sync; lifecycle and creation held |
+| 20 | PRODUCTS | /shopee/item/shop_category/index (Shopee (Products)) | empty | list, detail, preview | create, auto_categorize_update, bulk_update, sort, sync | Held; no verified runtime contract for this page |
+| 21 | PRODUCTS | /shopee/item/unsalable (Shopee (Products)) | empty | list, detail, export | bulk_process, lock, unlock | Held; no verified runtime contract for this page |
+| 22 | PRODUCTS | /shopee/marketing/discount (Shopee (Products)) | empty | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
+| 23 | PRODUCTS | /shopee/marketing/boost (Shopee (Products)) | verified | list, detail | bulk_auto_boost, sync | Held; no verified runtime contract for this page |
+| 24 | PRODUCTS | /shopee/marketing/top_picks (Shopee (Products)) | empty | list, detail | create, update, delete | Held; no verified runtime contract for this page |
+| 25 | PRODUCTS | /shopee/marketing/voucher (Shopee (Products)) | empty | list, detail, analysis | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
+| 26 | PRODUCTS | /shopee/marketing/add_on_deal (Shopee (Products)) | empty | list, detail, analysis | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
+| 27 | PRODUCTS | /shopee/marketing/bundle_deal (Shopee (Products)) | empty | list, detail, analysis | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
+| 28 | PRODUCTS | /shopee/marketing/advertisement_activity (Shopee (Products)) | verified | list, detail, entitlement_get | — | Held; no verified runtime contract for this page |
+| 29 | PRODUCTS | /shopee/marketing/advertisement (Shopee (Products)) | verified | list, detail, entitlement_get | — | Held; no verified runtime contract for this page |
+| 30 | PRODUCTS | /shopee/marketing/flash_sale (Shopee (Products)) | empty | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
+| 31 | PRODUCTS | /tiktok/collect_box/items (TikTok (Products)) | empty | list, detail | create, update, delete, publish, unlist, bulk_update, sync | Held; no verified runtime contract for this page |
+| 32 | PRODUCTS | /tiktok/item/item (TikTok (Products)) | verified | list, detail | create, update, delete, publish, unlist, bulk_update, sync | List/detail/price/stock/title/typed attributes/local sync; lifecycle and creation held |
+| 33 | PRODUCTS | /tiktok/marketing/discount (TikTok (Products)) | empty | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
+| 34 | PRODUCTS | /tiktok/marketing/flashSale (TikTok (Products)) | empty | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
+| 35 | PRODUCTS | /tiktok/marketing/voucher (TikTok (Products)) | verified | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
+| 36 | PRODUCTS | /auth_shop/index?platform=daraz (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Held; no verified runtime contract for this page |
+| 37 | PRODUCTS | /auth_shop/index?platform=akulaku (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Held; no verified runtime contract for this page |
+| 38 | PRODUCTS | /auth_shop/index?platform=tokopediaTk (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Held; no verified runtime contract for this page |
+| 39 | PRODUCTS | /auth_shop/index?platform=tokopedia (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Held; no verified runtime contract for this page |
+| 40 | ORDERS | /order/package/index | verified | list, detail, count, filter_get, export, print_subproduct | filter_update, collection_update, refresh_rule, import_logistics, sync, accept, ship, bulk_accept, bulk_ship | List/count/detail/options/confirmed arrange/label/local sync; other actions held |
+| 41 | ORDERS | /order/package/all | verified | list, detail, count, filter_get, export, print_subproduct | filter_update, sync | List/count/detail/options/confirmed arrange/label/local sync; other actions held |
+| 42 | ORDERS | /order/scan_inspection | empty | lookup, settings_get | inspect, settings_update | Held; no verified runtime contract for this page |
+| 43 | ORDERS | /order/scanShipment | empty | lookup, records_list, settings_get, print_receipt | ship, settings_update | Held; no verified runtime contract for this page |
+| 44 | ORDERS | /order/cancel_order_list | empty | list, detail, export, print_label | approve, reject | Held; no verified runtime contract for this page |
+| 45 | ORDERS | /order/manual_order | verified | form_get, detail | create, update, ship | Held; no verified runtime contract for this page |
+| 46 | ORDERS | /order/retail_order | verified | form_get, sku_lookup, print_receipt | create, upload_voucher | Held; no verified runtime contract for this page |
+| 47 | ORDERS | /stat/profit_statistics/detail | verified | list, detail | — | Profit summary only; detailed list/export held |
+| 48 | ORDERS | /order/commission_rate_setting | verified | get | update | Held; no verified runtime contract for this page |
+| 49 | ORDERS | /purchase/after_sale_order | verified | list, detail, export | return_stock_in, notes_update, tag_update, sync | Held; no verified runtime contract for this page |
+| 50 | ORDERS | /order/setting/logistics_agent | verified | get, templates_list | update, template_update | Held; no verified runtime contract for this page |
+| 51 | ORDERS | /order/setting/pickup_address | verified | get | update | Held; no verified runtime contract for this page |
+| 52 | ORDERS | /order/logistics_tracking | verified | list, detail, export | start_tracking, stop_tracking | List/detail/local sync; native start/stop/retry and export held |
+| 53 | ORDERS | /order/customer_management/customer_list | empty | list, detail | create, update | Held; no verified runtime contract for this page |
+| 54 | ORDERS | /order/setting/package_auto_arrange | verified | list, detail | create, update, delete | Held; no verified runtime contract for this page |
+| 55 | ORDERS | /order/setting/package_logistics_rule | empty | list, detail | create, update, delete, priority_update | Held; no verified runtime contract for this page |
+| 56 | ORDERS | /order/setting/package_warehouse_rule | empty | list, detail | create, update, delete | Held; no verified runtime contract for this page |
+| 57 | ORDERS | /order/setting/package_marking_rule | empty | list, detail | create, update, delete | Held; no verified runtime contract for this page |
+| 58 | ORDERS | /order/package_gift_rule/index | empty | list, detail | create, update, delete | Held; no verified runtime contract for this page |
+| 59 | ORDERS | /order/setting/print_setting | empty | get, templates_list, preview | update, template_create, template_update | Held; no verified runtime contract for this page |
+| 60 | ORDERS | /order/setting/stock_setting | verified | get | update | Held; no verified runtime contract for this page |
+| 61 | ORDERS | /order/setting/process_setting | verified | get, operation_log | update | Held; no verified runtime contract for this page |
+| 62 | ORDERS | /order/hosting_platform_order/lazada_purchase_order | empty | list, detail | pack, sync, ship | Lazada Choice count only |
+| 63 | PURCHASE | /purchase/suggest | empty | list, detail, export, settings_get | generate_po, defer, quantity_update, supplier_update, settings_update | Held; no verified runtime contract for this page |
+| 64 | PURCHASE | /purchase/goods | empty | list, detail, export, print | create, update, import, submit, approve, reject, cancel | Held; no verified runtime contract for this page |
+| 65 | PURCHASE | /purchase/modify_orders | empty | list, detail | create, approve, reject, resubmit | Held; no verified runtime contract for this page |
+| 66 | PURCHASE | /warehouse/warehousing | verified | pending_list, lookup | receive | Held; no verified runtime contract for this page |
+| 67 | PURCHASE | /warehouse/logs | empty | list, detail | — | Held; no verified runtime contract for this page |
+| 68 | PURCHASE | /purchase/supplier | empty | list, detail, export | create, update, import, delete, sort | Held; no verified runtime contract for this page |
+| 69 | WAREHOUSE | /warehouse/goods/index | empty | list, detail, groups_list, export | create, update, group_update, bulk_update, import | Held; no verified runtime contract for this page |
+| 70 | WAREHOUSE | /warehouse/goods/match | verified | list, detail | auto_map, import, sync, map, unmap | Held; no verified runtime contract for this page |
+| 71 | WAREHOUSE | /warehouse/packaging | empty | list, detail | create, update | Held; no verified runtime contract for this page |
+| 72 | WAREHOUSE | /warehouse/goods_storage_rsync | empty | list, detail, records_list | create, update, delete, sync | Held; no verified runtime contract for this page |
+| 73 | WAREHOUSE | /warehouse/move_goods | verified | form_get, preview | import | Held; no verified runtime contract for this page |
+| 74 | WAREHOUSE | /warehouse/retail_goods | empty | list, detail | create, update | Held; no verified runtime contract for this page |
+| 75 | WAREHOUSE | /warehouse/distribution/start_using | locked | get | enable | Held; no verified runtime contract for this page |
+| 76 | WAREHOUSE | /warehouse/checklist | empty | list, detail, print | stock_in, import, bulk_update | Held; no verified runtime contract for this page |
+| 77 | WAREHOUSE | /warehouse/batch_storage | empty | list, detail, export | — | Held; no verified runtime contract for this page |
+| 78 | WAREHOUSE | /warehouse/outbound | empty | list, detail, export | stock_out, stock_in | Held; no verified runtime contract for this page |
+| 79 | WAREHOUSE | /warehouse/setting | verified | list, detail | create, update | Held; no verified runtime contract for this page |
+| 80 | WAREHOUSE | /warehouse/shelf_management/shelf_cellList | verified | list, detail, export, print_barcode | create, update, import | Held; no verified runtime contract for this page |
+| 81 | WAREHOUSE | /warehouse/print_template/index | empty | list, detail, preview | create, update | Held; no verified runtime contract for this page |
+| 82 | WAREHOUSE | /warehouse/transfer | empty | list, detail | create, update, submit, approve | Held; no verified runtime contract for this page |
+| 83 | WAREHOUSE | /warehouse/warehouse_take_stock | empty | list, detail, print | create, update, submit, approve | Held; no verified runtime contract for this page |
+| 84 | WAREHOUSE | /warehouse/pda_work | verified | app_info, equipment_info | buy_equipment | Held; no verified runtime contract for this page |
+| 85 | WAREHOUSE | /warehouse/in_out_management/in | empty | list, detail, export, print | create, import, submit | Held; no verified runtime contract for this page |
+| 86 | WAREHOUSE | /warehouse/return_goods/index | empty | list, detail, lookup | bulk_receive, scan_receive, sync | Held; no verified runtime contract for this page |
+| 87 | WAREHOUSE | /warehouse/in_out_management/out | empty | list, detail, export, print | create, submit | Held; no verified runtime contract for this page |
+| 88 | WAREHOUSE | /warehouse/third_warehouse/goods | empty | list, detail | map, unmap | Held; no verified runtime contract for this page |
+| 89 | WAREHOUSE | /warehouse/push_products | empty | list, detail | push | Held; no verified runtime contract for this page |
+| 90 | WAREHOUSE | /warehouse/third_warehouse/bundle_goods | empty | list, detail | create, map | Held; no verified runtime contract for this page |
+| 91 | WAREHOUSE | /warehouse/third_warehouse/stock_order | empty | list, detail | create, update, submit, approve | Held; no verified runtime contract for this page |
+| 92 | WAREHOUSE | /warehouse/third_warehouse/auth_list | verified | providers_list, authorized_list | authorize | Unauthorized count only; authorization held |
+| 93 | WAREHOUSE | /warehouse/third_warehouse/stock_up_suggest | empty | list, detail, export, settings_get | generate_order, quantity_update, safety_stock_update, settings_update, merchant_update | Held; no verified runtime contract for this page |
+| 94 | DATA | /stat/summary | verified | summary, ranking | — | Held; no verified runtime contract for this page |
+| 95 | DATA | /stat/data_large_screen | empty | summary, ranking, trend | — | Held; no verified runtime contract for this page |
+| 96 | DATA | /stat/profit_statistics/overview | verified | summary | — | Profit summary only |
+| 97 | DATA | /stat/profit_statistics/detail | verified | list, detail | — | Profit summary only; detailed list/export held |
+| 98 | DATA | /stat/item/summary | verified | list, export | — | Held; no verified runtime contract for this page |
+| 99 | DATA | /stat/item/sale | verified | list, export | — | Held; no verified runtime contract for this page |
+| 100 | DATA | /stat/order/summary | error | list, export | — | Held; no verified runtime contract for this page |
+| 101 | DATA | /stat/order/shop | verified | list, export | — | Held; no verified runtime contract for this page |
+| 102 | DATA | /stat/warehouse/goods_sale | empty | list, export, records_export | — | Held; no verified runtime contract for this page |
+| 103 | DATA | /stat/warehouse/warehouse_out_and_in | empty | list, export, records_export | — | Held; no verified runtime contract for this page |
+| 104 | DATA | /stat/packaging | empty | list, export | — | Held; no verified runtime contract for this page |
+| 105 | DATA | /stat/platform/settlement | verified | list, detail, export | — | Settlement summary only; detailed list/export held |
+| 106 | DATA | /stat/order_work/statistics | verified | list | — | Held; no verified runtime contract for this page |
+| 107 | SYSTEM | /auth_shop/index | verified | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sync, sort | Store list and local sync only |
+| 108 | SYSTEM | /auth_detail/index | verified | summary | — | Held; no verified runtime contract for this page |
+| 109 | SYSTEM | /stat/shop-health | verified | list, detail | — | Held; no verified runtime contract for this page |
+| 110 | SYSTEM | /account/users | verified | list, detail | create, update, disable | Held; no verified runtime contract for this page |
+| 111 | SYSTEM | /account/roles | verified | list, detail | create, update, delete | Held; no verified runtime contract for this page |
+| 112 | SYSTEM | /account/resource_package | verified | list, detail, entitlement_get | buy | Held; no verified runtime contract for this page |
+| 113 | SYSTEM | /account/buy_history | empty | list, detail | — | Held; no verified runtime contract for this page |
+| 114 | PRODUCTS | /common_collect_box/claim_setting?platform=shopee (Upload Settings Shopee) | verified | get, keywords_list, groups_list | update, keywords_update, groups_update | Held; no verified runtime contract for this page |
+| 115 | SYSTEM | /auth_shop/index?platform=shopee (Stores Authorization Shopee) | verified | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Store list and local sync only |
+| 116 | HEADER | unknown (APP) | verified | info | — | Held; no verified runtime contract for this page |
+| 117 | HEADER | unknown (Language) | verified | options_list | update | Held; no verified runtime contract for this page |
+| 118 | HEADER | unknown (Sync) | partial | status | sync | Local Seller sync status only; native global sync held |
+| 119 | HEADER | /en-us/help_center/index.html (Help Center) | verified | directory, search, article_get | — | Held; no verified runtime contract for this page |
+| 120 | HEADER | /id/help_center/index.html (Help Center Indonesia) | verified | directory, search, article_get | — | Held; no verified runtime contract for this page |
+| 121 | HEADER | unknown (User icon/account settings) | verified | profile_get, preferences_get | profile_update, preferences_update, password_change | Held; no verified runtime contract for this page |
+| 122 | SYSTEM | https://www.askchat.com/ (Customer Service) | verified | link_get | — | Held; no verified runtime contract for this page |
+| 123 | HOME | https://www.topwms.com/ (TopWMS) | verified | link_get | — | Held; no verified runtime contract for this page |
+| 124 | SYSTEM | /account/setting/exchange_rate (Account settings) | empty | list | create, update, delete | Held; no verified runtime contract for this page |
+| 125 | WAREHOUSE | /warehouse/third_warehouse/warehouse_list (Third-party warehouse) | empty | list | — | Held; no verified runtime contract for this page |
+| 126 | SYSTEM | /account/setting (Account settings) | verified | get | preferences_update, password_reset | Held; no verified runtime contract for this page |
+| 127 | SYSTEM | /account/setting/tax_setting (Account settings) | verified | list | update | Held; no verified runtime contract for this page |
+| 128 | WAREHOUSE | /warehouse/shelf_management/shelf_list (Private warehouse) | empty | list | create, update, delete | Held; no verified runtime contract for this page |
+| 129 | SYSTEM | /auth_shop/index (Store authorization variant) | verified | list | — | Store list and local sync only |
+| 130 | SYSTEM | /auth_shop/index (Store authorization variant) | verified | list | — | Store list and local sync only |
+| 131 | SYSTEM | /auth_shop/index (Store authorization variant) | empty | list | — | Store list and local sync only |
+| 132 | SYSTEM | /auth_shop/index (Store authorization variant) | verified | list | — | Store list and local sync only |
+| 133 | SYSTEM | /auth_shop/index (Store authorization variant) | verified | list | — | Store list and local sync only |

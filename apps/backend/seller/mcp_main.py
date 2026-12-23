@@ -41,6 +41,8 @@ class AccountProductDetail(AccountProducts):
 class AccountReports(Reports,Account): pass
 class AccountTracking(Tracking,Account): pass
 class AccountTrackingDetail(TrackingDetail,Account): pass
+class SyncTracking(Account):
+    status: Literal["normal","pause","all"] = "all"
 class SyncOrders(Account):
     platform: Platform = "shopee"
 class SyncProducts(Account):
@@ -70,10 +72,15 @@ PRODUCT_ATTRIBUTE = "easyboss_product_update_attribute"
 WRITE_TOOLS = {WRITE_TOOL, PRODUCT_WRITE, PRODUCT_TITLE, PRODUCT_ATTRIBUTE}
 SYNC_ORDERS = "easyboss_sync_orders"
 SYNC_PRODUCTS = "easyboss_sync_products"
-SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS}
+SYNC_STORES = "easyboss_sync_stores"
+SYNC_TRACKING = "easyboss_sync_tracking"
+SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    SYNC_STORES: (SyncOrders,"Antrekan refresh daftar toko dari EasyBoss ke Seller. Tidak mengubah toko atau otorisasi marketplace."),
+    SYNC_TRACKING: (SyncTracking,"Antrekan refresh pelacakan normal/terhenti dari EasyBoss ke Seller; tidak memulai, menghentikan atau mengubah tracking upstream."),
+    "easyboss_capability_inventory": (Empty,"Inventaris domain EasyBoss, batas kontrak yang terverifikasi dan fungsi yang ditahan. Tidak membuka endpoint baru."),
     SYNC_ORDERS: (SyncOrders, "Antrekan refresh data pesanan dari EasyBoss ke database Seller (tidak mengubah pesanan marketplace)."),
     SYNC_PRODUCTS: (SyncProducts, "Antrekan refresh produk dari EasyBoss ke database Seller. Tidak mengubah produk, harga atau stok marketplace."),
     "easyboss_sync_status": (Account, "Status sinkronisasi lokal Seller, waktu terakhir, antrean dan jumlah data."),
@@ -127,8 +134,14 @@ def invoke(db,broker,user,name,arguments,scope):
             if name=="easyboss_sync_status":
                 value={"datasets":[status_view(x) for x in db.scalars(select(SyncDataset).where(SyncDataset.account_id==account.id))]}
             else:
-                keys=([f"orders:{args.platform}",f"orders:{args.platform}:waitProcess"] if name==SYNC_ORDERS else
-                      [f"products:{args.platform}:{v}" for v in (("onsale","offline") if args.status=="all" else (args.status,))])
+                if name==SYNC_ORDERS:
+                    keys=[f"orders:{args.platform}",f"orders:{args.platform}:waitProcess"]
+                elif name==SYNC_STORES:
+                    keys=[f"stores:{args.platform}"]
+                elif name==SYNC_TRACKING:
+                    keys=[f"tracking:{v}" for v in (("normal","pause") if args.status=="all" else (args.status,))]
+                else:
+                    keys=[f"products:{args.platform}:{v}" for v in (("onsale","offline") if args.status=="all" else (args.status,))]
                 if not all(eligible(db,account_id,k) for k in keys):
                     raise Denied("Layanan sinkronisasi tidak aktif")
                 value={"datasets":[status_view(enqueue(db,account_id,k)) for k in keys],
@@ -144,6 +157,9 @@ def invoke(db,broker,user,name,arguments,scope):
                                       args.keyword,args.search_by,args.page,args.page_size,args.native_status)
             except HTTPException as exc:
                 raise ProductDenied(str(exc.detail)) from None
+        elif name=="easyboss_capability_inventory":
+            from seller.capability_inventory import inventory
+            value=inventory()
         elif name=="easyboss_get_tracking":
             account_id=args.account_id if db.get(EasyBossAccount,args.account_id) else None
             value=run_account(db,broker,args.account_id,"tracking_detail",args.model_dump(exclude={"account_id"}))

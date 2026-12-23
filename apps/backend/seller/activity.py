@@ -75,6 +75,8 @@ for name, label in {
     "list_accounts": "Lihat akun EasyBoss", "account_status": "Periksa koneksi EasyBoss",
     "catalog_search": "Cari katalog", "catalog_get": "Lihat katalog",
     "sync_orders": "Sinkronkan pesanan ke Seller", "sync_products": "Sinkronkan produk ke Seller",
+    "sync_stores": "Sinkronkan toko ke Seller", "sync_tracking": "Sinkronkan pelacakan ke Seller",
+    "search_product_catalog": "Cari katalog produk", "capability_inventory": "Lihat inventaris kemampuan",
     "sync_status": "Lihat status sinkronisasi", "list_tracking": "Lihat pelacakan", "get_tracking": "Lihat jalur logistik",
     "list_stores": "Lihat toko", "list_orders": "Lihat pesanan",
     "get_order_detail": "Lihat detail pesanan", "list_products": "Lihat produk",
@@ -106,7 +108,7 @@ def scoped(user):
         return literal(True)
     if user.role == "account_admin":
         actors = select(User.id).where(or_(User.id == user.id, User.staff_owner_id == user.id))
-        return or_(AuditLog.account_id.in_(account_ids(user)), AuditLog.actor_id.in_(actors))
+        return or_(AuditLog.account_id.in_(account_ids(user)), and_(AuditLog.account_id.is_(None), AuditLog.actor_id.in_(actors)))
     return AuditLog.actor_id == user.id
 
 
@@ -159,8 +161,16 @@ def activity(actor_id: str | None = None, account_id: str | None = None,
         fail(403,"Modul riwayat tidak aktif.")
     scope = scoped(user)
     if user.role == "staff":
-        permitted = [a.id for a in db.scalars(select(EasyBossAccount).join(StaffScope,StaffScope.account_id == EasyBossAccount.id).where(StaffScope.user_id == user.id)) if service_allowed(db,user,a.owner_id,"activity")]
-        scope = and_(scope,or_(AuditLog.account_id.is_(None),AuditLog.account_id.in_(permitted)))
+        permitted = []
+        for grant in db.scalars(select(StaffScope).where(StaffScope.user_id == user.id)):
+            account = db.get(EasyBossAccount,grant.account_id)
+            if not service_allowed(db,user,account.owner_id,"activity"):
+                continue
+            condition = AuditLog.account_id == grant.account_id
+            if grant.store_ids is not None:
+                condition = and_(condition,or_(AuditLog.store_id.is_(None),AuditLog.store_id.in_(grant.store_ids)))
+            permitted.append(condition)
+        scope = and_(scope,or_(AuditLog.account_id.is_(None),*permitted))
     q = select(AuditLog).where(scope)
     actor_query = select(User).where(User.id.in_(select(AuditLog.actor_id).where(scope)))
     accounts_query = select(EasyBossAccount).where(EasyBossAccount.id.in_(select(AuditLog.account_id).where(scope)))
