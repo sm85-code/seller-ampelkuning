@@ -31,6 +31,8 @@ def fixture(key,account="A"):
     row={spec.fields[0]:9007199254740993,"private":"hidden","accessToken":"hidden"}
     if "shopId" in spec.fields:
         row["shopId"]=account
+    if spec.row_platform:
+        row["platform"]=spec.row_platform
     data={spec.group:[row]}
     if spec.mode=="page":
         data[spec.total_key]=1
@@ -58,6 +60,10 @@ def test_native_product_marketing_reads(mcp_env,monkeypatch):
         assert req.url.host=="www.easyboss.com"
         params=parse_qs(req.url.query.decode() if req.method=="GET" else req.content.decode(),keep_blank_values=True)
         candidates=[(k,s) for k,s in candidates if all(params.get(f)==[str(v)] for f,v in s.params)]
+        if not candidates and req.url.path=="/api/auth/shop/getShopList":
+            # Existing verified-store lookup for other marketplace-bound tools.
+            assert params.get("platform") in (["shopee"],["tiktok"],["lazada"]) and params.get("pageSize")==["1000"]
+            return original.handle_request(req)
         if "erpPromotionType" in params:
             candidates=[(k,s) for k,s in candidates if "erpPromotionType" in dict(s.params)]
         assert len(candidates)==1
@@ -162,3 +168,26 @@ def test_pr49_exact_observed_forms_and_projection():
     row={"shopeeAdsProductCampaignId":9007199254740993,"shopId":"A","adName":"Synthetic","expense":"100","broadRoi":"2","accessToken":"private","customerName":"private"}
     projected=output("ad_campaigns_shopee",{"promotionList":[row],"total":1},args_for("ad_campaigns_shopee"),[])["rows"][0]
     assert projected=={"shopeeAdsProductCampaignId":"9007199254740993","shopId":"A","adName":"Synthetic","expense":"100","broadRoi":"2"}
+
+
+def test_pr50_observed_auth_and_nested_flash_forms():
+    from seller.product_marketing_reads import OTHER_AUTH_PLATFORMS
+    from seller.shipping_contract import form_fields
+    for platform in OTHER_AUTH_PLATFORMS:
+        key=f"authorized_stores_{platform}"
+        spec=PRODUCT_READS[key]
+        assert (spec.method,spec.path)==("POST","/api/auth/shop/getShopList")
+        assert product_payload(key,args_for(key,page=2))=={"platform":platform,"site":"","keyword":"","isCnsc":"","onlyReauthorization":"0","isAuthInvalid":"","pageNo":2,"pageSize":20}
+        value=fixture(key);value["shopList"][0]["platform"]="foreign"
+        with pytest.raises(BrokerError):output(key,value,args_for(key),[])
+    for platform in (*OTHER_AUTH_PLATFORMS,"shopee"):
+        key=f"store_groups_{platform}"
+        spec=PRODUCT_READS[key]
+        assert (spec.method,spec.path)==("GET","/api/auth/account/getShopGroupList")
+        assert product_payload(key,args_for(key))=={"platform":platform}
+        value=fixture(key);value["shopGroupList"][0]["platform"]="foreign"
+        with pytest.raises(BrokerError):output(key,value,args_for(key),[])
+    key="flash_sales_shopee"
+    spec=PRODUCT_READS[key]
+    assert (spec.method,spec.path)==("POST","/api/platform/shopee/marketing/flash_sale/search")
+    assert form_fields(product_payload(key,args_for(key,page=2),["A","B"]))=={"pageNo":"2","pageSize":"20","filter[shopIds][0]":"A","filter[shopIds][1]":"B","filter[runStatus]":"","filter[keywordType]":"title","filter[keywordContentRp]":"ss"}

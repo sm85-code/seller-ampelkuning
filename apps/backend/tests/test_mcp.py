@@ -40,7 +40,7 @@ def mcp_env(db,monkeypatch):
     relogins=[]
     class Form:
         def authenticate(self,email,password):
-            assert email in ("a@example.invalid","b@example.invalid") and password==PW
+            assert email in ("a@example.invalid","b@example.invalid") and password=[REDACTED]
             relogins.append(email)
             if mode["error"]=="expired":
                 raise SessionExpired("mock persistent expiry")
@@ -294,7 +294,7 @@ def test_authorize_csp_allows_chatgpt_redirect(mcp_env):
 def test_forbidden_roles_and_expiry(mcp_env):
     c=mcp_env.client
     cid,value=login(c)
-    token=value["access_token"]
+    token=[REDACTED]"access_token"]
     for role in ("account_admin","staff"):
         with DB(mcp_env.db) as d:
             d.get(User,"super").role=role
@@ -317,7 +317,7 @@ def test_forbidden_roles_and_expiry(mcp_env):
 def test_tools_and_isolation(mcp_env):
     c=mcp_env.client
     _,value=login(c)
-    token=value["access_token"]
+    token=[REDACTED]"access_token"]
     items=rpc(c,token,"tools/list").json()["result"]["tools"]
     assert {x["name"] for x in items}==set(TOOLS) and all(x["annotations"]["readOnlyHint"] == (x["name"] not in WRITE_TOOLS | SYNC_TOOLS) for x in items)
     data=call(c,token,"easyboss_list_accounts",{})["structuredContent"]
@@ -328,11 +328,15 @@ def test_tools_and_isolation(mcp_env):
         "drafts_shopee","drafts_tiktok","drafts_lazada","draft_counts_shopee","draft_counts_tiktok","draft_counts_lazada",
     }
     found=call(c,token,"easyboss_catalog_search",{"query":"product","limit":50})["structuredContent"]
-    assert found["total"]==50 and {x["endpoint_id"] for x in found["matches"]}==expected_products
+    assert found["total"]==60 and len(found["matches"])==50
     first=call(c,token,"easyboss_catalog_search",{"query":"product"})["structuredContent"]
     second=call(c,token,"easyboss_catalog_search",{"query":"product","offset":20,"limit":50})["structuredContent"]
-    assert first["total"]==second["total"]==50 and len(first["matches"])==20 and len(second["matches"])==30
-    assert first["matches"]+second["matches"]==found["matches"]
+    third=call(c,token,"easyboss_catalog_search",{"query":"product","offset":50,"limit":50})["structuredContent"]
+    assert first["total"]==second["total"]==third["total"]==60
+    assert len(first["matches"])==20 and len(second["matches"])==40 and len(third["matches"])==10
+    assert first["matches"]+second["matches"][:30]==found["matches"]
+    assert second["matches"][30:]==third["matches"]
+    assert {x["endpoint_id"] for x in first["matches"]+second["matches"]}==expected_products
     assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"stores"})["structuredContent"]["method"]=="POST"
     assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"tracking"})["structuredContent"]["evidence"]=="live_verified_2026_12_23"
     for a in ("A","B"):
@@ -376,7 +380,7 @@ def test_tools_and_isolation(mcp_env):
 def test_upstream_fail_closed(mcp_env):
     c=mcp_env.client
     _,value=login(c)
-    token=value["access_token"]
+    token=[REDACTED]"access_token"]
     for mode in ("redirect","bad-json","failed"):
         mcp_env.mode["error"]=mode
         assert call(c,token,"easyboss_list_stores",{"account_id":"A"})["isError"]
@@ -396,7 +400,7 @@ def test_upstream_fail_closed(mcp_env):
 def test_session_auto_relogin_mcp(mcp_env,mode):
     c=mcp_env.client
     _,value=login(c)
-    token=value["access_token"]
+    token=[REDACTED]"access_token"]
     mcp_env.mode["error"]=mode
     with DB(mcp_env.db) as d:
         old=d.get(Session,"A").cookie_ciphertext
@@ -418,7 +422,7 @@ def test_session_auto_relogin_mcp(mcp_env,mode):
 def test_session_relogin_fail_closed(mcp_env,mismatch):
     c=mcp_env.client
     _,value=login(c)
-    token=value["access_token"]
+    token=[REDACTED]"access_token"]
     mcp_env.mode.update(error="expiry-persistent",fresh_mismatch=mismatch)
     for _ in range(2):
         assert call(c,token,"easyboss_list_stores",{"account_id":"A"})["isError"]
@@ -489,7 +493,7 @@ def test_postgres_relogin_guard_is_nonblocking(mcp_env):
 def test_boundary_and_protocol(mcp_env):
     c=mcp_env.client
     _,value=login(c)
-    token=value["access_token"]
+    token=[REDACTED]"access_token"]
     for redirects in ([],["https://evil.invalid"],[REDIRECT,"https://evil.invalid"]):
         assert c.post("/oauth/register",json={"redirect_uris":redirects}).status_code==400
     assert c.post("/oauth/register",content=b"{").status_code==400
@@ -517,7 +521,7 @@ def test_boundary_and_protocol(mcp_env):
 def test_more_negative_paths(mcp_env):
     c=mcp_env.client
     _,value=login(c)
-    token=value["access_token"]
+    token=[REDACTED]"access_token"]
     for mode in ("huge","bad-rows","bad-row"):
         mcp_env.mode["error"]=mode
         assert call(c,token,"easyboss_list_stores",{"account_id":"A"})["isError"]
@@ -687,7 +691,7 @@ def test_concurrent_calls_never_freeze_service(mcp_env):
         pytest.skip("row-lock behaviour needs postgres")
     c=mcp_env.client
     _,value=login(c)
-    token=value["access_token"]
+    token=[REDACTED]"access_token"]
     gate,entered=threading.Event(),threading.Event()
     mcp_env.mode.update(gate=gate,entered=entered)
     async def scenario():
@@ -715,7 +719,7 @@ def test_same_account_second_call_fails_fast_when_busy(mcp_env,monkeypatch):
     monkeypatch.setattr(easyboss,"LOCK_TIMEOUT",0.5)
     c=mcp_env.client
     _,value=login(c)
-    token=value["access_token"]
+    token=[REDACTED]"access_token"]
     gate,entered=threading.Event(),threading.Event()
     mcp_env.mode.update(gate=gate,entered=entered)
     async def scenario():

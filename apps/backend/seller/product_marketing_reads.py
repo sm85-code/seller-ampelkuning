@@ -18,6 +18,7 @@ class Read:
     platform: str = ""
     shop_filter: str = ""
     total_key: str = "total"
+    row_platform: str = ""
 
 def page(method,path,group,fields,description,params=(),platform="",shop_filter="",total_key="total"):
     return Read(method,path,group,"page",tuple(fields.split()),description,params,platform,shop_filter,total_key)
@@ -33,6 +34,9 @@ PROMOTION="tiktokPromotionId shopId platformPromotionId title promotionType prod
 DEAL_COUNTS="allCount ongoingCount upcomingCount expiredCount"
 
 PRODUCT_READS={
+    "flash_sales_shopee": page("POST",SH+"/marketing/flash_sale/search","flashSaleList",
+        "shopeeFlashSaleId flashSaleId platformFlashSaleId shopId timeslotId startTime endTime gmtStartTime gmtEndTime gmtLocalStartTime gmtLocalEndTime itemCount enableItemCount remindmeCount clickCount status gmtLastRsync gmtCreate gmtModified shopName failItemCount isEnabled runStatus isEnableAutoExtension",
+        "Daftar flash sale Shopee; tidak memicu sinkron",(("filter[runStatus]",""),("filter[keywordType]","title"),("filter[keywordContentRp]","ss")),"shopee","filter[shopIds]"),
     "watermark_groups": simple("POST","/api/watermark/watermark/getWatermarkGroupList","group","list",
         "watermarkGroupId name parentId level watermarkTotal","Daftar grup watermark tingkat teratas"),
     "ad_campaigns_shopee": page("POST",SH+"/ads/ads/searchProductCampaignList","promotionList",
@@ -109,8 +113,20 @@ for platform,biz in (("lazada","voucher"),("shopee","discount"),("shopee","vouch
         f"/api/platform/{platform}/item/marketing_auto_extension/getAutoExtensionToggle","","toggle","toggle",
         f"Status auto-extension {platform} {biz}; tidak mengaktifkan",(("bizType",biz),))
 
+# Fixed platform bindings; the account session establishes the authorization scope.
+# No authorization URL, credentials, tokens or arbitrary platform are accepted.
+OTHER_AUTH_PLATFORMS=("daraz","akulaku","tokopediaTk","tokopedia")
+for platform in (*OTHER_AUTH_PLATFORMS,"shopee"):
+    PRODUCT_READS[f"store_groups_{platform}"]=Read("GET","/api/auth/account/getShopGroupList","shopGroupList","list",
+        tuple("shopGroupId platform groupName gmtCreate gmtModified shopCount".split()),
+        f"Daftar grup toko {platform}",(("platform",platform),),row_platform=platform)
+for platform in OTHER_AUTH_PLATFORMS:
+    PRODUCT_READS[f"authorized_stores_{platform}"]=Read("POST","/api/auth/shop/getShopList","shopList","page",
+        tuple("shopId platform platformShopName shopNick site status authStatus platformStatus gmtExpire gmtLastAuth gmtLastRsync sort".split()),
+        f"Daftar otorisasi toko {platform}; tanpa data autentikasi",(("platform",platform),("site",""),("keyword",""),("isCnsc",""),("onlyReauthorization","0"),("isAuthInvalid","")),row_platform=platform)
+
 EMPTY_LIVE={"product_templates_shopee","price_templates_shopee","picture_system_list","shop_category_rules_shopee",
-            "top_picks_shopee","vouchers_shopee","add_on_deals_shopee","bundle_deals_shopee","flash_sales_tiktok"}
+            "top_picks_shopee","vouchers_shopee","add_on_deals_shopee","bundle_deals_shopee","flash_sales_tiktok"} | {f"{prefix}_{platform}" for prefix in ("store_groups","authorized_stores") for platform in OTHER_AUTH_PLATFORMS}
 
 def product_payload(key,args,shop_ids=()):
     spec=PRODUCT_READS[key]
@@ -167,6 +183,8 @@ def output_product(key,result,args,secrets):
         row=string_ids(project(raw,spec.fields,secrets),tuple(k for k in spec.fields if k.endswith("Id")))
         if not isinstance(row.get(spec.fields[0]),str) or not row[spec.fields[0]]:
             raise BrokerError("Identitas produk/pemasaran berubah")
+        if spec.row_platform and row.get("platform")!=spec.row_platform:
+            raise BrokerError("Identitas platform otorisasi berubah")
         items.append(row)
     if spec.mode=="list":
         return {**base,"rows":items,"total":len(items),"complete":True}
