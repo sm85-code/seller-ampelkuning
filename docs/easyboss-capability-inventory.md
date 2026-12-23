@@ -73,7 +73,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 66 | PURCHASE | /warehouse/warehousing | verified | pending_list, lookup | receive | Held; no verified runtime contract for this page |
 | 67 | PURCHASE | /warehouse/logs | empty | list, detail | — | Held; no verified runtime contract for this page |
 | 68 | PURCHASE | /purchase/supplier | empty | list, detail, export | create, update, import, delete, sort | Held; no verified runtime contract for this page |
-| 69 | WAREHOUSE | /warehouse/goods/index | empty | list, detail, groups_list, export | create, update, group_update, bulk_update, import | Held; no verified runtime contract for this page |
+| 69 | WAREHOUSE | /warehouse/goods/index | empty | list, detail, groups_list, export | create, update, group_update, bulk_update, import | Single-mode goods list (empty live, official UI schema) and counts; detail, groups, other modes and mutations held |
 | 70 | WAREHOUSE | /warehouse/goods/match | verified | list, detail | auto_map, import, sync, map, unmap | Held; no verified runtime contract for this page |
 | 71 | WAREHOUSE | /warehouse/packaging | empty | list, detail | create, update | Held; no verified runtime contract for this page |
 | 72 | WAREHOUSE | /warehouse/goods_storage_rsync | empty | list, detail, records_list | create, update, delete, sync | Held; no verified runtime contract for this page |
@@ -83,8 +83,8 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 76 | WAREHOUSE | /warehouse/checklist | empty | list, detail, print | stock_in, import, bulk_update | Held; no verified runtime contract for this page |
 | 77 | WAREHOUSE | /warehouse/batch_storage | empty | list, detail, export | — | Held; no verified runtime contract for this page |
 | 78 | WAREHOUSE | /warehouse/outbound | empty | list, detail, export | stock_out, stock_in | Held; no verified runtime contract for this page |
-| 79 | WAREHOUSE | /warehouse/setting | verified | list, detail | create, update | Held; no verified runtime contract for this page |
-| 80 | WAREHOUSE | /warehouse/shelf_management/shelf_cellList | verified | list, detail, export, print_barcode | create, update, import | Held; no verified runtime contract for this page |
+| 79 | WAREHOUSE | /warehouse/setting | verified | list, detail | create, update | Internal warehouse list; detail and mutations held |
+| 80 | WAREHOUSE | /warehouse/shelf_management/shelf_cellList | verified | list, detail, export, print_barcode | create, update, import | Shelf reference lookup only (empty live, official UI schema); slot list, detail, export and mutations held |
 | 81 | WAREHOUSE | /warehouse/print_template/index | empty | list, detail, preview | create, update | Held; no verified runtime contract for this page |
 | 82 | WAREHOUSE | /warehouse/transfer | empty | list, detail | create, update, submit, approve | Held; no verified runtime contract for this page |
 | 83 | WAREHOUSE | /warehouse/warehouse_take_stock | empty | list, detail, print | create, update, submit, approve | Held; no verified runtime contract for this page |
@@ -96,7 +96,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 89 | WAREHOUSE | /warehouse/push_products | empty | list, detail | push | Held; no verified runtime contract for this page |
 | 90 | WAREHOUSE | /warehouse/third_warehouse/bundle_goods | empty | list, detail | create, map | Held; no verified runtime contract for this page |
 | 91 | WAREHOUSE | /warehouse/third_warehouse/stock_order | empty | list, detail | create, update, submit, approve | Held; no verified runtime contract for this page |
-| 92 | WAREHOUSE | /warehouse/third_warehouse/auth_list | verified | providers_list, authorized_list | authorize | Unauthorized count only; authorization held |
+| 92 | WAREHOUSE | /warehouse/third_warehouse/auth_list | verified | providers_list, authorized_list | authorize | Unauthorized count and provider directory; authorized accounts and authorization held |
 | 93 | WAREHOUSE | /warehouse/third_warehouse/stock_up_suggest | empty | list, detail, export, settings_get | generate_order, quantity_update, safety_stock_update, settings_update, merchant_update | Held; no verified runtime contract for this page |
 | 94 | DATA | /stat/summary | verified | summary, ranking | — | Native today/yesterday order metrics, today hourly trend, daily platform ranking/trend; SKU ranking and additional filters held |
 | 95 | DATA | /stat/data_large_screen | empty | summary, ranking, trend | — | Held; no verified runtime contract for this page |

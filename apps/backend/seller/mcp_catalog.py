@@ -36,6 +36,9 @@ class Page(Args):
     page: int = Field(1,ge=1,le=1000)
     page_size: int = Field(20,ge=1,le=50)
 
+class WarehouseGoods(Page):
+    page_size: Literal[20] = 20
+
 class CollectBoxItems(Page):
     page_size: Literal[20] = 20
     tab: Literal["all","noClaimed","claimed","collectFail"] = "all"
@@ -106,6 +109,11 @@ CATALOG = {
     "collect_box_quota":Binding("GET","/api/move/common_collect_box/getCommonCollectBoxCurrentCntAndMaxLimit",Empty,"collect_box","Jumlah produk dan kapasitas Collect Box"),
     "collect_box_month":Binding("GET","/api/move/common_collect_box/getCurrMonthCollectInfo",Empty,"collect_box","Kuota Collect Box bulan berjalan"),
     "lazada_choice_count":Binding("GET","/api/order/package/getWaitProcessLazadaChoiceOrderCount",Empty,"orders","Jumlah pesanan Lazada Choice menunggu proses"),
+    "warehouse_list":Binding("GET","/api/warehouse/setting/getWarehouseList",Empty,"warehouse","Daftar gudang internal"),
+    "warehouse_shelf_lookup":Binding("GET","/api/warehouse/setting/getWarehouseShelf",Empty,"warehouse","Referensi rak gudang"),
+    "warehouse_provider_list":Binding("GET","/api/warehouse/third_warehouse/getThirdWarehouseProviderList",Empty,"warehouse","Direktori penyedia gudang pihak ketiga"),
+    "warehouse_goods_single":Binding("POST","/api/warehouse/goods/searchGoodsSkuList",WarehouseGoods,"warehouse","Daftar SKU barang gudang mode single"),
+    "warehouse_goods_counts":Binding("POST","/api/warehouse/goods/getGoodsModeAndGoodsCountMap",Empty,"warehouse","Jumlah barang gudang per mode"),
     "warehouse_unauthorized_count":Binding("GET","/api/warehouse/third_warehouse/getProviderAuthUserAuthStatusUnauthorizedCount",Empty,"warehouse","Jumlah otorisasi gudang pihak ketiga bermasalah"),
 }
 
@@ -113,7 +121,7 @@ def metadata(key):
     b=CATALOG[key]
     return {"endpoint_id":key,"method":b.method,"host":"www.easyboss.com","path":b.path,
             "domain":b.domain,"description":b.description,"input_schema":b.args.model_json_schema(),
-            "evidence":"ui_schema_empty_live_verified_2026_12_24" if key=="collect_box_items" else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
+            "evidence":"ui_schema_empty_live_verified_2026_12_24" if key in ("collect_box_items","warehouse_goods_single","warehouse_shelf_lookup") else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
 
 def resolve(key, arguments):
     if key not in CATALOG:
@@ -144,6 +152,9 @@ def payload(key,a,shop_ids=()):
     if key.startswith("products_"):
         return {"status":a.status,"sortType":"desc","sortField":"platformCreate","keywordType":"title",
                 "keywordContent":a.keyword,"shopId":list(shop_ids),"pageNo":a.page,"pageSize":a.page_size}
+    if key in ("warehouse_goods_single","warehouse_goods_counts"):
+        filters={"platformOuterSkuIdRp":"ss","goodsMode":"single","sortField":"gmtCreate","sortType":"desc"}
+        return {**filters,"page":a.page,"pageSize":a.page_size} if key=="warehouse_goods_single" else filters
     if key=="collect_box_items":
         return {"pageNo":a.page,"pageSize":a.page_size,"filter":{"tabPaneName":a.tab,"sortType":"desc"}}
     if key=="realtime_order_summary":
