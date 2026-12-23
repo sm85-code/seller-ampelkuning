@@ -15,6 +15,7 @@ from seller.easyboss import BrokerError, Denied
 from seller.mcp_oauth import router, principal, ISSUER, SCOPE, bounded_body, error
 from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CollectBoxItems, RealTimeDay, WarehouseGoods, DetailedReport, DetailedProductSales, DraftList, DraftCounts, CATALOG, metadata, resolve
 from seller.mcp_read import run_account, list_accounts
+from seller.warehouse_catalog_extra import LISTS as EXTRA_LISTS, READS as EXTRA_READS
 from seller.warehouse_operations import LISTS as WAREHOUSE_LISTS, COUNTS as WAREHOUSE_COUNTS, DESCRIPTIONS as WAREHOUSE_DESCRIPTIONS
 from seller.mcp_catalog import Platform, Tracking, TrackingDetail
 from seller.sync_engine import eligible, enqueue, status_view
@@ -87,6 +88,10 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    **{f"easyboss_native_{key}":(AccountWarehouseGoods,spec[-1]+"; 20 per halaman, baca saja.") for key,spec in EXTRA_LISTS.items()},
+    **{f"easyboss_native_{key}":(Account,spec[-1]+"; baca saja.") for key,spec in EXTRA_READS.items()},
+    "easyboss_native_warehouse_slots": (NATIVE_STATUS["easyboss_native_warehouse_slots"],"Daftar slot rak pada satu gudang akun terverifikasi."),
+    "easyboss_native_warehouse_slot_counts": (NATIVE_STATUS["easyboss_native_warehouse_slot_counts"],"Jumlah slot per status pada satu gudang akun terverifikasi."),
     "easyboss_native_warehouse_transaction_detail": (NATIVE_STATUS["easyboss_native_warehouse_transaction_detail"],"Rincian barang/lokasi transfer atau pengajuan stok masuk/keluar dari daftar native."),
     "easyboss_native_delete_transfer": (NATIVE_ACTIONS["easyboss_native_delete_transfer"][1],"Hapus transfer menunggu stok keluar, satu record, dry run dan konfirmasi."),
     "easyboss_native_transfer_stock_out": (NATIVE_ACTIONS["easyboss_native_transfer_stock_out"][1],"Proses stok keluar transfer menunggu, mengubah stok nyata bila dikonfirmasi. Dry run dan konfirmasi identik."),
@@ -159,7 +164,7 @@ TOOLS = {
     "easyboss_get_reports":(AccountReports,"Ringkasan laporan profit atau settlement"),
     "easyboss_readonly_xhr_query":(Query,"Jalankan binding katalog yang persis diizinkan; tidak menerima URL, header, atau body mentah"),
 }
-ROUTES={**{f"easyboss_native_{key}":key for key in WAREHOUSE_LISTS | WAREHOUSE_COUNTS},"easyboss_list_stores":"stores","easyboss_list_orders":"orders","easyboss_get_order_detail":"order_detail",
+ROUTES={**{f"easyboss_native_{key}":key for key in EXTRA_LISTS | EXTRA_READS | WAREHOUSE_LISTS | WAREHOUSE_COUNTS},"easyboss_list_stores":"stores","easyboss_list_orders":"orders","easyboss_get_order_detail":"order_detail",
         "easyboss_list_tracking":"tracking","easyboss_get_reports":"reports","easyboss_account_status":"status","easyboss_list_collect_box":"collect_box_sources","easyboss_list_collect_box_items":"collect_box_items",
         "easyboss_native_realtime_orders":"realtime_order_summary","easyboss_native_hourly_sales":"realtime_hourly_sales",
         "easyboss_native_platform_ranking":"realtime_platform_ranking",
