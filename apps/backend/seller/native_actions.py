@@ -14,6 +14,7 @@ from seller.mcp_oauth import expired
 from seller.mcp_read import request_json, xhr, project
 from seller.models import EasyBossAccount, NativeDispatch, Session, User
 from seller.store_operations import require_tiktok_active
+from seller import collect_box_actions as collect
 
 ORDER_SYNC = "/api/order/purchase/rsyncOpOrderByRange"
 ORDER_STATUS = "/api/order/purchase/getRsyncOpOrderResult"
@@ -52,12 +53,26 @@ class NativeTrackingRetry(NativeConfirmation):
     trace_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
 
 
+class NativeCollectTarget(NativeAccount):
+    detail_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    page: int = Field(1,ge=1,le=1000)
+    tab: Literal["all","noClaimed","claimed","collectFail"] = "all"
+
+class NativeCollectDelete(NativeCollectTarget,NativeConfirmation):
+    pass
+
+class NativeCollectClaim(NativeCollectTarget,NativeStore,NativeConfirmation):
+    pass
+
 ACTIONS = {
+    "easyboss_native_delete_collect_item": ("collect_delete",NativeCollectDelete),
+    "easyboss_native_claim_collect_item": ("collect_claim",NativeCollectClaim),
     "easyboss_native_sync_orders": ("orders",NativeOrderSync),
     "easyboss_native_sync_products": ("products",NativeProductSync),
     "easyboss_native_retry_tracking": ("tracking",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    "easyboss_native_collect_item_detail": NativeCollectTarget,
     "easyboss_native_order_sync_status": NativeAccount,
     "easyboss_native_product_sync_status": NativeStore,
 }
@@ -91,6 +106,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name=="easyboss_native_collect_item_detail":
+        return collect.detail(broker,cookies,args)
     secrets=[c["value"] for c in cookies]
     if name=="easyboss_native_order_sync_status":
         result=request_json(broker,cookies,"POST",ORDER_STATUS,{})
@@ -145,9 +162,15 @@ def execute_native(db,broker,user,name,args):
         if not is_write:
             return status(broker,cookies,name,args)
         action=ACTIONS[name][0]
-        path,fields=plan(broker,cookies,action,args)
+        target=None
+        if action in ("collect_delete","collect_claim"):
+            path,fields,target=collect.plan(broker,cookies,action,args,store_check)
+        else:
+            path,fields=plan(broker,cookies,action,args)
         parameters=args.model_dump(exclude={"dry_run","confirm","intent_token"})
         proof={"actor":actor_id,"name":name,"args":parameters,"fields":fields,"session":sha256(cipher.encode()).hexdigest()}
+        if target is not None:
+            proof["target"]=target
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
             # the previous day and current time even when selecting 7 days.
@@ -157,8 +180,8 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
-                    "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False}
+            return {"dry_run":True,"scope":"single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+                    "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
         except SecretError:
@@ -167,7 +190,7 @@ def execute_native(db,broker,user,name,args):
             raise Denied("Konfirmasi kedaluwarsa atau parameter berubah")
         key=sha256(args.intent_token.encode()).hexdigest()
         db.add(NativeDispatch(token_hash=key,account_id=args.account_id,actor_id=actor_id,action=action,status="reserved"))
-        audit(db,actor_id,name,"started",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",None),detail=parameters)
+        audit(db,actor_id,name,"started",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",getattr(args,"detail_id",None)),detail=parameters)
         try:
             db.commit()
         except IntegrityError:
@@ -180,10 +203,12 @@ def execute_native(db,broker,user,name,args):
             result_status="unknown"
             response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
             ensure_success(response)
+            if action=="collect_claim":
+                collect.check_claim_response(response)
             result_status="accepted"
             return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":False,
                     "parameters":parameters,"upstream_dispatched":True}
         finally:
             db.get(NativeDispatch,key).status=result_status
-            audit(db,actor_id,name,"ok" if result_status=="accepted" else "unknown" if result_status=="unknown" else "denied",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",None),detail={"dispatch_status":result_status})
+            audit(db,actor_id,name,"ok" if result_status=="accepted" else "unknown" if result_status=="unknown" else "denied",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",getattr(args,"detail_id",None)),detail={"dispatch_status":result_status})
             db.commit()

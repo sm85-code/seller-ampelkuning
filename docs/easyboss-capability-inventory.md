@@ -6,7 +6,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | # | Domain | Page / variant | UI status | Proposed read | Proposed write | Seller/MCP contract coverage |
 |---:|---|---|---|---|---|---|
 | 1 | HOME | /welcome | verified | schedule_get, notices_list, sales_summary, shortcuts_list | schedule_update | Local Seller overview (partial; not native schedule/notices) |
-| 2 | PRODUCTS | /common_collect_box/index (Scrape Products) | empty | list, detail, preview_link, preview_keyword | scrape_link, scrape_keyword, scrape_extension, scrape_store, delete, claim | Collect Box source/quota/month and four-tab item listing (empty live; row schema from official UI); detail/scrape/claim/mutation held |
+| 2 | PRODUCTS | /common_collect_box/index (Scrape Products) | empty | list, detail, preview_link, preview_keyword | scrape_link, scrape_keyword, scrape_extension, scrape_store, delete, claim | Collect Box source/quota/month/list and editor detail, single-item claim/delete (UI request captured with synthetic row; positive response schema UI-derived); populated live validation, scrape/edit and other mutations held |
 | 3 | PRODUCTS | /common_collect_box/collect_setting (Scrape Products) | verified | get | update | Held; no verified runtime contract for this page |
 | 4 | PRODUCTS | /common_collect_box/claim_setting (Scrape Products) | verified | get, keywords_list, groups_list | update, keywords_update, groups_update | Held; no verified runtime contract for this page |
 | 5 | PRODUCTS | /common/selecting_products_tiktok (Scrape Products) | paid | list, entitlement_get | — | Tidak tersedia di paket saat ini; UI paid-user resource pack required, 24 Dec 2026 WIB; no purchase |

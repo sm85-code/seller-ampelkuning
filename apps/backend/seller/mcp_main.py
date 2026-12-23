@@ -86,6 +86,9 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_collect_item_detail": (NATIVE_STATUS["easyboss_native_collect_item_detail"],"Detail editor Collect Box untuk item terverifikasi pada page/tab akun. Skema UI resmi; belum ada populated live item."),
+    "easyboss_native_delete_collect_item": (NATIVE_ACTIONS["easyboss_native_delete_collect_item"][1],"Hapus satu item Collect Box (irreversible), bukan hapus produk marketplace. Dry run, konfirmasi satu kali dan target identik wajib."),
+    "easyboss_native_claim_collect_item": (NATIVE_ACTIONS["easyboss_native_claim_collect_item"][1],"Klaim satu item Collect Box ke satu toko aktif terverifikasi, bukan publish. Dry run dan konfirmasi identik sekali pakai; periksa draf setelahnya."),
     "easyboss_native_sync_orders": (NATIVE_ACTIONS["easyboss_native_sync_orders"][1], "Native EasyBoss sync orders for the ENTIRE account by 1/3/7/15/30 days. Dry run and identical one-time confirmation required; check native order sync status. No order cancellation or shipping."),
     "easyboss_native_sync_products": (NATIVE_ACTIONS["easyboss_native_sync_products"][1], "Native EasyBoss full product sync for one verified active store. Dry run and identical one-time confirmation; check native product sync status."),
     "easyboss_native_retry_tracking": (NATIVE_ACTIONS["easyboss_native_retry_tracking"][1], "Native EasyBoss Search Again for one exact normal trace, order and store. Dry run and identical one-time confirmation. Read tracking again to verify."),
@@ -211,7 +214,7 @@ def invoke(db,broker,user,name,arguments,scope):
             query=args.query.casefold()
             matches=[metadata(k) for k,b in CATALOG.items() if query in (k+" "+b.path+" "+b.domain+" "+b.description).casefold()]
             value={"observed":351,"runtime_bindings":len(CATALOG),"matches":matches[args.offset:args.offset+args.limit],
-                   "total":len(matches),"held_capabilities":["collect_box_item_detail","collect_box_scrape_claim","collect_box_mutations"]}
+                   "total":len(matches),"held_capabilities":["collect_box_populated_live_detail_validation","collect_box_scrape","collect_box_edit_other_mutations"]}
         elif name=="easyboss_catalog_get":
             if args.endpoint_id not in CATALOG:
                 raise Denied("Endpoint tidak diizinkan")
