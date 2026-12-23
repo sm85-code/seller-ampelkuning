@@ -66,3 +66,30 @@ def test_plans_config_and_legacy(env):
     with DB(env.db) as d:
         assert d.get(User,uid).trial_started_at==start
         assert d.scalar(select(AuditLog).where(AuditLog.operation=='customer_service_update')) is not None
+
+
+def test_service_validation(env):
+    from seller.service import start_trial
+
+    s, a, pending = admin(), client(), client()
+    approved(a,s)
+    uid = a.get('/api/auth/me').json()['id']
+    assert sign(pending,'pending@example.invalid').status_code == 201
+    pending_id = next(x['id'] for x in s.get('/api/admin/customers').json() if x['email']=='pending@example.invalid')
+    url = '/api/admin/customers/'+uid
+    end = (now()+timedelta(days=20)).isoformat()
+    assert s.patch('/api/admin/customers/'+pending_id,json={'status':'suspended'}).status_code == 409
+    assert s.patch(url,json={'status':'active','ends_at':'2099-01-01T00:00:00'}).status_code == 422
+    assert s.patch(url,json={'status':'cancelled','ends_at':end}).status_code == 422
+    assert s.patch(url,json={'ends_at':end}).status_code == 422
+    assert s.patch(url,json={'status':'trial','ends_at':end}).json()['service']['trial_ends_at'] is not None
+    before = a.get('/api/service/me').json()
+    with DB(env.db) as d:
+        start_trial(d,d.get(User,uid))
+        d.commit()
+    assert a.get('/api/service/me').json() == before
+    plan = {'name':'Restricted','modules':['home']}
+    assert s.put('/api/admin/service-plans/INVALID',json=plan).status_code == 422
+    assert s.put('/api/admin/service-plans/custom',json=plan).status_code == 200
+    assert s.put('/api/admin/service-plans/custom',json={**plan,'name':'Updated','active':False}).json()['active'] is False
+    assert s.patch(url,json={'plan_id':'custom'}).status_code == 422

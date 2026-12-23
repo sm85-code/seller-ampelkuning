@@ -155,6 +155,15 @@ def test_accounts_and_staff(env):
     assert st.get("/api/staff").status_code==403 and st.get("/api/admin/accounts").status_code==403
     assert st.post("/api/accounts/requests",json=payload).status_code==403
     assert st.get("/api/auth/me").json()["accounts"][0]["store_ids"]==["store-1"]
+    customer = a.get("/api/auth/me").json()["id"]
+    service = "/api/admin/customers/" + customer
+    assert s.patch(service,json={"overrides":{"orders":False,"stores":False}}).status_code==200
+    assert a.post("/api/accounts/requests",json=payload).status_code==403
+    assert a.post("/api/staff",json={**p,"email":"limited@example.invalid"}).status_code==403
+    assert s.patch(service,json={"overrides":{"orders":False,"home":False,"activity":False}}).status_code==200
+    assert st.get("/api/auth/me").json()["accounts"]==[]
+    assert st.get("/api/activity/changes").status_code==403
+    assert s.patch(service,json={"overrides":{}}).status_code==200
     with DB(env.db) as d:
         u=d.get(User,sid)
         assert authorize(d,u,aid,"orders","read","store-1").id==aid
