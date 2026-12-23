@@ -1,0 +1,51 @@
+from datetime import timedelta
+from sqlalchemy.orm import Session as DB
+from seller.models import SyncDataset,User,now
+from test_foundation import db
+from test_mcp import mcp_env
+from test_dashboard import dashboard
+
+
+def test_scoped_product_catalog(dashboard):
+    env,session=dashboard
+    a,b,staff=map(session,("admin","other","staff"))
+    url="/api/dashboard/product-catalog"
+    def get(c,**args):return c.get(url,params={"account_id":"A",**args})
+    assert get(a).status_code==404
+    assert get(b).status_code==403
+    assert get(staff,store_id="B").status_code==403
+    products=[
+        {"itemId":"001","platformItemId":"PL-1","shopId":"A","itemTitle":"Partisi putih","itemSku":"MAIN-A",
+         "skus":[{"itemSkuId":"S-1","platformSkuId":"PS-1","outerSkuId":"SKU-ALPHA","skuSubName":"Merah"}]},
+        {"itemId":"002","shopId":"B","itemTitle":"Partisi hitam","skus":[{"outerSkuId":"SKU-SECRET"}]},
+        {"itemId":"003","shopId":"A","title":"Kandang","outerSkuId":"MAIN-C","skus":None},
+    ]
+    with DB(env.db) as d:
+        d.add(SyncDataset(account_id="A",dataset="products:shopee:onsale",status="success",
+                          snapshot=products,row_count=3,synced_at=now(),interval_minutes=60))
+        d.commit()
+    before=len(env.seen)
+    v=get(a,keyword="partisi").json()
+    assert v["total"]==2 and not v["stale"] and not v["scoped_total"]
+    assert get(a,keyword="001",search_by="id").json()["products"][0]["itemId"]=="001"
+    assert get(a,keyword="PL-1",search_by="id").json()["total"]==1
+    for q in ("MAIN-A","SKU-ALPHA","S-1","PS-1","Merah","MAIN-C"):
+        assert get(a,keyword=q,search_by="sku").json()["total"]==1
+    assert get(a,keyword="SKU-ALPHA",search_by="title").json()["total"]==0
+    assert get(a,store_id="B").json()["total"]==1
+    page=get(staff,page=1,page_size=1).json()
+    assert page["total"]==2 and page["scoped_total"] and page["next_page"]==2
+    assert get(staff,page=2,page_size=1).json()["products"][0]["itemId"]=="003"
+    assert get(staff,keyword="SECRET").json()["total"]==0
+    assert get(a,status="offline").status_code==404
+    assert get(a,page_size=51).status_code==422
+    assert len(env.seen)==before
+    with DB(env.db) as d:
+        slot=d.get(SyncDataset,("A","products:shopee:onsale"));slot.synced_at=now()-timedelta(hours=2);d.commit()
+    assert get(a).json()["stale"]
+    with DB(env.db) as d:
+        slot=d.get(SyncDataset,("A","products:shopee:onsale"));slot.error_code="upstream_unavailable";slot.synced_at=now();d.commit()
+    assert get(a).json()["stale"]
+    with DB(env.db) as d:
+        d.get(User,"admin").module_overrides={"products":False};d.commit()
+    assert get(a).status_code==403 and get(staff).status_code==403

@@ -1,0 +1,5 @@
+# Tahap 4 — Produk
+Checkpoint dari main a2b828fe20a64d6ea61f5372bd45f1349a5f57ac (Tahap 3 PR #28).
+- Audit: editor nama, atribut, foto, harga/stok dan varian sudah ada di product_actions.py, product_categories.py, product_media.py, product_logistics.py dan UI Produk; 6 dataset produk telah berhasil. MCP detail, harga/stok, judul, atribut dan sinkronisasi sudah tersedia. Jangan menulis ulang atau mengubah kontrak yang terverifikasi.
+- Gap pertama: pencarian daftar live lama hanya judul; staf terbatas toko difilter setelah pagination dan total disembunyikan. Endpoint katalog snapshot baru menyaring akun/toko dan mencari nama, ID, SKU/varian sebelum pagination, dengan total terotorisasi, sumber dan indikator stale. Tidak ada akses ERP atau mutasi marketplace.
+- Pekerjaan berikutnya dalam PR ini: integrasi UX katalog, review status/filter serta kontrak media/varian yang masih terbatas, integrasi MCP SA yang diperlukan dan verifikasi keamanan/pembaruan snapshot setelah perubahan produk. Tidak akan menguji tulis pada produk nyata.
