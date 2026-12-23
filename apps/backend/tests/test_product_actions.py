@@ -535,7 +535,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_sync_orders","easyboss_native_sync_products","easyboss_native_retry_tracking","easyboss_native_reactivate_tracking","easyboss_native_order_sync_status","easyboss_native_product_sync_status",
     }
     legacy={t["name"] for t in directory(LEGACY_SCOPE)}
-    assert len(legacy) == 121
+    assert len(legacy) == 126
     assert {"easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking"}.issubset(legacy)
     assert not {"easyboss_sync_orders","easyboss_sync_products","easyboss_sync_stores","easyboss_sync_tracking"}.intersection(legacy)
 

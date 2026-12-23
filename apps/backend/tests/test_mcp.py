@@ -328,10 +328,10 @@ def test_tools_and_isolation(mcp_env):
         "drafts_shopee","drafts_tiktok","drafts_lazada","draft_counts_shopee","draft_counts_tiktok","draft_counts_lazada",
     }
     found=call(c,token,"easyboss_catalog_search",{"query":"product","limit":50})["structuredContent"]
-    assert found["total"]==45 and {x["endpoint_id"] for x in found["matches"]}==expected_products
+    assert found["total"]==50 and {x["endpoint_id"] for x in found["matches"]}==expected_products
     first=call(c,token,"easyboss_catalog_search",{"query":"product"})["structuredContent"]
     second=call(c,token,"easyboss_catalog_search",{"query":"product","offset":20,"limit":50})["structuredContent"]
-    assert first["total"]==second["total"]==45 and len(first["matches"])==20 and len(second["matches"])==25
+    assert first["total"]==second["total"]==50 and len(first["matches"])==20 and len(second["matches"])==30
     assert first["matches"]+second["matches"]==found["matches"]
     assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"stores"})["structuredContent"]["method"]=="POST"
     assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"tracking"})["structuredContent"]["evidence"]=="live_verified_2026_12_23"
