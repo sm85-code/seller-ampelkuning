@@ -102,7 +102,7 @@ def metadata(key):
     b=CATALOG[key]
     return {"endpoint_id":key,"method":b.method,"host":"www.easyboss.com","path":b.path,
             "domain":b.domain,"description":b.description,"input_schema":b.args.model_json_schema(),
-            "evidence":"source_and_mock_pending_live"}
+            "evidence":"live_verified_2026_12_23" if key=="tracking" else "source_and_mock_pending_live"}
 
 def resolve(key, arguments):
     if key not in CATALOG:

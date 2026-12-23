@@ -62,6 +62,13 @@ def trace_details(broker,cookies,args):
                 or raw.get("logisticsNo")!=item.get("logisticsNo")):
             raise BrokerError("Identitas riwayat tidak sesuai")
         trace=raw.get("traceInfo")
+        # Live EasyBoss returns an explicit null traceInfo with success and
+        # matching IDs for packages waiting for carrier events. It is not a
+        # transport failure. Missing keys/malformed non-null data still fail closed.
+        if "traceInfo" in raw and trace is None:
+            item["events"]=[]
+            item["timeline_available"]=False
+            continue
         if not isinstance(trace,dict):
             raise BrokerError("Riwayat pelacakan belum tersedia")
         events=[]
@@ -71,4 +78,5 @@ def trace_details(broker,cookies,args):
                 raise BrokerError("Format riwayat pelacakan berubah")
             events.append(event)
         item["events"]=sorted(events,key=lambda x:x["updateTime"],reverse=True)
+        item["timeline_available"]=bool(events)
     return {"tracking":matches}

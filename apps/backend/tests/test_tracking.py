@@ -18,7 +18,7 @@ def test_tracking_and_mcp(dashboard):
     path="/api/dashboard/tracking/ORDER-A"
     args={"account_id":"A","store_id":"A"}
     result=a.get(path,params=args).json()["tracking"]
-    assert len(result)==1 and len(result[0]["events"])==2
+    assert len(result)==1 and len(result[0]["events"])==2 and result[0]["timeline_available"] is True
     assert result[0]["events"][0]["updateTime"]==1798020000
     assert "hidden" not in str(result)
     assert b.get(path,params=args).status_code==403
@@ -33,6 +33,14 @@ def test_tracking_and_mcp(dashboard):
     t=call(env.client,access,"easyboss_get_tracking",{"account_id":"A","order_number":"ORDER-A","store_id":"A"})
     assert t["structuredContent"]["tracking"][0]["events"]==result[0]["events"]
     assert call(env.client,access,"easyboss_get_tracking",{"account_id":"B","order_number":"ORDER-A","store_id":"A"})["structuredContent"]=={"tracking":[]}
+    env.mode["tracking_wait"]=True
+    waiting=a.get(path,params=args)
+    assert waiting.status_code==200
+    assert waiting.json()["tracking"][0]["events"]==[]
+    assert waiting.json()["tracking"][0]["timeline_available"] is False
+    via_mcp=call(env.client,access,"easyboss_get_tracking",{"account_id":"A","order_number":"ORDER-A","store_id":"A"})["structuredContent"]
+    assert via_mcp["tracking"][0]["timeline_available"] is False
+    env.mode["tracking_wait"]=False
     env.mode["error"]="redirect"
     assert a.get(path,params=args).status_code==503
     env.mode["error"]="identity"
