@@ -5,7 +5,7 @@ from seller.mcp_catalog import CATALOG
 # These are page counts, not counts of verified executable endpoints.
 DOMAINS = [
     {"domain":"HOME","pages":2,"supported":["local account overview via store/order reads"],"held":["schedule","notices","shortcuts","TopWMS link integration"]},
-    {"domain":"PRODUCTS","pages":39,"supported":["list/detail Shopee TikTok Lazada","catalogue search and local sync","native per-store full product sync and status","price/stock/title","typed attribute edits","Collect Box source/quota/month and item list (four tabs, empty live verified)"],"held":["Collect Box item detail/scrape/claim/mutations","create/delete/publish/unlist","variant structure changes","large photo upload in MCP","product copy/templates/watermarks","marketing/vouchers/ads","other marketplace authorization"]},
+    {"domain":"PRODUCTS","pages":39,"supported":["list/detail Shopee TikTok Lazada","catalogue search and local sync","native per-store full product sync and status","native five-tab draft/publication list and counts for Shopee/TikTok/Lazada","price/stock/title","typed attribute edits","Collect Box source/quota/month and item list (four tabs, empty live verified)"],"held":["Collect Box item detail/scrape/claim/mutations","create/delete/publish/unlist","variant structure changes","large photo upload in MCP","product copy/templates/watermarks","marketing/vouchers/ads","other marketplace authorization"]},
     {"domain":"ORDERS","pages":23,"supported":["list/count/detail","shipping options/confirmed arrange/label","tracking list/history/local sync and native normal trace retry","native account-wide 1/3/7/15/30 day order sync and status","profit summary","Lazada Choice count"],"held":["native order-number/custom-range/selected order sync","native start/stop tracking","cancel/return approval","manual/retail order creation","scan inspection/shipment","automatic shipping and routing rules","after-sales operations and exports"]},
     {"domain":"PURCHASE","pages":6,"supported":[],"held":["purchase suggestions/orders/approval","supplier management","receiving and purchase logs"]},
     {"domain":"WAREHOUSE","pages":27,"supported":["third-party warehouse unauthorized count and provider directory","internal warehouses and shelf reference","single-mode goods list and goods counts"],"held":["multi/bundle goods lists, inventory mutations/matching/packaging","warehouse receiving/outbound/transfer/count","shelf/PDA/print templates","third-party warehouse authorization and operations"]},
@@ -23,7 +23,7 @@ PACKAGE_UNAVAILABLE=[
 def inventory():
     return {"audit_date":"2026-12-11","page_dispositions":133,"observed_xhr":351,
             "runtime_read_bindings":len(CATALOG),"domains":DOMAINS,
-            "held_pages":101,"partial_pages":29,"package_unavailable_pages":3,
+            "held_pages":98,"partial_pages":32,"package_unavailable_pages":3,
             "package_unavailable":PACKAGE_UNAVAILABLE,
             "scope":"Super Admin only; Seller refresh is local, not a native marketplace mutation.",
             "coverage_note":"UI observation and proposed operations are not verified request contracts. Held capabilities are unavailable, not simulated.",

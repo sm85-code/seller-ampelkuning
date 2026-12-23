@@ -13,7 +13,7 @@ from seller.auth import configure, db_dep, audit
 from seller.models import EasyBossAccount
 from seller.easyboss import BrokerError, Denied
 from seller.mcp_oauth import router, principal, ISSUER, SCOPE, bounded_body, error
-from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CollectBoxItems, RealTimeDay, WarehouseGoods, DetailedReport, DetailedProductSales, CATALOG, metadata, resolve
+from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CollectBoxItems, RealTimeDay, WarehouseGoods, DetailedReport, DetailedProductSales, DraftList, DraftCounts, CATALOG, metadata, resolve
 from seller.mcp_read import run_account, list_accounts
 from seller.mcp_catalog import Platform, Tracking, TrackingDetail
 from seller.sync_engine import eligible, enqueue, status_view
@@ -42,6 +42,8 @@ class AccountProductDetail(AccountProducts):
 class AccountReports(Reports,Account): pass
 class AccountRealTimeDay(RealTimeDay,Account): pass
 class AccountDetailedReport(DetailedReport,Account): pass
+class AccountDraftList(DraftList,Account): pass
+class AccountDraftCounts(DraftCounts,Account): pass
 class AccountDetailedProductSales(DetailedProductSales,Account): pass
 class AccountWarehouseGoods(WarehouseGoods,Account): pass
 class AccountCollectBoxItems(CollectBoxItems,Account): pass
@@ -124,6 +126,8 @@ TOOLS = {
     "easyboss_native_list_warehouse_providers":(Account,"Direktori penyedia gudang pihak ketiga, bukan otorisasi. Tidak mengeluarkan kredensial."),
     "easyboss_native_list_warehouse_goods":(AccountWarehouseGoods,"Daftar SKU barang gudang native mode single, 20 per halaman. Baca saja."),
     "easyboss_native_warehouse_goods_counts":(Account,"Jumlah barang gudang native per mode single/multi/bundle/all. Baca saja."),
+    "easyboss_native_list_drafts":(AccountDraftList,"Daftar draf dan publikasi produk native Shopee/TikTok/Lazada, lima status, baca saja."),
+    "easyboss_native_draft_counts":(AccountDraftCounts,"Jumlah draf/publikasi produk per status dan platform, baca saja."),
     "easyboss_native_product_report":(AccountDetailedReport,"Laporan produk native 7 hari terakhir, toko marketplace terverifikasi."),
     "easyboss_native_sales_distribution":(AccountDetailedReport,"Distribusi penjualan produk native 7 hari terakhir."),
     "easyboss_native_product_sales":(AccountDetailedProductSales,"Laporan penjualan per produk native 7 hari terakhir, pagination 20."),
@@ -217,7 +221,7 @@ def invoke(db,broker,user,name,arguments,scope):
             if name=="easyboss_readonly_xhr_query":
                 key,params=args.endpoint_id,args.arguments
             else:
-                key="products_"+args.platform if name in ("easyboss_list_products","easyboss_get_product_detail") else ROUTES[name]
+                key="products_"+args.platform if name in ("easyboss_list_products","easyboss_get_product_detail") else "drafts_"+args.platform if name=="easyboss_native_list_drafts" else "draft_counts_"+args.platform if name=="easyboss_native_draft_counts" else ROUTES[name]
                 params=args.model_dump(exclude={"account_id","item_id"})
             if key!="status" or name!="easyboss_account_status":
                 resolve(key,params)
