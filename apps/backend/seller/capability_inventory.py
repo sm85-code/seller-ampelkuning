@@ -9,14 +9,22 @@ DOMAINS = [
     {"domain":"ORDERS","pages":23,"supported":["list/count/detail","shipping options/confirmed arrange/label","tracking list/history/local sync and native normal trace retry","native account-wide 1/3/7/15/30 day order sync and status","profit summary","Lazada Choice count"],"held":["native order-number/custom-range/selected order sync","native start/stop tracking","cancel/return approval","manual/retail order creation","scan inspection/shipment","automatic shipping and routing rules","after-sales operations and exports"]},
     {"domain":"PURCHASE","pages":6,"supported":[],"held":["purchase suggestions/orders/approval","supplier management","receiving and purchase logs"]},
     {"domain":"WAREHOUSE","pages":27,"supported":["third-party warehouse unauthorized count and provider directory","internal warehouses and shelf reference","single-mode goods list and goods counts"],"held":["multi/bundle goods lists, inventory mutations/matching/packaging","warehouse receiving/outbound/transfer/count","shelf/PDA/print templates","third-party warehouse authorization and operations"]},
-    {"domain":"DATA","pages":13,"supported":["profit/settlement summary per platform and date","native realtime order summary, hourly sales and daily platform ranking"],"held":["SKU ranking/breakdown and other trends","item/order/shop/warehouse detailed analytics and exports"]},
+    {"domain":"DATA","pages":13,"supported":["profit/settlement summary per platform and date","native realtime order summary, hourly sales and daily platform ranking","native seven-day product status, sales distribution, product sales and store reports"],"held":["SKU ranking/breakdown and other trends","additional date filters, order/warehouse detailed analytics and exports"]},
     {"domain":"SYSTEM","pages":17,"supported":["store list/local sync","account identity/status"],"held":["native authorization/groups/shop health","EasyBoss native user/role and account settings","packages/purchase history","tax/exchange-rate/preferences"]},
     {"domain":"HEADER","pages":6,"supported":["local sync status"],"held":["native global sync (remaining modes)","language/profile/password","help center and app links"]},
+]
+
+PACKAGE_UNAVAILABLE=[
+    {"page":5,"feature":"TikTok Hot Sale","path":"/common/selecting_products_tiktok"},
+    {"page":6,"feature":"Shopee Hot Sale","path":"/common/selecting_products_shopee"},
+    {"page":7,"feature":"Lazada Hot Sale","path":"/common_collect_box/selecting_products_lazada"},
 ]
 
 def inventory():
     return {"audit_date":"2026-12-11","page_dispositions":133,"observed_xhr":351,
             "runtime_read_bindings":len(CATALOG),"domains":DOMAINS,
+            "held_pages":101,"partial_pages":29,"package_unavailable_pages":3,
+            "package_unavailable":PACKAGE_UNAVAILABLE,
             "scope":"Super Admin only; Seller refresh is local, not a native marketplace mutation.",
             "coverage_note":"UI observation and proposed operations are not verified request contracts. Held capabilities are unavailable, not simulated.",
             "auto_cancel":False,"erp_integration":False}

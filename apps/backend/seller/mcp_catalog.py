@@ -6,7 +6,8 @@ _shops, eb_pesanan_list/detail, eb_produk_list, _bill.
 All other observed endpoints are held until typed replay evidence exists.
 """
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from seller.easyboss import Denied
@@ -67,6 +68,14 @@ class Products(Page):
     status: Literal["onsale","offline"] = "onsale"
     keyword: str = Field("",max_length=100)
 
+class DetailedReport(Args):
+    platform: Literal["all","shopee","tiktok","lazada"] = "all"
+class DetailedProductSales(DetailedReport):
+    page: int = Field(1,ge=1,le=1000)
+    page_size: Literal[20] = 20
+
+DETAIL_REPORT_KEYS=("report_product_status","report_sales_distribution","report_product_sales","report_store_sales")
+
 class RealTimeDay(Args):
     day: Literal["today","yesterday"] = "today"
 
@@ -103,6 +112,10 @@ CATALOG = {
     "realtime_order_summary":Binding("GET","/api/stat/order/getTodayOrderData",RealTimeDay,"reports","Ringkasan transaksi native hari ini atau kemarin"),
     "realtime_hourly_sales":Binding("GET","/api/stat/order/getGoodsSkuSaleData",Empty,"reports","Tren penjualan per jam hari ini"),
     "realtime_platform_ranking":Binding("GET","/api/stat/order/getTopFiveOrderAmountPlatformDataList",Empty,"reports","Peringkat penjualan platform dan tren harian"),
+    "report_product_status":Binding("POST","/api/stat/order/getStatItemStatusDtList",DetailedReport,"reports","Laporan produk dan tren status harian"),
+    "report_sales_distribution":Binding("POST","/api/stat/order/getOrderItemCountRateList",DetailedReport,"reports","Distribusi penjualan produk per toko"),
+    "report_product_sales":Binding("POST","/api/stat/order/getStatOrderItemList",DetailedProductSales,"reports","Laporan penjualan produk per toko"),
+    "report_store_sales":Binding("POST","/api/stat/order/getShopStatOrderList",DetailedReport,"reports","Laporan transaksi per toko"),
     "reports":Binding("POST","/api/order/bill/getOrderTotalBillStat",Reports,"reports","Ringkasan profit atau settlement per tanggal"),
     "collect_box_items":Binding("POST","/api/move/common_collect_box/searchDetailList",CollectBoxItems,"collect_box","Daftar item Collect Box per tab"),
     "collect_box_sources":Binding("GET","/api/move/common_collect_box/getCollectedSourceList",Empty,"collect_box","Daftar sumber koleksi; bukan daftar item"),
@@ -163,6 +176,17 @@ def payload(key,a,shop_ids=()):
         return {"statDay":"today","isExcludeMarketingOrder":"0"}
     if key=="realtime_platform_ranking":
         return {"dateType":"day","isExcludeMarketingOrder":"0"}
+    if key in DETAIL_REPORT_KEYS:
+        end=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
+        common={"filterDays":"7","gmtDateFrom":(end-timedelta(days=6)).isoformat(),"gmtDateTo":end.isoformat(),"shopFilterType":"shopId","shopIds":list(shop_ids)}
+        if key=="report_product_status":
+            return {**common,"dateType":"day"}
+        if key in ("report_sales_distribution","report_product_sales"):
+            common.update(statDimension="spu",itemFilter={"title":"","titleRp":"ss"})
+            if key=="report_sales_distribution":
+                return {**common,"itemSplitType":"shop"}
+            return {**common,"pageNo":a.page,"pageSize":a.page_size}
+        return common
     if key=="reports":
         return {"platform":a.platform,"currency":"IDR","orderGmtType":a.basis,"dataDimension":"order",
                 "gmtStartFrom":a.date_from+" 01:00:00",
