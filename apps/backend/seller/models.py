@@ -1,7 +1,7 @@
 """Local metadata schema. No plaintext secrets or raw upstream responses."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import uuid4
-from sqlalchemy import String, Text, DateTime, Integer, ForeignKey, UniqueConstraint, CheckConstraint, Boolean, ForeignKeyConstraint, JSON, Index, text
+from sqlalchemy import String, Text, Date, DateTime, Integer, BigInteger, ForeignKey, UniqueConstraint, CheckConstraint, Boolean, ForeignKeyConstraint, JSON, Index, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 def now():
@@ -216,4 +216,44 @@ class SyncDataset(Base):
     __table_args__ = (
         CheckConstraint("status IN ('queued','running','success','failed')", name="sync_dataset_status"),
         Index("ix_sync_dataset_due", "status", "due_at"),
+    )
+
+
+class BillingConfig(Base):
+    __tablename__ = "billing_config"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payment_instructions: Mapped[str] = mapped_column(Text, default="")
+    __table_args__ = (CheckConstraint("id = 1", name="billing_config_singleton"),)
+
+
+class BillingRate(Base):
+    __tablename__ = "billing_rates"
+    plan_id: Mapped[str] = mapped_column(ForeignKey("service_plans.id"), primary_key=True)
+    amount_idr: Mapped[int] = mapped_column(BigInteger)
+    period_days: Mapped[int] = mapped_column(Integer)
+    __table_args__ = (CheckConstraint("amount_idr BETWEEN 0 AND 1000000000000 AND period_days BETWEEN 1 AND 3660", name="billing_rate_bounds"),)
+
+
+class BillingInvoice(Base):
+    __tablename__ = "billing_invoices"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    customer_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    plan_id: Mapped[str] = mapped_column(ForeignKey("service_plans.id"))
+    plan_name: Mapped[str] = mapped_column(String(100))
+    amount_idr: Mapped[int] = mapped_column(BigInteger)
+    period_start: Mapped[date] = mapped_column(Date)
+    period_end: Mapped[date] = mapped_column(Date)
+    due_date: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(16), default="unpaid")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verified_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    payment_note: Mapped[str] = mapped_column(Text, default="")
+    service_applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("status IN ('paid','unpaid') AND revision >= 1", name="billing_invoice_state"),
+        CheckConstraint("amount_idr BETWEEN 0 AND 1000000000000 AND period_end >= period_start", name="billing_invoice_bounds"),
+        CheckConstraint("(status = 'paid' AND paid_at IS NOT NULL AND verified_by IS NOT NULL) OR (status = 'unpaid' AND paid_at IS NULL AND verified_by IS NULL)", name="billing_invoice_verification"),
     )
