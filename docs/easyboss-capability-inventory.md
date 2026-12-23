@@ -52,20 +52,20 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 45 | ORDERS | /order/manual_order | verified | form_get, detail | create, update, ship | Held; no verified runtime contract for this page |
 | 46 | ORDERS | /order/retail_order | verified | form_get, sku_lookup, print_receipt | create, upload_voucher | Held; no verified runtime contract for this page |
 | 47 | ORDERS | /stat/profit_statistics/detail | verified | list, detail | — | Profit summary only; detailed list/export held |
-| 48 | ORDERS | /order/commission_rate_setting | verified | get | update | Held; no verified runtime contract for this page |
+| 48 | ORDERS | /order/commission_rate_setting | verified | get | update | Native commission settings list for Lazada, TikTok and Tokopedia Shop; category detail and updates held |
 | 49 | ORDERS | /purchase/after_sale_order | verified | list, detail, export | return_stock_in, notes_update, tag_update, sync | Held; no verified runtime contract for this page |
 | 50 | ORDERS | /order/setting/logistics_agent | verified | get, templates_list | update, template_update | Held; no verified runtime contract for this page |
 | 51 | ORDERS | /order/setting/pickup_address | verified | get | update | Held; no verified runtime contract for this page |
 | 52 | ORDERS | /order/logistics_tracking | verified | list, detail, export | start_tracking, stop_tracking | List/detail/local sync; native normal trace retry and paused trace Activate Again; manual stop not exposed in current UI, export held |
 | 53 | ORDERS | /order/customer_management/customer_list | empty | list, detail | create, update | Held; no verified runtime contract for this page |
-| 54 | ORDERS | /order/setting/package_auto_arrange | verified | list, detail | create, update, delete | Held; no verified runtime contract for this page |
-| 55 | ORDERS | /order/setting/package_logistics_rule | empty | list, detail | create, update, delete, priority_update | Held; no verified runtime contract for this page |
-| 56 | ORDERS | /order/setting/package_warehouse_rule | empty | list, detail | create, update, delete | Held; no verified runtime contract for this page |
-| 57 | ORDERS | /order/setting/package_marking_rule | empty | list, detail | create, update, delete | Held; no verified runtime contract for this page |
-| 58 | ORDERS | /order/package_gift_rule/index | empty | list, detail | create, update, delete | Held; no verified runtime contract for this page |
+| 54 | ORDERS | /order/setting/package_auto_arrange | verified | list, detail | create, update, delete | Native auto pack rule list with bounded rule content; full detail and actions held |
+| 55 | ORDERS | /order/setting/package_logistics_rule | empty | list, detail | create, update, delete, priority_update | Native enabled logistics rule list and status counts; other filters, details and actions held |
+| 56 | ORDERS | /order/setting/package_warehouse_rule | empty | list, detail | create, update, delete | Native warehouse allocation rule list; details and actions held |
+| 57 | ORDERS | /order/setting/package_marking_rule | empty | list, detail | create, update, delete | Native marking rule list; details and actions held |
+| 58 | ORDERS | /order/package_gift_rule/index | empty | list, detail | create, update, delete | Native gift rule list; detail/counts and actions held |
 | 59 | ORDERS | /order/setting/print_setting | empty | get, templates_list, preview | update, template_create, template_update | Held; no verified runtime contract for this page |
-| 60 | ORDERS | /order/setting/stock_setting | verified | get | update | Held; no verified runtime contract for this page |
-| 61 | ORDERS | /order/setting/process_setting | verified | get, operation_log | update | Held; no verified runtime contract for this page |
+| 60 | ORDERS | /order/setting/stock_setting | verified | get | update | Native inventory/process setting projection; updates held |
+| 61 | ORDERS | /order/setting/process_setting | verified | get, operation_log | update | Native process and TikTok setting projection; logs and updates held |
 | 62 | ORDERS | /order/hosting_platform_order/lazada_purchase_order | empty | list, detail | pack, sync, ship | Lazada Choice count only |
 | 63 | PURCHASE | /purchase/suggest | empty | list, detail, export, settings_get | generate_po, defer, quantity_update, supplier_update, settings_update | Native out-of-stock suggestions, configuration and running status; other filters/actions held |
 | 64 | PURCHASE | /purchase/goods | empty | list, detail, export, print | create, update, import, submit, approve, reject, cancel | Native PO list and counts; detail, other filters and actions held |
@@ -114,8 +114,8 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 107 | SYSTEM | /auth_shop/index | verified | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sync, sort | Store list and local sync only |
 | 108 | SYSTEM | /auth_detail/index | verified | summary | — | Held; no verified runtime contract for this page |
 | 109 | SYSTEM | /stat/shop-health | verified | list, detail | — | Held; no verified runtime contract for this page |
-| 110 | SYSTEM | /account/users | verified | list, detail | create, update, disable | Held; no verified runtime contract for this page |
-| 111 | SYSTEM | /account/roles | verified | list, detail | create, update, delete | Held; no verified runtime contract for this page |
+| 110 | SYSTEM | /account/users | verified | list, detail | create, update, disable | Native members list; excludes login identifiers/IP, nested roles, detail and actions held |
+| 111 | SYSTEM | /account/roles | verified | list, detail | create, update, delete | Native roles list; permissions detail and actions held |
 | 112 | SYSTEM | /account/resource_package | verified | list, detail, entitlement_get | buy | Held; no verified runtime contract for this page |
 | 113 | SYSTEM | /account/buy_history | empty | list, detail | — | Held; no verified runtime contract for this page |
 | 114 | PRODUCTS | /common_collect_box/claim_setting?platform=shopee (Upload Settings Shopee) | verified | get, keywords_list, groups_list | update, keywords_update, groups_update | Held; no verified runtime contract for this page |
@@ -128,7 +128,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 121 | HEADER | unknown (User icon/account settings) | verified | profile_get, preferences_get | profile_update, preferences_update, password_change | Held; no verified runtime contract for this page |
 | 122 | SYSTEM | https://www.askchat.com/ (Customer Service) | verified | link_get | — | Held; no verified runtime contract for this page |
 | 123 | HOME | https://www.topwms.com/ (TopWMS) | verified | link_get | — | Held; no verified runtime contract for this page |
-| 124 | SYSTEM | /account/setting/exchange_rate (Account settings) | empty | list | create, update, delete | Held; no verified runtime contract for this page |
+| 124 | SYSTEM | /account/setting/exchange_rate (Account settings) | empty | list | create, update, delete | Native account exchange rate list and currency codes; actions held |
 | 125 | WAREHOUSE | /warehouse/third_warehouse/warehouse_list (Third-party warehouse) | empty | list | — | Native authorized provider list with warehouse projection; other detail held |
 | 126 | SYSTEM | /account/setting (Account settings) | verified | get | preferences_update, password_reset | Held; no verified runtime contract for this page |
 | 127 | SYSTEM | /account/setting/tax_setting (Account settings) | verified | list | update | Held; no verified runtime contract for this page |

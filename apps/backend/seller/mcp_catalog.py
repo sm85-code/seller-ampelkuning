@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from seller.easyboss import Denied
+from seller.order_system_reads import CONFIG_READS, EMPTY_LIVE as CONFIG_EMPTY_LIVE, config_payload
 from seller.warehouse_catalog_extra import LISTS as EXTRA_LISTS, READS as EXTRA_READS, ROOT as EXTRA_ROOT
 from seller.warehouse_operations import LISTS as WAREHOUSE_LISTS, COUNTS as WAREHOUSE_COUNTS, DESCRIPTIONS as WAREHOUSE_DESCRIPTIONS
 
@@ -41,6 +42,9 @@ class Page(Args):
 
 class WarehouseGoods(Page):
     page_size: Literal[20] = 20
+
+class CommissionSettings(Args):
+    platform: Literal["lazada","tiktok","tokopediaTk"]
 
 class CollectBoxItems(Page):
     page_size: Literal[20] = 20
@@ -112,6 +116,7 @@ class Binding:
     description: str
 
 CATALOG = {
+    **{key:Binding("GET",spec[0],WarehouseGoods if spec[2]=="page" else CommissionSettings if spec[2]=="commission" else Empty,"orders" if key.startswith("order_") else "system",spec[-1]) for key,spec in CONFIG_READS.items()},
     **{key:Binding(spec[0],EXTRA_ROOT+spec[1],WarehouseGoods,"purchase" if key.startswith("purchase_") else "warehouse",spec[-1]) for key,spec in EXTRA_LISTS.items()},
     **{key:Binding(spec[0],EXTRA_ROOT+spec[1],Empty,"purchase" if key.startswith("purchase_") else "warehouse",spec[-1]) for key,spec in EXTRA_READS.items()},
     **{key:Binding(spec[0],spec[1],WarehouseGoods,"warehouse",WAREHOUSE_DESCRIPTIONS[key]) for key,spec in WAREHOUSE_LISTS.items()},
@@ -151,7 +156,7 @@ def metadata(key):
     b=CATALOG[key]
     return {"endpoint_id":key,"method":b.method,"host":"www.easyboss.com","path":b.path,
             "domain":b.domain,"description":b.description,"input_schema":b.args.model_json_schema(),
-            "evidence":"ui_schema_empty_live_verified_2026_12_24" if key in WAREHOUSE_LISTS or key in EXTRA_LISTS or key=="warehouse_authorized_providers" or key in ("collect_box_items","warehouse_goods_single","warehouse_shelf_lookup","drafts_tiktok","drafts_lazada") else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
+            "evidence":"ui_schema_empty_live_verified_2026_12_24" if key in WAREHOUSE_LISTS or key in EXTRA_LISTS or key in CONFIG_EMPTY_LIVE or key=="warehouse_authorized_providers" or key in ("collect_box_items","warehouse_goods_single","warehouse_shelf_lookup","drafts_tiktok","drafts_lazada") else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
 
 def resolve(key, arguments):
     if key not in CATALOG:
@@ -168,6 +173,8 @@ def resolve(key, arguments):
     return b,a
 
 def payload(key,a,shop_ids=()):
+    if key in CONFIG_READS:
+        return config_payload(key,a)
     if key in EXTRA_LISTS:
         spec=EXTRA_LISTS[key]
         return {spec[-2]:a.page,"pageSize":a.page_size,**spec[3]}
