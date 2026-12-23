@@ -20,10 +20,10 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 13 | PRODUCTS | /common_collect_box/price_warning/index (General Functions) | verified | get | update | Held; no verified runtime contract for this page |
 | 14 | PRODUCTS | /common_collect_box/item_info_united/index (General Functions) | empty | list, detail | create, update, delete | Held; no verified runtime contract for this page |
 | 15 | PRODUCTS | /lazada/collect_box/items (Lazada (Products)) | empty | list, detail | create, update, delete, publish, unlist, bulk_update, sync | Held; no verified runtime contract for this page |
-| 16 | PRODUCTS | /lazada/item/item (Lazada (Products)) | verified | list, detail | create, update, delete, publish, unlist, bulk_update, sync | List/detail/price/stock/title/typed attributes/local sync; lifecycle and creation held |
+| 16 | PRODUCTS | /lazada/item/item (Lazada (Products)) | verified | list, detail | create, update, delete, publish, unlist, bulk_update, sync | List/detail/price/stock/title/typed attributes/local sync; native per-store full sync/status; lifecycle and creation held |
 | 17 | PRODUCTS | /lazada/marketing/voucher (Lazada (Products)) | verified | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
 | 18 | PRODUCTS | /shopee/collect_box/items (Shopee (Products)) | empty | list, detail | create, update, delete, publish, unlist, bulk_update, sync | Held; no verified runtime contract for this page |
-| 19 | PRODUCTS | /shopee/item/item (Shopee (Products)) | verified | list, detail | create, update, delete, publish, unlist, bulk_update, sync | List/detail/price/stock/title/typed attributes/local sync; lifecycle and creation held |
+| 19 | PRODUCTS | /shopee/item/item (Shopee (Products)) | verified | list, detail | create, update, delete, publish, unlist, bulk_update, sync | List/detail/price/stock/title/typed attributes/local sync; native per-store full sync/status; lifecycle and creation held |
 | 20 | PRODUCTS | /shopee/item/shop_category/index (Shopee (Products)) | empty | list, detail, preview | create, auto_categorize_update, bulk_update, sort, sync | Held; no verified runtime contract for this page |
 | 21 | PRODUCTS | /shopee/item/unsalable (Shopee (Products)) | empty | list, detail, export | bulk_process, lock, unlock | Held; no verified runtime contract for this page |
 | 22 | PRODUCTS | /shopee/marketing/discount (Shopee (Products)) | empty | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
@@ -36,7 +36,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 29 | PRODUCTS | /shopee/marketing/advertisement (Shopee (Products)) | verified | list, detail, entitlement_get | — | Held; no verified runtime contract for this page |
 | 30 | PRODUCTS | /shopee/marketing/flash_sale (Shopee (Products)) | empty | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
 | 31 | PRODUCTS | /tiktok/collect_box/items (TikTok (Products)) | empty | list, detail | create, update, delete, publish, unlist, bulk_update, sync | Held; no verified runtime contract for this page |
-| 32 | PRODUCTS | /tiktok/item/item (TikTok (Products)) | verified | list, detail | create, update, delete, publish, unlist, bulk_update, sync | List/detail/price/stock/title/typed attributes/local sync; lifecycle and creation held |
+| 32 | PRODUCTS | /tiktok/item/item (TikTok (Products)) | verified | list, detail | create, update, delete, publish, unlist, bulk_update, sync | List/detail/price/stock/title/typed attributes/local sync; native per-store full sync/status; lifecycle and creation held |
 | 33 | PRODUCTS | /tiktok/marketing/discount (TikTok (Products)) | empty | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
 | 34 | PRODUCTS | /tiktok/marketing/flashSale (TikTok (Products)) | empty | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
 | 35 | PRODUCTS | /tiktok/marketing/voucher (TikTok (Products)) | verified | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
@@ -44,8 +44,8 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 37 | PRODUCTS | /auth_shop/index?platform=akulaku (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Held; no verified runtime contract for this page |
 | 38 | PRODUCTS | /auth_shop/index?platform=tokopediaTk (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Held; no verified runtime contract for this page |
 | 39 | PRODUCTS | /auth_shop/index?platform=tokopedia (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Held; no verified runtime contract for this page |
-| 40 | ORDERS | /order/package/index | verified | list, detail, count, filter_get, export, print_subproduct | filter_update, collection_update, refresh_rule, import_logistics, sync, accept, ship, bulk_accept, bulk_ship | List/count/detail/options/confirmed arrange/label/local sync; other actions held |
-| 41 | ORDERS | /order/package/all | verified | list, detail, count, filter_get, export, print_subproduct | filter_update, sync | List/count/detail/options/confirmed arrange/label/local sync; other actions held |
+| 40 | ORDERS | /order/package/index | verified | list, detail, count, filter_get, export, print_subproduct | filter_update, collection_update, refresh_rule, import_logistics, sync, accept, ship, bulk_accept, bulk_ship | List/count/detail/options/confirmed arrange/label/local sync; native account-wide fixed-day sync/status; other actions held |
+| 41 | ORDERS | /order/package/all | verified | list, detail, count, filter_get, export, print_subproduct | filter_update, sync | List/count/detail/options/confirmed arrange/label/local sync; native account-wide fixed-day sync/status; other actions held |
 | 42 | ORDERS | /order/scan_inspection | empty | lookup, settings_get | inspect, settings_update | Held; no verified runtime contract for this page |
 | 43 | ORDERS | /order/scanShipment | empty | lookup, records_list, settings_get, print_receipt | ship, settings_update | Held; no verified runtime contract for this page |
 | 44 | ORDERS | /order/cancel_order_list | empty | list, detail, export, print_label | approve, reject | Held; no verified runtime contract for this page |
@@ -56,7 +56,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 49 | ORDERS | /purchase/after_sale_order | verified | list, detail, export | return_stock_in, notes_update, tag_update, sync | Held; no verified runtime contract for this page |
 | 50 | ORDERS | /order/setting/logistics_agent | verified | get, templates_list | update, template_update | Held; no verified runtime contract for this page |
 | 51 | ORDERS | /order/setting/pickup_address | verified | get | update | Held; no verified runtime contract for this page |
-| 52 | ORDERS | /order/logistics_tracking | verified | list, detail, export | start_tracking, stop_tracking | List/detail/local sync; native start/stop/retry and export held |
+| 52 | ORDERS | /order/logistics_tracking | verified | list, detail, export | start_tracking, stop_tracking | List/detail/local sync; native normal trace retry; start/stop and export held |
 | 53 | ORDERS | /order/customer_management/customer_list | empty | list, detail | create, update | Held; no verified runtime contract for this page |
 | 54 | ORDERS | /order/setting/package_auto_arrange | verified | list, detail | create, update, delete | Held; no verified runtime contract for this page |
 | 55 | ORDERS | /order/setting/package_logistics_rule | empty | list, detail | create, update, delete, priority_update | Held; no verified runtime contract for this page |

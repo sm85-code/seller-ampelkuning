@@ -257,3 +257,15 @@ class BillingInvoice(Base):
         CheckConstraint("amount_idr BETWEEN 0 AND 1000000000000 AND period_end >= period_start", name="billing_invoice_bounds"),
         CheckConstraint("(status = 'paid' AND paid_at IS NOT NULL AND verified_by IS NOT NULL) OR (status = 'unpaid' AND paid_at IS NULL AND verified_by IS NULL)", name="billing_invoice_verification"),
     )
+
+
+class NativeDispatch(Base):
+    """A consumed confirmation; never stores credentials or raw provider responses."""
+    __tablename__ = "native_dispatches"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id"), index=True)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (CheckConstraint("status IN ('reserved','accepted','unknown','not_sent')",name="native_dispatch_state"),)

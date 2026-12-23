@@ -1,0 +1,189 @@
+"""Exact native sync/requery bindings captured in EasyBoss UI with writes blocked."""
+from datetime import datetime, timedelta
+from hashlib import sha256
+from time import time
+from typing import Literal
+from zoneinfo import ZoneInfo
+from pydantic import Field
+from sqlalchemy.exc import IntegrityError
+from seller.crypto import SecretError
+from seller.auth import audit
+from seller.easyboss import AccountContext, BrokerError, Denied, SessionExpired
+from seller.mcp_catalog import Args, Platform
+from seller.mcp_oauth import expired
+from seller.mcp_read import request_json, xhr, project
+from seller.models import EasyBossAccount, NativeDispatch, Session, User
+from seller.store_operations import require_tiktok_active
+
+ORDER_SYNC = "/api/order/purchase/rsyncOpOrderByRange"
+ORDER_STATUS = "/api/order/purchase/getRsyncOpOrderResult"
+PRODUCT_SYNC = "/api/item/item/rsyncFullItem"
+PRODUCT_STATUS = "/api/item/item/getShopFullItemRsycingInfoMap"
+TRACKING_REQUERY = "/api/order/logistics_trace/rsyncLogisticsTrace"
+ID_PATTERN = r"^[A-Za-z0-9_-]+$"
+
+
+class NativeAccount(Args):
+    account_id: str = Field(min_length=1,max_length=36,pattern=ID_PATTERN)
+
+
+class NativeConfirmation(NativeAccount):
+    dry_run: bool = True
+    confirm: bool = False
+    intent_token: str | None = Field(None,max_length=4096)
+
+
+class NativeOrderSync(NativeConfirmation):
+    days: Literal[1,3,7,15,30] = 7
+
+
+class NativeStore(NativeAccount):
+    platform: Platform
+    store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+
+
+class NativeProductSync(NativeStore,NativeConfirmation):
+    pass
+
+
+class NativeTrackingRetry(NativeConfirmation):
+    order_number: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    trace_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+
+
+ACTIONS = {
+    "easyboss_native_sync_orders": ("orders",NativeOrderSync),
+    "easyboss_native_sync_products": ("products",NativeProductSync),
+    "easyboss_native_retry_tracking": ("tracking",NativeTrackingRetry),
+}
+STATUS_TOOLS = {
+    "easyboss_native_order_sync_status": NativeAccount,
+    "easyboss_native_product_sync_status": NativeStore,
+}
+
+
+def access(db, actor_id, account_id, write):
+    user=db.get(User,actor_id,populate_existing=True)
+    a=db.get(EasyBossAccount,account_id,populate_existing=True)
+    if (not user or not user.active or user.role!="super_admin" or not a or
+        a.state!="active" or not a.read_enabled or not a.upstream_id or (write and not a.write_enabled)):
+        raise Denied("Akun atau izin native tidak tersedia")
+    s=db.get(Session,account_id,populate_existing=True)
+    if not s or (s.expires_at and expired(s)):
+        raise SessionExpired("Sesi tidak tersedia")
+    result=(AccountContext(a.id,a.login_email,a.upstream_id),s.cookie_ciphertext)
+    db.rollback()
+    return result
+
+
+def store_check(broker,cookies,args):
+    stores=xhr(broker,cookies,"stores",{"platform":args.platform})
+    matches=[s for s in stores["stores"] if str(s.get("shopId"))==args.store_id]
+    if not stores["complete"] or len(matches)!=1 or matches[0].get("status")!="normal":
+        raise Denied("Toko tidak terverifikasi atau tidak aktif")
+    require_tiktok_active(broker,cookies,args.platform,args.store_id)
+
+
+def ensure_success(result):
+    if (result.get("result") is not True and result.get("result")!="success") or result.get("errors"):
+        raise BrokerError("Respons native belum terverifikasi; periksa status sebelum mencoba lagi")
+
+
+def status(broker,cookies,name,args):
+    secrets=[c["value"] for c in cookies]
+    if name=="easyboss_native_order_sync_status":
+        result=request_json(broker,cookies,"POST",ORDER_STATUS,{})
+        ensure_success(result)
+        progress=result.get("rsyncOpOrderPercentage")
+        mapping=result.get("shopIdAndRsyncOpOrderResultMap")
+        if type(progress) is not int or not 0<=progress<=100 or not isinstance(mapping,dict):
+            raise BrokerError("Skema status sinkron pesanan berubah")
+        return {"progress_percent":progress,"shops":[project(v,("result","percentage","gmtOpStart","gmtOpEnd","successCount","failCount","platformShopName"),secrets) for v in mapping.values()],"scope":"account","source":"EasyBoss native"}
+    store_check(broker,cookies,args)
+    result=request_json(broker,cookies,"POST",PRODUCT_STATUS,{"shopIds":[args.store_id]})
+    ensure_success(result)
+    mapping=result.get("shopFullItemRsycingInfoMap")
+    if not isinstance(mapping,dict) or set(mapping)!={args.store_id}:
+        raise BrokerError("Identitas status sinkron produk berubah")
+    row=project(mapping[args.store_id],("shopId","isExistsRsyncQueue","gmtRsyncItemEnd"),secrets)
+    if str(row.get("shopId"))!=args.store_id or type(row.get("isExistsRsyncQueue")) is not bool:
+        raise BrokerError("Identitas status sinkron produk berubah")
+    return {"store_id":args.store_id,"state":row,"source":"EasyBoss native"}
+
+
+def plan(broker,cookies,action,args):
+    if action=="orders":
+        current=status(broker,cookies,"easyboss_native_order_sync_status",args)
+        if 0<current["progress_percent"]<100:
+            raise Denied("Sinkronisasi pesanan native sedang berlangsung")
+        return ORDER_SYNC,{"rsyncDays":str(args.days)}
+    if action=="products":
+        current=status(broker,cookies,"easyboss_native_product_sync_status",args)
+        if current["state"]["isExistsRsyncQueue"]:
+            raise Denied("Sinkronisasi produk native sedang berlangsung")
+        return PRODUCT_SYNC,{"shopIds":[args.store_id]}
+    data=xhr(broker,cookies,"tracking",{"status":"normal","order_number":args.order_number,"page":1,"page_size":50})
+    matches=[r for r in data["tracking"] if r["shopId"]==args.store_id and r["opOrderPackageLogisticsTraceId"]==args.trace_id]
+    if not data["complete"] or len(matches)!=1:
+        raise Denied("Pelacakan normal tidak ditemukan atau ambigu")
+    return TRACKING_REQUERY,{"opOrderPackageLogisticsTraceIds":[args.trace_id]}
+
+
+def execute_native(db,broker,user,name,args):
+    actor_id=user.id
+    is_write=name in ACTIONS
+    if is_write and not args.dry_run and not args.confirm:
+        raise Denied("Konfirmasi wajib")
+    with broker._locked(args.account_id):
+        context,cipher=access(db,actor_id,args.account_id,is_write)
+        try:
+            cookies=broker._box.open(cipher,purpose="cookie",account_id=args.account_id)
+        except SecretError:
+            raise Denied("Sesi tidak valid") from None
+        broker._identity(context,cookies,"cookie")
+        if not is_write:
+            return status(broker,cookies,name,args)
+        action=ACTIONS[name][0]
+        path,fields=plan(broker,cookies,action,args)
+        parameters=args.model_dump(exclude={"dry_run","confirm","intent_token"})
+        proof={"actor":actor_id,"name":name,"args":parameters,"fields":fields,"session":sha256(cipher.encode()).hexdigest()}
+        if args.dry_run:
+            # Fixed-day native UI also includes a start/end timestamp. It sends
+            # the previous day and current time even when selecting 7 days.
+            date_fields={}
+            if action=="orders":
+                end=datetime.now(ZoneInfo("Asia/Jakarta"))
+                date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
+                             "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
+            token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
+            return {"dry_run":True,"scope":"entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+                    "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False}
+        try:
+            token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
+        except SecretError:
+            raise Denied("Dry run wajib") from None
+        if not isinstance(token,dict) or token.get("proof")!=proof or type(token.get("expires")) is not int or token["expires"]<time():
+            raise Denied("Konfirmasi kedaluwarsa atau parameter berubah")
+        key=sha256(args.intent_token.encode()).hexdigest()
+        db.add(NativeDispatch(token_hash=key,account_id=args.account_id,actor_id=actor_id,action=action,status="reserved"))
+        audit(db,actor_id,name,"started",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",None),detail=parameters)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise Denied("Konfirmasi sudah digunakan; periksa status native") from None
+        result_status="not_sent"
+        try:
+            if access(db,actor_id,args.account_id,True)!=(context,cipher):
+                raise Denied("Sesi berubah")
+            result_status="unknown"
+            response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
+            ensure_success(response)
+            result_status="accepted"
+            return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":False,
+                    "parameters":parameters,"upstream_dispatched":True}
+        finally:
+            db.get(NativeDispatch,key).status=result_status
+            audit(db,actor_id,name,"ok" if result_status=="accepted" else "unknown" if result_status=="unknown" else "denied",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",None),detail={"dispatch_status":result_status})
+            db.commit()

@@ -5,13 +5,13 @@ from seller.mcp_catalog import CATALOG
 # These are page counts, not counts of verified executable endpoints.
 DOMAINS = [
     {"domain":"HOME","pages":2,"supported":["local account overview via store/order reads"],"held":["schedule","notices","shortcuts","TopWMS link integration"]},
-    {"domain":"PRODUCTS","pages":39,"supported":["list/detail Shopee TikTok Lazada","catalogue search and sync","price/stock/title","typed attribute edits","Collect Box source/quota/month"],"held":["Collect Box item list/scrape/claim","create/delete/publish/unlist","variant structure changes","large photo upload in MCP","product copy/templates/watermarks","marketing/vouchers/ads","other marketplace authorization"]},
-    {"domain":"ORDERS","pages":23,"supported":["list/count/detail","shipping options/confirmed arrange/label","tracking list/history/local sync","profit summary","Lazada Choice count"],"held":["native upstream synchronization","native start/stop/retry tracking","cancel/return approval","manual/retail order creation","scan inspection/shipment","automatic shipping and routing rules","after-sales operations and exports"]},
+    {"domain":"PRODUCTS","pages":39,"supported":["list/detail Shopee TikTok Lazada","catalogue search and local sync","native per-store full product sync and status","price/stock/title","typed attribute edits","Collect Box source/quota/month"],"held":["Collect Box item list/scrape/claim","create/delete/publish/unlist","variant structure changes","large photo upload in MCP","product copy/templates/watermarks","marketing/vouchers/ads","other marketplace authorization"]},
+    {"domain":"ORDERS","pages":23,"supported":["list/count/detail","shipping options/confirmed arrange/label","tracking list/history/local sync and native normal trace retry","native account-wide 1/3/7/15/30 day order sync and status","profit summary","Lazada Choice count"],"held":["native order-number/custom-range/selected order sync","native start/stop tracking","cancel/return approval","manual/retail order creation","scan inspection/shipment","automatic shipping and routing rules","after-sales operations and exports"]},
     {"domain":"PURCHASE","pages":6,"supported":[],"held":["purchase suggestions/orders/approval","supplier management","receiving and purchase logs"]},
     {"domain":"WAREHOUSE","pages":27,"supported":["third-party warehouse unauthorized count"],"held":["inventory/matching/packaging","warehouse receiving/outbound/transfer/count","shelf/PDA/print templates","third-party warehouse authorization and operations"]},
     {"domain":"DATA","pages":13,"supported":["profit/settlement summary per platform and date"],"held":["rankings/trends","item/order/shop/warehouse detailed analytics and exports"]},
     {"domain":"SYSTEM","pages":17,"supported":["store list/local sync","account identity/status"],"held":["native authorization/groups/shop health","EasyBoss native user/role and account settings","packages/purchase history","tax/exchange-rate/preferences"]},
-    {"domain":"HEADER","pages":6,"supported":["local sync status"],"held":["native global sync","language/profile/password","help center and app links"]},
+    {"domain":"HEADER","pages":6,"supported":["local sync status"],"held":["native global sync (remaining modes)","language/profile/password","help center and app links"]},
 ]
 
 def inventory():

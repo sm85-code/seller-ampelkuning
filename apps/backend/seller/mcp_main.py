@@ -21,6 +21,7 @@ from seller.models import SyncDataset
 from sqlalchemy import select
 from typing import Literal
 from seller.shipping_contract import ShippingInputError
+from seller.native_actions import ACTIONS as NATIVE_ACTIONS, STATUS_TOOLS as NATIVE_STATUS, execute_native
 from seller.order_actions import OrderTarget, ArrangeOrder, OrderNotFound, execute
 from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, ProductDenied, execute_product
 
@@ -69,7 +70,7 @@ PRODUCT_DETAIL = "easyboss_product_get_detail"
 PRODUCT_WRITE = "easyboss_product_update_price_stock"
 PRODUCT_TITLE = "easyboss_product_update_title"
 PRODUCT_ATTRIBUTE = "easyboss_product_update_attribute"
-WRITE_TOOLS = {WRITE_TOOL, PRODUCT_WRITE, PRODUCT_TITLE, PRODUCT_ATTRIBUTE}
+WRITE_TOOLS = {WRITE_TOOL, PRODUCT_WRITE, PRODUCT_TITLE, PRODUCT_ATTRIBUTE} | set(NATIVE_ACTIONS)
 SYNC_ORDERS = "easyboss_sync_orders"
 SYNC_PRODUCTS = "easyboss_sync_products"
 SYNC_STORES = "easyboss_sync_stores"
@@ -78,6 +79,11 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_sync_orders": (NATIVE_ACTIONS["easyboss_native_sync_orders"][1], "Native EasyBoss sync orders for the ENTIRE account by 1/3/7/15/30 days. Dry run and identical one-time confirmation required; check native order sync status. No order cancellation or shipping."),
+    "easyboss_native_sync_products": (NATIVE_ACTIONS["easyboss_native_sync_products"][1], "Native EasyBoss full product sync for one verified active store. Dry run and identical one-time confirmation; check native product sync status."),
+    "easyboss_native_retry_tracking": (NATIVE_ACTIONS["easyboss_native_retry_tracking"][1], "Native EasyBoss Search Again for one exact normal trace, order and store. Dry run and identical one-time confirmation. Read tracking again to verify."),
+    "easyboss_native_order_sync_status": (NATIVE_STATUS["easyboss_native_order_sync_status"], "Read native EasyBoss order sync progress for entire account; not Seller snapshot status."),
+    "easyboss_native_product_sync_status": (NATIVE_STATUS["easyboss_native_product_sync_status"], "Read native EasyBoss product sync queue/status for one store."),
     SYNC_STORES: (SyncOrders,"Antrekan refresh daftar toko dari EasyBoss ke Seller. Tidak mengubah toko atau otorisasi marketplace."),
     SYNC_TRACKING: (SyncTracking,"Antrekan refresh pelacakan normal/terhenti dari EasyBoss ke Seller; tidak memulai, menghentikan atau mengubah tracking upstream."),
     "easyboss_capability_inventory": (Empty,"Inventaris domain EasyBoss, batas kontrak yang terverifikasi dan fungsi yang ditahan. Tidak membuka endpoint baru."),
@@ -126,7 +132,10 @@ def invoke(db,broker,user,name,arguments,scope):
         if not user.active or user.role!="super_admin" or name not in TOOLS or (name in WRITE_TOOLS | SYNC_TOOLS and scope!=SCOPE):
             raise Denied("Tool tidak diizinkan")
         args=TOOLS[name][0].model_validate(arguments)
-        if name in SYNC_TOOLS or name=="easyboss_sync_status":
+        if name in NATIVE_ACTIONS or name in NATIVE_STATUS:
+            account_id=args.account_id if db.get(EasyBossAccount,args.account_id) else None
+            value=execute_native(db,broker,user,name,args)
+        elif name in SYNC_TOOLS or name=="easyboss_sync_status":
             account = db.get(EasyBossAccount,args.account_id)
             if not account or account.state!="active" or not account.read_enabled:
                 raise Denied("Akun tidak tersedia")
