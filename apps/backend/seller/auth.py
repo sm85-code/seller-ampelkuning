@@ -21,6 +21,8 @@ from seller.real_login import RealLoginBroker, LoginProblem
 from seller.models import (User, EasyBossAccount, AccountRequest, StaffPermission, StaffScope,
                            DashboardSession, Session, AuditLog, now, uid)
 
+from seller.service import allowed as service_allowed, user_allowed, start_trial, service_view
+
 router = APIRouter(prefix="/api")
 COOKIE = "__Host-seller_session"
 MENUS = ("home", "stores", "orders", "products", "collect_box", "reports")
@@ -198,9 +200,11 @@ def super_admin(user: User = Depends(current)):
         fail(403, "Hanya Super Admin.")
     return user
 
-def manager(user: User = Depends(current)):
+def manager(user: User = Depends(current), db: DB = Depends(db_dep)):
     if user.role not in ("super_admin", "account_admin"):
         fail(403, "Tidak memiliki izin mengelola staf.")
+    if not user_allowed(db, user, "staff"):
+        fail(403, "Modul staf tidak aktif untuk layanan ini.")
     return user
 
 def account_admin(user: User = Depends(current)):
@@ -275,7 +279,7 @@ def add_request(db, box, user, payload, kind):
 def signup(payload: Signup, request: Request, db: DB = Depends(db_dep)):
     if db.scalar(select(User.id).where(User.email == payload.easyboss_email)):
         fail(409, "Email sudah terdaftar.")
-    u = User(email=payload.easyboss_email, role="account_admin", active=False, full_name=payload.full_name, whatsapp=payload.whatsapp)
+    u = User(email=payload.easyboss_email, role="account_admin", active=False, service_status="pending", full_name=payload.full_name, whatsapp=payload.whatsapp)
     db.add(u)
     db.flush()
     return add_request(db, request.app.state.box, u, payload, "signup")
@@ -378,6 +382,8 @@ def authorize(db, user, account_id, menu, action="read", store_id=None):
     a = db.get(EasyBossAccount, account_id)
     if not user.active or not a or a.state != "active" or menu not in MENUS or action not in ("read", "write"):
         fail(403, "Akses akun ditolak.")
+    if not service_allowed(db, user, a.owner_id, menu):
+        fail(403, "Modul atau masa layanan tidak aktif.")
     if not (a.read_enabled if action == "read" else a.write_enabled):
         fail(403, "Aksi akun dinonaktifkan.")
     if user.role == "super_admin" or (user.role == "account_admin" and a.owner_id == user.id):
@@ -411,13 +417,20 @@ def me(user: User = Depends(current), db: DB = Depends(db_dep)):
         else:
             menus = {m: ([ "read"] if a.read_enabled else []) + (["write"] if a.write_enabled else []) for m in MENUS}
             stores = None
+        menus = {m: actions for m, actions in menus.items() if service_allowed(db,user,a.owner_id,m)}
+        if not menus and user.role == "staff":
+            continue
         result.append({**account_view(a), "permissions": menus, "store_ids": stores,
                        "session_status": account_status(db, a)["session_status"]})
     return {**user_view(user), "accounts": result, "menus": sorted({m for a in result for m, actions in a["permissions"].items() if actions}),
-            "can_manage_staff": user.role in ("super_admin","account_admin"), "can_review_requests": user.role == "super_admin"}
+            "can_manage_staff": user.role in ("super_admin","account_admin") and user_allowed(db,user,"staff"), "can_review_requests": user.role == "super_admin",
+            "service": service_view(db,user) if user.role == "account_admin" else None,
+            "can_view_activity": user_allowed(db,user,"activity")}
 
 @router.post("/accounts/requests", status_code=201)
 def additional(payload: AccountInput, request: Request, user: User = Depends(account_admin), db: DB = Depends(db_dep)):
+    if not user_allowed(db,user,"stores"):
+        fail(403, "Layanan akun tidak aktif.")
     return add_request(db, request.app.state.box, user, payload, "add_account")
 
 @router.get("/admin/requests")
@@ -460,7 +473,7 @@ def approve(id: str, request: Request, user: User = Depends(super_admin), db: DB
     if owner.role == "super_admin":
         if r.login_email == owner.email:
             fail(409, "Email Super Admin tidak boleh digunakan untuk login EasyBoss.")
-        owner = User(id=uid(), email=r.login_email, full_name=r.account_label, role="account_admin", active=True)
+        owner = User(id=uid(), email=r.login_email, full_name=r.account_label, role="account_admin", active=True, service_status="pending")
         db.add(owner)
         db.flush()
     a = EasyBossAccount(id=aid, owner_id=owner.id, alias=r.account_label, upstream_id=identity.upstream_id,
@@ -469,6 +482,8 @@ def approve(id: str, request: Request, user: User = Depends(super_admin), db: DB
     db.flush()
     persist_session(db, a, cookie)
     owner.active = True
+    if owner.service_status == "pending":
+        start_trial(db, owner)
     r.status, r.reviewer_id, r.reviewed_at, r.account_id, r.credential_ciphertext = "approved", user.id, now(), aid, None
     audit(db, user.id, "request_approve", "approved", account=aid, request=r.id)
     db.commit()
@@ -524,6 +539,10 @@ def grant_accounts(db, actor, grants):
     rows = list(db.scalars(select(EasyBossAccount).where(EasyBossAccount.id.in_(ids))))
     if len(rows) != len(ids) or any(a.state != "active" or (actor.role != "super_admin" and a.owner_id != actor.id) for a in rows):
         fail(403, "Akun EasyBoss di luar kewenangan.")
+    if actor.role != "super_admin":
+        for a in rows:
+            if any(actions and not service_allowed(db,actor,a.owner_id,menu) for menu,actions in grants.by_account()[a.id].permissions.items()):
+                fail(403, "Tidak dapat memberikan modul yang tidak aktif.")
     return rows
 
 def set_grants(db, staff, grants, rows):

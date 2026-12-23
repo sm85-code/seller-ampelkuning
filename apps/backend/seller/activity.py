@@ -4,7 +4,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select, or_, and_, func, case, literal, union_all
 from sqlalchemy.orm import Session as DB
-from seller.auth import current, db_dep, clean_detail
+from seller.auth import current, db_dep, clean_detail, fail
+from seller.service import allowed as service_allowed, user_allowed
 from seller.models import AuditLog, User, EasyBossAccount, StaffScope, OrderWriteIntent, ProductWriteIntent
 
 router = APIRouter(prefix="/api/activity")
@@ -46,6 +47,9 @@ OPERATIONS = {
     "account_update": ("Ubah akun EasyBoss", "akun"),
     "request_approve": ("Setujui permintaan akun", "akun"),
     "request_reject": ("Tolak permintaan akun", "akun"),
+    "service_config_update": ("Ubah konfigurasi trial", "akun"),
+    "service_plan_update": ("Ubah paket layanan", "akun"),
+    "customer_service_update": ("Ubah layanan pelanggan", "akun"),
     "dashboard_login": ("Masuk ke dashboard", "akses"),
     "mcp_consent": ("Izinkan ChatGPT (OAuth)", "akses"),
     "dashboard_overview": ("Lihat beranda", "baca"),
@@ -141,7 +145,12 @@ def activity(actor_id: str | None = None, account_id: str | None = None,
              operation: str | None = None, date_from: date | None = None, date_to: date | None = None,
              include_reads: bool = False, page: int = Query(1,ge=1), page_size: int = Query(25,ge=1,le=100),
              user: User = Depends(current), db: DB = Depends(db_dep)):
+    if not user_allowed(db,user,"activity"):
+        fail(403,"Modul riwayat tidak aktif.")
     scope = scoped(user)
+    if user.role == "staff":
+        permitted = [a.id for a in db.scalars(select(EasyBossAccount).join(StaffScope,StaffScope.account_id == EasyBossAccount.id).where(StaffScope.user_id == user.id)) if service_allowed(db,user,a.owner_id,"activity")]
+        scope = and_(scope,or_(AuditLog.account_id.is_(None),AuditLog.account_id.in_(permitted)))
     q = select(AuditLog).where(scope)
     actor_query = select(User).where(User.id.in_(select(AuditLog.actor_id).where(scope)))
     accounts_query = select(EasyBossAccount).where(EasyBossAccount.id.in_(select(AuditLog.account_id).where(scope)))
@@ -195,6 +204,8 @@ def intent_scope(model, target, user):
 @router.get("/changes")
 def changes(page: int = Query(1,ge=1), page_size: int = Query(25,ge=1,le=100),
             user: User = Depends(current), db: DB = Depends(db_dep)):
+    if not user_allowed(db,user,"activity"):
+        fail(403,"Modul riwayat tidak aktif.")
     o, p = OrderWriteIntent, ProductWriteIntent
     # Page on a single SQL union; fetch only selected intent rows.
     orders = select(literal("pesanan").label("type"),o.account_id,o.store_id,o.order_id.label("target"),
@@ -207,6 +218,8 @@ def changes(page: int = Query(1,ge=1), page_size: int = Query(25,ge=1,le=100),
         # Filter store grants before pagination; JSON membership differs across SQLite and Postgres.
         conditions = []
         for grant in db.scalars(select(StaffScope).where(StaffScope.user_id == user.id)):
+            if not service_allowed(db,user,db.get(EasyBossAccount,grant.account_id).owner_id,"activity"):
+                continue
             condition = union.c.account_id == grant.account_id
             if grant.store_ids is not None:
                 condition = and_(condition,union.c.store_id.in_(grant.store_ids))

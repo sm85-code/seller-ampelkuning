@@ -22,6 +22,7 @@ from seller.mcp_oauth import expired
 from seller.mcp_read import safe_value, run_account, invalidate_rejected_read_session
 from seller.models import EasyBossAccount, Session, StaffScope, User, OrderWriteIntent
 from seller.policy import may_read_account, may_write_account
+from seller.service import allowed as service_allowed
 from seller.store_operations import require_tiktok_active
 
 ID_PATTERN = r"^[A-Za-z0-9_-]+$"
@@ -58,6 +59,8 @@ def check_access(db, actor_id, target, write):
     a = db.get(EasyBossAccount, target.account_id, populate_existing=True)
     if not user or not a or not a.upstream_id:
         raise Denied("Akun tidak tersedia")
+    if not service_allowed(db, user, a.owner_id, "orders"):
+        raise Denied("Modul atau masa layanan tidak aktif.")
     grants = []
     if user.role == "staff":
         scope = db.get(StaffScope, (user.id, a.id), populate_existing=True)

@@ -8,6 +8,7 @@ from seller.auth import (current, db_dep, me, authorize, fail, audit, super_admi
                          Input, user_view, revoke)
 from seller.models import User, EasyBossAccount, StaffScope, MCPOAuthClient, MCPOAuthToken, AccountRequest, now
 from seller.easyboss import Denied, BrokerError
+from seller.service import allowed as service_allowed
 from seller.mcp_read import run_account
 from seller.mcp_catalog import Platform
 from seller.shipping_contract import ShippingInputError
@@ -70,9 +71,10 @@ def summary(request: Request, account_id: str, platform: Platform = "shopee",
             user: User = Depends(current), db: DB = Depends(db_dep)):
     allowed = scope_for(db, user, account_id, "home")
     account = read(db, request, user, account_id, "home", "status", {})
-    stores = read(db, request, user, account_id, "home", "stores", {"platform": platform})
+    owner_id = db.get(EasyBossAccount,account_id).owner_id
+    stores = read(db, request, user, account_id, "home", "stores", {"platform": platform}) if service_allowed(db,user,owner_id,"stores") else {"total":None}
     orders = read(db, request, user, account_id, "home", "orders",
-                  {"platform": platform, "page": 1, "page_size": 5})
+                  {"platform": platform, "page": 1, "page_size": 5}) if service_allowed(db,user,owner_id,"orders") else {"total":None,"orders":[]}
     return {"account": account, "store_count": stores["total"], "order_count": orders["total"],
             "recent_orders": orders["orders"], "scope_filtered": allowed is not None}
 
@@ -100,7 +102,7 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
                    "connection_label": "Terhubung" if snapshot is not None else "Bermasalah"}
         grant = db.get(StaffScope, (user.id, account_id)) if user.role == "staff" else None
         def can_write(menu):
-            return a.write_enabled and a.read_enabled and (grant is None or
+            return service_allowed(db,user,a.owner_id,menu) and a.write_enabled and a.read_enabled and (grant is None or
                 {"read", "write"}.issubset(grant.menus.get(menu, [])))
         write_mode = {"account_write_enabled": a.write_enabled,
                       "user_can_write_orders": can_write("orders"), "user_can_write_products": can_write("products")}
@@ -110,8 +112,8 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
         partial = snapshot is None
         for platform in ("shopee", "tiktok", "lazada"):
             item = {"platform": platform, "store_count": None, "active_store_count": None, "orders_to_process": None, "error": None}
-            stores = (snapshot or {}).get((platform, "stores"))
-            orders = (snapshot or {}).get((platform, "orders"))
+            stores = (snapshot or {}).get((platform, "stores")) if service_allowed(db,user,a.owner_id,"stores") else None
+            orders = (snapshot or {}).get((platform, "orders")) if service_allowed(db,user,a.owner_id,"orders") else None
             if stores is None or orders is None:
                 item["error"] = error
                 partial = True

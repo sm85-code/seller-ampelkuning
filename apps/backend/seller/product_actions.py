@@ -18,6 +18,7 @@ from seller.mcp_oauth import expired
 from seller.mcp_read import xhr, request_json, project, string_ids, run_account, invalidate_rejected_read_session
 from seller.models import EasyBossAccount, Session, StaffScope, User, ProductWriteIntent
 from seller.policy import may_read_account, may_write_account
+from seller.service import allowed as service_allowed
 from seller.store_operations import require_tiktok_active, StoreInactive
 
 ID_PATTERN = r"^[A-Za-z0-9_-]+$"
@@ -108,6 +109,8 @@ def access(db, actor, target, write):
     a = db.get(EasyBossAccount, target.account_id, populate_existing=True)
     if not u or not a or not a.upstream_id:
         raise ProductDenied("account_id tidak tersedia; gunakan id dari easyboss_list_accounts.")
+    if not service_allowed(db, u, a.owner_id, "products"):
+        raise ProductDenied("Modul atau masa layanan tidak aktif.")
     grants = []
     if u.role == "staff":
         s = db.get(StaffScope, (actor, a.id), populate_existing=True)

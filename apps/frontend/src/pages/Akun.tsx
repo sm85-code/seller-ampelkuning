@@ -26,7 +26,7 @@ export function Akun({user,accounts,onAdd,onChanged}:{user:User;accounts:Account
   catch(e){setError(err(e));notify(err(e),true)}finally{setBusy(false)}
  }
  function ask(r:Row,body:Row,message:string){setPending({id:String(r.id),body,message})}
- return <Panel title="Daftar akun EasyBoss" action={user.role!=='staff'?<button className="quiet" disabled={!online} onClick={onAdd}>Tambah akun</button>:undefined}>
+ return <Panel title="Daftar akun EasyBoss" action={user.role!=='staff'&&(!user.service||user.service.modules.includes('stores'))?<button className="quiet" disabled={!online} onClick={onAdd}>Tambah akun</button>:undefined}>
   <Alert message={error}/>{error&&<button className="quiet" onClick={()=>setVersion(v=>v+1)}>Coba lagi</button>}
   {pending&&<ConfirmDialog message={pending.message} cancel={()=>setPending(null)} confirm={()=>void change()}/>}
   {busy?<Skeleton/>:<Records rows={rows} keys={['account_label','state','session_status','read_enabled','write_enabled']} action={admin?r=><div className="actions">
