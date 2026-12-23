@@ -7,14 +7,15 @@ from sqlalchemy.orm import Session as DB
 from seller.auth import Input, current, db_dep, authorize, fail, audit
 from seller.models import EasyBossAccount, SyncDataset, User
 from seller.service import allowed
-from seller.sync_engine import DATASETS, eligible, enqueue, status_view
+from seller.sync_engine import DATASETS, eligible, enqueue, status_view, dataset_menu
 
 router = APIRouter(prefix="/api/sync")
 Dataset = Literal["stores:shopee", "stores:tiktok", "stores:lazada",
                   "orders:shopee", "orders:tiktok", "orders:lazada",
+                  "orders:shopee:waitProcess", "orders:tiktok:waitProcess", "orders:lazada:waitProcess",
                   "products:shopee:onsale", "products:shopee:offline",
                   "products:tiktok:onsale", "products:tiktok:offline",
-                  "products:lazada:onsale", "products:lazada:offline"]
+                  "products:lazada:onsale", "products:lazada:offline", "tracking:normal", "tracking:pause"]
 
 
 class RefreshInput(Input):
@@ -42,13 +43,13 @@ def datasets(account_id: str, user: User = Depends(current), db: DB = Depends(db
         status_view(slots[key]) if key in slots else {"dataset": key, "status": "not_synced",
             "attempts": 0, "requested_at": None, "updated_at": None, "synced_at": None,
             "row_count": None, "error_code": None, "interval_minutes": None, "next_due_at": None}
-        for key, (domain, _, _) in DATASETS.items() if allowed(db, user, account.owner_id, domain)]}
+        for key, (domain, _, _) in DATASETS.items() if allowed(db, user, account.owner_id, dataset_menu(key))]}
 
 
 @router.post("/datasets", status_code=202)
 def queue(payload: RefreshInput, user: User = Depends(current), db: DB = Depends(db_dep)):
     account = sync_access(db, user, payload.account_id)
-    authorize(db, user, account.id, DATASETS[payload.dataset][0])
+    authorize(db, user, account.id, dataset_menu(payload.dataset))
     change_schedule = "interval_minutes" in payload.model_fields_set
     if change_schedule and user.role != "super_admin":
         fail(403, "Hanya Super Admin dapat mengubah interval.")
@@ -67,7 +68,7 @@ def snapshot(account_id: str, dataset: Dataset, page: int = Query(1, ge=1),
              page_size: int = Query(50, ge=1, le=100), user: User = Depends(current),
              db: DB = Depends(db_dep)):
     account = sync_access(db, user, account_id)
-    authorize(db, user, account.id, DATASETS[dataset][0])
+    authorize(db, user, account.id, dataset_menu(dataset))
     slot = db.get(SyncDataset, (account.id, dataset))
     if not slot or slot.synced_at is None:
         fail(404, "Snapshot belum tersedia.")

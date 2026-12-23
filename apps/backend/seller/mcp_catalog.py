@@ -40,6 +40,14 @@ class Orders(Page):
     platform: Literal["","shopee","tiktok","lazada"] = ""
     tab: Literal["waitProcess","waitShip","submitPlatform","waitReceiverConfirm","finished","closed","all"] = "all"
 
+class Tracking(Page):
+    status: Literal["normal","pause"] = "normal"
+    order_number: str = Field("",max_length=100,pattern=r"^[A-Za-z0-9_-]*$")
+
+class TrackingDetail(Args):
+    order_number: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
+    store_id: str = Field(min_length=1,max_length=100)
+
 class OrderCounts(Args):
     platform: Platform = "shopee"
     tab: Literal["waitProcess","waitShip","submitPlatform","waitReceiverConfirm","finished","closed","all"] = "all"
@@ -74,6 +82,7 @@ class Binding:
     description: str
 
 CATALOG = {
+    "tracking":Binding("POST","/api/order/logistics_trace/searchLogisticsTrace",Tracking,"orders","Pelacakan logistik EasyBoss normal/terhenti"),
     "stores":Binding("POST","/api/auth/shop/getShopList",Stores,"stores","Daftar toko per platform"),
     "orders":Binding("POST","/api/order/package/searchOrderPackageList",Orders,"orders","Daftar pesanan per tab"),
     "order_counts":Binding("POST","/api/order/package/getShopAndOrderCountMap",OrderCounts,"orders","Jumlah pesanan per toko dan tab"),
@@ -108,6 +117,10 @@ def resolve(key, arguments):
     return b,a
 
 def payload(key,a,shop_ids=()):
+    if key=="tracking":
+        return {"pageSize":a.page_size,"page":a.page,"appPackageNosRp":"eq","platformOrderSnsRp":"eq",
+                "logisticsKeywordRp":"eq","status":a.status,"sortType":"desc","sortField":"gmtReadyToShip",
+                **({"platformOrderSns":a.order_number} if a.order_number else {})}
     if key=="stores":
         return {"platform":a.platform,"pageNo":1,"pageSize":1000}
     if key=="orders":

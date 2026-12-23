@@ -47,6 +47,8 @@ OPERATIONS = {
     "account_update": ("Ubah akun EasyBoss", "akun"),
     "request_approve": ("Setujui permintaan akun", "akun"),
     "request_reject": ("Tolak permintaan akun", "akun"),
+    "sync_enqueue": ("Antrekan sinkronisasi Seller", "akun"),
+    "dashboard_tracking_detail": ("Lihat jalur logistik", "baca"),
     "service_config_update": ("Ubah konfigurasi trial", "akun"),
     "service_plan_update": ("Ubah paket layanan", "akun"),
     "customer_service_update": ("Ubah layanan pelanggan", "akun"),
@@ -66,6 +68,8 @@ for suffix in ("sources", "quota", "month"):
 for name, label in {
     "list_accounts": "Lihat akun EasyBoss", "account_status": "Periksa koneksi EasyBoss",
     "catalog_search": "Cari katalog", "catalog_get": "Lihat katalog",
+    "sync_orders": "Sinkronkan pesanan ke Seller", "sync_products": "Sinkronkan produk ke Seller",
+    "sync_status": "Lihat status sinkronisasi", "list_tracking": "Lihat pelacakan", "get_tracking": "Lihat jalur logistik",
     "list_stores": "Lihat toko", "list_orders": "Lihat pesanan",
     "get_order_detail": "Lihat detail pesanan", "list_products": "Lihat produk",
     "get_product_detail": "Lihat detail produk", "product_get_detail": "Lihat detail produk",

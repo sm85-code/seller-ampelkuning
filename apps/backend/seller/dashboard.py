@@ -10,6 +10,7 @@ from seller.models import User, EasyBossAccount, StaffScope, MCPOAuthClient, MCP
 from seller.easyboss import Denied, BrokerError
 from seller.service import allowed as service_allowed
 from seller.mcp_read import run_account
+from seller.sync_engine import cached_read, cached_overview
 from seller.mcp_catalog import Platform
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
@@ -34,11 +35,14 @@ def scope_for(db, user, aid, menu, store_id=None):
         authorize(db, user, aid, menu)
     return [store_id] if store_id is not None else allowed
 
-def read(db, request, user, aid, menu, key, args, store_id=None, *, record_audit=True):
+def read(db, request, user, aid, menu, key, args, store_id=None, *, record_audit=True, prefer_snapshot=False):
     allowed = scope_for(db, user, aid, menu, store_id)
     outcome = "failed"
     try:
-        if key == "order_detail":
+        result = cached_read(db,aid,key,args) if prefer_snapshot and allowed is None and user.role != "staff" else None
+        if result is not None:
+            pass
+        elif key == "order_detail":
             result = run_account(db, request.app.state.broker, aid, key, args, dashboard_detail=True)
         else:
             result = run_account(db, request.app.state.broker, aid, key, args)
@@ -79,14 +83,21 @@ def summary(request: Request, account_id: str, platform: Platform = "shopee",
             "recent_orders": orders["orders"], "scope_filtered": allowed is not None}
 
 @router.get("/dashboard/overview")
-def overview(request: Request, account_id: str, user: User = Depends(current), db: DB = Depends(db_dep)):
-    scope_for(db, user, account_id, "home")
+def overview(request: Request, account_id: str, user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False):
+    initial_scope = scope_for(db, user, account_id, "home")
     partial = True
+    cached = False
     try:
         # One account-bound identity check and bounded parallel upstream reads.
         # Keep existing session recovery, store scope and final authorization checks.
         try:
-            snapshot = run_account(db, request.app.state.broker, account_id, "_dashboard_overview", {})
+            snapshot = cached_overview(db,account_id) if prefer_snapshot and initial_scope is None and user.role != "staff" else None
+            if snapshot is None:
+                snapshot = run_account(db, request.app.state.broker, account_id, "_dashboard_overview", {})
+            else:
+                # A cached metric is not a live health check.
+                run_account(db,request.app.state.broker,account_id,"status",{})
+                cached = True
         except Denied:
             fail(403, "Akun atau parameter tidak diizinkan.")
         except BrokerError:
@@ -133,7 +144,8 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
                 totals[key] = None if item[key] is None or totals[key] is None else totals[key] + item[key]
             platforms.append(item)
         return {"account": account, "platforms": platforms, "totals": totals, "write_mode": write_mode,
-                "scope_filtered": allowed is not None, "generated_at": now()}
+                "scope_filtered": allowed is not None, "generated_at": now(),
+                **({"source":"snapshot","synced_at":min(x["synced_at"] for x in snapshot.values())} if cached else {})}
     finally:
         audit(db, user.id, "dashboard_overview", "failed" if partial else "ok", account=account_id)
         db.commit()
@@ -141,15 +153,15 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
 @router.get("/dashboard/stores")
 def stores(request: Request, account_id: str, platform: Platform = "shopee",
            for_menu: Literal["stores","orders","products"] = "stores",
-           user: User = Depends(current), db: DB = Depends(db_dep)):
-    return read(db, request, user, account_id, for_menu, "stores", {"platform": platform})
+           user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False):
+    return read(db, request, user, account_id, for_menu, "stores", {"platform": platform}, prefer_snapshot=prefer_snapshot)
 
 @router.get("/dashboard/orders")
 def orders(request: Request, account_id: str, platform: str = "", tab: str = "all",
            page: int = 1, page_size: int = 20, store_id: str | None = None,
-           user: User = Depends(current), db: DB = Depends(db_dep)):
+           user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False):
     return read(db, request, user, account_id, "orders", "orders",
-                {"platform": platform, "tab": tab, "page": page, "page_size": page_size}, store_id)
+                {"platform": platform, "tab": tab, "page": page, "page_size": page_size}, store_id, prefer_snapshot=prefer_snapshot)
 
 @router.get("/dashboard/order-counts")
 def order_counts(request: Request, account_id: str, platform: Platform = "shopee", tab: str = "all",
@@ -170,9 +182,9 @@ def order_detail(request: Request, account_id: str, order_id: str, store_id: str
 @router.get("/dashboard/products")
 def products(request: Request, account_id: str, platform: Platform = "shopee", status: str = "onsale",
              keyword: str = "", page: int = 1, page_size: int = 20, store_id: str | None = None,
-             user: User = Depends(current), db: DB = Depends(db_dep)):
+             user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False):
     return read(db, request, user, account_id, "products", "products_" + platform,
-                {"platform": platform, "status": status, "keyword": keyword, "page": page, "page_size": page_size}, store_id)
+                {"platform": platform, "status": status, "keyword": keyword, "page": page, "page_size": page_size}, store_id, prefer_snapshot=prefer_snapshot)
 
 @router.get("/dashboard/products/{product_id}")
 def product_detail(request: Request, account_id: str, product_id: str, platform: Platform = "shopee",
@@ -279,3 +291,28 @@ def update_product_attribute(payload: AttributeChange, request: Request, user: U
 @router.post("/dashboard/product-actions/photo-upload")
 def upload_product_photo(payload: PhotoUpload, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
     return product_action(request,user,db,payload,True)
+
+
+@router.get("/dashboard/tracking/{order_number}")
+def tracking_detail(request: Request, account_id: str, order_number: str, store_id: str,
+                    user: User = Depends(current), db: DB = Depends(db_dep)):
+    from seller.mcp_catalog import TrackingDetail
+    from pydantic import ValidationError
+    scope_for(db,user,account_id,"orders",store_id)
+    try:
+        args=TrackingDetail(order_number=order_number,store_id=store_id).model_dump()
+    except ValidationError:
+        fail(422,"Identitas pesanan tidak valid.")
+    try:
+        result=run_account(db,request.app.state.broker,account_id,"tracking_detail",args)
+        db.flush()
+        db.expire_all()
+        scope_for(db,user,account_id,"orders",store_id)
+        audit(db,user.id,"dashboard_tracking_detail","ok",account=account_id,store_id=store_id,target_id=order_number)
+        db.commit()
+        return result
+    except Denied:
+        fail(403,"Akses pelacakan ditolak.")
+    except BrokerError:
+        db.commit()
+        fail(503,"Riwayat pelacakan belum dapat diverifikasi.")

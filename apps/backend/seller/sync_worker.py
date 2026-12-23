@@ -1,10 +1,11 @@
-"""Standalone sync worker. Start only after the migration and deployment gates."""
+"""Standalone sync worker with durable schedules and heartbeat."""
 import argparse
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from sqlalchemy.orm import Session
 from seller.auth import configure
-from seller.sync_engine import refresh_one
+from seller.sync_engine import refresh_one, seed_schedules
 
 
 def main():
@@ -13,8 +14,13 @@ def main():
     args = parser.parse_args()
     app = SimpleNamespace(state=SimpleNamespace())
     configure(app)
+    next_seed = 0
     while True:
+        Path("/tmp/seller-sync-heartbeat").touch()
         with Session(app.state.engine) as db:
+            if time.monotonic() >= next_seed:
+                seed_schedules(db)
+                next_seed = time.monotonic() + 60
             worked = refresh_one(db, app.state.broker)
         if args.once:
             return

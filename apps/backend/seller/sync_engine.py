@@ -2,9 +2,9 @@
 
 One queue slot per account/dataset; no marketplace mutations. Previous snapshots
 are retained until a complete, bounded refresh succeeds. A worker lease fences
-late writes after process failure. Scheduler is opt-in per dataset.
+late writes after process failure. Default schedules can be changed or disabled by Super Admin.
 """
-from datetime import timedelta
+from datetime import timedelta, timezone
 import json
 import time
 from sqlalchemy import and_, or_, select
@@ -18,11 +18,17 @@ DATASETS = {f"{domain}:{platform}{suffix}": (domain, platform, suffix.lstrip(":"
             for platform in PLATFORMS
             for domain, suffixes in (("stores", ("",)), ("orders", ("",)), ("products", (":onsale", ":offline")))
             for suffix in suffixes}
+DATASETS.update({f"orders:{p}:waitProcess": ("orders",p,"waitProcess") for p in PLATFORMS})
+DATASETS.update({f"tracking:{status}": ("tracking", "", status) for status in ("normal","pause")})
 MAX_PAGES = 100
 PAGE_SIZE = 50
 MAX_BYTES = 16 * 1024 * 1024
 LEASE = timedelta(minutes=5)
 MAX_ATTEMPTS = 3
+
+
+def dataset_menu(dataset):
+    return "orders" if DATASETS[dataset][0] == "tracking" else DATASETS[dataset][0]
 
 
 class SyncError(Exception):
@@ -34,7 +40,7 @@ def eligible(db, account_id, dataset):
     if not account or account.state != "active" or not account.read_enabled:
         return False
     owner = db.get(User, account.owner_id, populate_existing=True)
-    return {"sync", DATASETS[dataset][0]}.issubset(modules_for(db, owner))
+    return {"sync", dataset_menu(dataset)}.issubset(modules_for(db, owner))
 
 
 def enqueue(db, account_id, dataset, *, schedule=None, change_schedule=False):
@@ -57,18 +63,46 @@ def enqueue(db, account_id, dataset, *, schedule=None, change_schedule=False):
     return slot
 
 
+def default_interval(dataset):
+    domain, _, variant = DATASETS[dataset]
+    if domain == "stores":
+        return 30
+    if domain == "orders":
+        return 5 if variant=="waitProcess" else 30
+    if domain == "tracking":
+        return 30 if variant=="normal" else 180
+    return 60
+
+
+def seed_schedules(db):
+    """Initialize only missing slots; a deliberately disabled interval stays disabled."""
+    accounts=list(db.scalars(select(EasyBossAccount.id).where(EasyBossAccount.state=="active",EasyBossAccount.read_enabled.is_(True))))
+    for aid in accounts:
+        db.get(EasyBossAccount,aid,with_for_update=True)
+        existing=set(db.scalars(select(SyncDataset.dataset).where(SyncDataset.account_id==aid)))
+        stamp=now()
+        # Prioritize overview (stores and pending orders), then heavier data.
+        keys=sorted(DATASETS,key=lambda k:(0 if k.startswith("stores:") or k.endswith(":waitProcess") else 1,k))
+        for index,key in enumerate(keys):
+            if key not in existing and eligible(db,aid,key):
+                db.add(SyncDataset(account_id=aid,dataset=key,status="queued",attempts=0,
+                        due_at=stamp+timedelta(seconds=index*2),requested_at=stamp,updated_at=stamp,
+                        interval_minutes=default_interval(key)))
+        db.commit()
+
+
 def claim(db):
     stamp = now()
     due = or_(and_(SyncDataset.status == "queued", SyncDataset.due_at <= stamp),
               and_(SyncDataset.status == "running", SyncDataset.lease_until <= stamp),
-              and_(SyncDataset.status == "success", SyncDataset.interval_minutes.is_not(None),
+              and_(SyncDataset.status.in_(("success","failed")), SyncDataset.interval_minutes.is_not(None),
                    SyncDataset.due_at <= stamp))
     slot = db.scalar(select(SyncDataset).where(due).order_by(SyncDataset.due_at, SyncDataset.account_id,
         SyncDataset.dataset).limit(1).with_for_update(skip_locked=True))
     if slot is None:
         db.commit()
         return None
-    if slot.status == "success":
+    if slot.status in ("success","failed"):
         slot.attempts = 0
         slot.requested_at = stamp
     if slot.attempts >= MAX_ATTEMPTS or not eligible(db, slot.account_id, slot.dataset):
@@ -76,6 +110,7 @@ def claim(db):
         slot.error_code = "lease_exhausted" if slot.attempts >= MAX_ATTEMPTS else "access_disabled"
         slot.lease_token = slot.lease_until = None
         slot.updated_at = stamp
+        slot.due_at = stamp + timedelta(minutes=slot.interval_minutes or 0)
         db.commit()
         return None
     slot.status = "running"
@@ -116,7 +151,10 @@ def fetch_snapshot(dataset, read):
         if domain != "stores":
             args.update(page=page, page_size=PAGE_SIZE)
         if domain == "orders":
-            args["tab"] = "all"
+            args["tab"] = variant or "all"
+        if domain == "tracking":
+            args.pop("platform")
+            args.update(status=variant,order_number="")
         if domain == "products":
             key = "products_" + platform
             args.update(status=variant, keyword="")
@@ -135,6 +173,8 @@ def fetch_snapshot(dataset, read):
                 identity = row.get("shopId")
             elif domain == "orders":
                 identity = row.get("opOrderPackageId")
+            elif domain == "tracking":
+                identity = row.get("opOrderPackageLogisticsTraceId")
             else:
                 identity = row.get("itemId") or row.get("platformItemId")
             if identity is None or str(identity) == "":
@@ -143,9 +183,9 @@ def fetch_snapshot(dataset, read):
             if key_id in seen:
                 raise SyncError("source_changed")
             seen.add(key_id)
-            # The existing typed projection is the only allowed input; recipient
-            # details and unreviewed raw upstream data are never requested.
-            row = {k: v for k, v in row.items() if k not in ("recipient", "buyerMessage", "sellerNote")}
+            # Keep existing list attributes (including buyer notes already shown
+            # in Seller); never request recipient details or raw upstream data.
+            row = {k: v for k, v in row.items() if k != "recipient"}
             size += len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode())
             if size > MAX_BYTES:
                 raise SyncError("snapshot_limit")
@@ -196,7 +236,7 @@ def refresh_one(db, broker):
         slot.error_code = reason
         slot.updated_at = now()
         slot.status = "queued" if slot.attempts < MAX_ATTEMPTS and reason != "access_disabled" else "failed"
-        slot.due_at = slot.updated_at + timedelta(minutes=2 ** slot.attempts)
+        slot.due_at = slot.updated_at + timedelta(minutes=(slot.interval_minutes or 0) if slot.status=="failed" else 2 ** slot.attempts)
         slot.lease_token = slot.lease_until = None
         db.commit()
     return True
@@ -208,4 +248,59 @@ def status_view(slot):
             "synced_at": slot.synced_at, "row_count": slot.row_count,
             "error_code": slot.error_code, "interval_minutes": slot.interval_minutes,
             "next_due_at": slot.due_at if slot.status == "queued" or (
-                slot.status == "success" and slot.interval_minutes is not None) else None}
+                slot.status in ("success","failed") and slot.interval_minutes is not None) else None}
+
+
+def fresh_slot(db, account_id, dataset):
+    if not eligible(db, account_id, dataset):
+        return None
+    slot = db.get(SyncDataset, (account_id, dataset))
+    if not slot or slot.synced_at is None or slot.error_code:
+        return None
+    # Freshness is independent from the configured scheduler interval.
+    minutes = 30 if dataset_menu(dataset) in ("stores","products") else 15
+    if slot.synced_at.replace(tzinfo=timezone.utc) + timedelta(minutes=minutes) <= now():
+        return None
+    return slot
+
+
+def cached_read(db, account_id, key, args):
+    """Use only exact, fully collected query shapes; never approximate tab/search."""
+    from seller.mcp_catalog import resolve
+    if key == "stores":
+        dataset = "stores:" + args["platform"]
+        field = "stores"
+    elif key == "orders" and args.get("platform") and args.get("tab") in ("all","waitProcess"):
+        dataset = "orders:" + args["platform"] + (":waitProcess" if args["tab"]=="waitProcess" else "")
+        field = "orders"
+    elif key.startswith("products_") and not args.get("keyword"):
+        dataset = "products:" + args["platform"] + ":" + args["status"]
+        field = "products"
+    else:
+        return None
+    _, parsed = resolve(key,args)
+    slot = fresh_slot(db,account_id,dataset)
+    if slot is None:
+        return None
+    result = {"total":slot.row_count, "source":"snapshot", "synced_at":slot.synced_at}
+    if field == "stores":
+        return {**result,"stores":slot.snapshot,"complete":True}
+    start=(parsed.page-1)*parsed.page_size
+    end=start+parsed.page_size
+    complete=end>=slot.row_count
+    return {**result,field:slot.snapshot[start:end],"page":parsed.page,
+            "page_size":parsed.page_size,"complete":complete,
+            "next_page":None if complete or parsed.page>=1000 else parsed.page+1}
+
+
+def cached_overview(db,account_id):
+    """Same totals as the live overview; use only complete exact waitProcess snapshots."""
+    data={}
+    for platform in PLATFORMS:
+        stores=cached_read(db,account_id,"stores",{"platform":platform})
+        orders=cached_read(db,account_id,"orders",{"platform":platform,"tab":"waitProcess","page":1,"page_size":1})
+        if stores is None or orders is None:
+            return None
+        data[(platform,"stores")]=stores
+        data[(platform,"orders")]=orders
+    return data

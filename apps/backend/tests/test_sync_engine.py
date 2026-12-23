@@ -17,7 +17,7 @@ def test_sync_api_and_worker(dashboard, monkeypatch):
     params = {'account_id':'A'}
     body = {**params, 'dataset':'orders:shopee'}
     assert a.get(path,params=params).status_code == 200
-    assert len(a.get(path,params=params).json()['datasets']) == 12
+    assert len(a.get(path,params=params).json()['datasets']) == 17
     assert b.get(path,params=params).status_code == 403
     assert st.get(path,params=params).status_code == 403
     assert a.post(path,json={**body,'dataset':'tracking:shopee'}).status_code == 422
@@ -36,7 +36,7 @@ def test_sync_api_and_worker(dashboard, monkeypatch):
         assert eng.refresh_one(d,env.broker) is False
         slot=d.get(SyncDataset,('A','orders:shopee'))
         assert slot.status=='success' and slot.row_count==1
-        assert slot.snapshot==[{'opOrderPackageId':'P1','shopId':'S1','platformOrderSn':'O1'}]
+        assert slot.snapshot==[{'opOrderPackageId':'P1','shopId':'S1','platformOrderSn':'O1','buyerMessage':'private'}]
     snap=a.get('/api/sync/snapshot',params=body).json()
     assert snap['items'][0]['platformOrderSn']=='O1' and snap['synced_at']
     assert b.get('/api/sync/snapshot',params=body).status_code==403
@@ -180,6 +180,7 @@ def test_worker_entrypoint(monkeypatch):
         def __exit__(self,*args): pass
     monkeypatch.setattr(auth,'configure',lambda app:setattr(app,'state',SimpleNamespace(engine=None,broker=None)))
     monkeypatch.setattr(eng,'refresh_one',lambda *args:True)
+    monkeypatch.setattr(eng,'seed_schedules',lambda *args:None)
     import sqlalchemy.orm
     monkeypatch.setattr(sqlalchemy.orm,'Session',Session)
     monkeypatch.setattr(sys,'argv',['sync_worker','--once'])
@@ -187,6 +188,7 @@ def test_worker_entrypoint(monkeypatch):
     monkeypatch.setattr(worker,'configure',auth.configure)
     monkeypatch.setattr(worker,'Session',Session)
     monkeypatch.setattr(worker,'refresh_one',lambda *args:False)
+    monkeypatch.setattr(worker,'seed_schedules',lambda *args:None)
     monkeypatch.setattr(sys,'argv',['sync_worker'])
     def stop(seconds):
         assert seconds==5
@@ -194,3 +196,56 @@ def test_worker_entrypoint(monkeypatch):
     monkeypatch.setattr(time,'sleep',stop)
     with pytest.raises(KeyboardInterrupt):
         worker.main()
+
+
+def test_cache_and_scheduler(dashboard,monkeypatch):
+    env,session=dashboard
+    a=session("admin"); b=session("other"); st=session("staff")
+    with DB(env.db) as d:
+        eng.seed_schedules(d)
+        assert len(list(d.scalars(select(SyncDataset))))==34
+        eng.seed_schedules(d)
+        assert len(list(d.scalars(select(SyncDataset))))==34
+        for platform in eng.PLATFORMS:
+            for key,rows in [(f"stores:{platform}",[{"shopId":"A","status":"normal","operational_status":"active"}]),
+                             (f"orders:{platform}:waitProcess",[{"shopId":"A","platformOrderSn":"CACHE","opOrderPackageId":"P"}])]:
+                slot=d.get(SyncDataset,("A",key))
+                slot.status="success";slot.synced_at=now();slot.row_count=len(rows);slot.snapshot=rows
+        slot=d.get(SyncDataset,("A","orders:shopee"))
+        slot.status="success";slot.synced_at=now();slot.row_count=2;slot.snapshot=[{"shopId":"A","platformOrderSn":"CACHE1"},{"shopId":"A","platformOrderSn":"CACHE2"}]
+        product=d.get(SyncDataset,("A","products:shopee:onsale"))
+        product.status="success";product.synced_at=now();product.row_count=1;product.snapshot=[{"itemId":"CACHE","shopId":"A"}]
+        d.commit()
+        assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"all","page":1,"page_size":1})["next_page"]==2
+        assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"all","page":2,"page_size":1})["complete"]
+        assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"closed","page":1,"page_size":1}) is None
+        assert eng.cached_read(d,"A","products_shopee",{"platform":"shopee","status":"onsale","keyword":"filter","page":1,"page_size":1}) is None
+        assert eng.cached_read(d,"A","products_shopee",{"platform":"shopee","status":"onsale","keyword":"","page":1,"page_size":1})["products"][0]["itemId"]=="CACHE"
+        d.get(SyncDataset,("A","tracking:normal")).interval_minutes=None;d.commit()
+        eng.seed_schedules(d);assert d.get(SyncDataset,("A","tracking:normal")).interval_minutes is None
+        assert eng.cached_overview(d,"A") is not None
+    params={"account_id":"A","platform":"shopee","prefer_snapshot":True}
+    before=len(env.seen)
+    assert a.get("/api/dashboard/orders",params=params).json()["orders"][0]["platformOrderSn"]=="CACHE1"
+    assert len(env.seen)==before
+    assert b.get("/api/dashboard/orders",params=params).status_code==403
+    assert st.get("/api/dashboard/orders",params=params).json()["orders"][0]["platformOrderSn"]=="ORDER-A"
+    assert a.get("/api/dashboard/stores",params=params).json()["source"]=="snapshot"
+    assert a.get("/api/dashboard/products",params=params).json()["source"]=="snapshot"
+    overview=a.get("/api/dashboard/overview",params=params).json()
+    assert overview["source"]=="snapshot" and overview["totals"]["orders_to_process"]==3
+    with DB(env.db) as d:
+        slot=d.get(SyncDataset,("A","orders:shopee"));slot.synced_at=now()-timedelta(hours=1);d.commit()
+        assert eng.fresh_slot(d,"A","orders:shopee") is None
+        slot=d.get(SyncDataset,("A","stores:shopee"));slot.error_code="source_changed";d.commit()
+        assert eng.cached_overview(d,"A") is None
+        d.get(User,"admin").module_overrides={"sync":False};d.commit()
+        assert eng.fresh_slot(d,"A","products:shopee:onsale") is None
+    assert a.get("/api/dashboard/orders",params=params).json()["orders"][0]["platformOrderSn"]=="ORDER-A"
+
+
+def test_tracking_snapshot_shape():
+    def read(key,args):
+        assert key=="tracking" and args["status"]=="pause" and "platform" not in args
+        return {"tracking":[{"opOrderPackageLogisticsTraceId":"T","shopId":"S"}],"total":1,"complete":True}
+    assert eng.fetch_snapshot("tracking:pause",read)==[{"opOrderPackageLogisticsTraceId":"T","shopId":"S"}]

@@ -11,7 +11,7 @@ from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, Iden
 from seller.crypto import SecretError
 from seller.models import EasyBossAccount, Session, now
 from seller.mcp_oauth import expired
-from seller.mcp_catalog import resolve
+from seller.mcp_catalog import resolve, TrackingDetail
 
 STORE_FIELDS=("shopId","shopName","platformShopName","platform","site","status")
 PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status","price","stock","currency",
@@ -120,6 +120,9 @@ def page_info(total,a):
 
 def output(key,result,a,secrets, *, dashboard_detail=False):
     from seller.display_data import enrich_order, enrich_product
+    if key=="tracking":
+        from seller.tracking import tracking_rows
+        return tracking_rows(result,a,secrets)
     if key=="stores":
         stores=[project(r,STORE_FIELDS,secrets) for r in rows(result,"shopList")]
         total=safe_value(result.get("total"),secrets)
@@ -261,6 +264,9 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
     if key == "status":
         s.verified_at = now()
         return {**account_status(db, a), "session_status": "verified"}
+    if key == "tracking_detail":
+        from seller.tracking import trace_details
+        return trace_details(broker,cookies,TrackingDetail.model_validate(arguments))
     _, args = resolve(key, arguments)
     if key=="stores" and args.platform=="tiktok":
         from seller.store_operations import enrich_tiktok_stores
@@ -304,7 +310,9 @@ def invalidate_rejected_read_session(db, account_id, rejected_cookie):
 
 def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_REJECTED, dashboard_detail=False):
     # Validate arguments before contacting EasyBoss or attempting authentication.
-    if key not in ("status", "_dashboard_overview"):
+    if key == "tracking_detail":
+        TrackingDetail.model_validate(arguments)
+    elif key not in ("status", "_dashboard_overview"):
         resolve(key, arguments)
     with broker._locked(account_id):
         a = db.get(EasyBossAccount, account_id, populate_existing=True)

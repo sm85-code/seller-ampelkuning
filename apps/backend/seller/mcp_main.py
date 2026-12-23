@@ -4,6 +4,7 @@ import json
 import os
 from fastapi import FastAPI, Request, Depends
 from fastapi.responses import JSONResponse, Response
+from fastapi.encoders import jsonable_encoder
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field, ValidationError
 from sqlalchemy.exc import OperationalError
@@ -14,6 +15,11 @@ from seller.easyboss import BrokerError, Denied
 from seller.mcp_oauth import router, principal, ISSUER, SCOPE, bounded_body, error
 from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CATALOG, metadata, resolve
 from seller.mcp_read import run_account, list_accounts
+from seller.mcp_catalog import Platform, Tracking, TrackingDetail
+from seller.sync_engine import eligible, enqueue, status_view
+from seller.models import SyncDataset
+from sqlalchemy import select
+from typing import Literal
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, OrderNotFound, execute
 from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, ProductDenied, execute_product
@@ -28,6 +34,14 @@ class AccountProducts(Products,Account): pass
 class AccountProductDetail(AccountProducts):
     item_id: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
 class AccountReports(Reports,Account): pass
+class AccountTracking(Tracking,Account): pass
+class AccountTrackingDetail(TrackingDetail,Account): pass
+class SyncOrders(Account):
+    platform: Platform = "shopee"
+class SyncProducts(Account):
+    platform: Platform = "shopee"
+    status: Literal["onsale","offline","all"] = "all"
+
 
 class Search(Args):
     query: str = Field("",max_length=100)
@@ -49,8 +63,17 @@ PRODUCT_WRITE = "easyboss_product_update_price_stock"
 PRODUCT_TITLE = "easyboss_product_update_title"
 PRODUCT_ATTRIBUTE = "easyboss_product_update_attribute"
 WRITE_TOOLS = {WRITE_TOOL, PRODUCT_WRITE, PRODUCT_TITLE, PRODUCT_ATTRIBUTE}
+SYNC_ORDERS = "easyboss_sync_orders"
+SYNC_PRODUCTS = "easyboss_sync_products"
+SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS}
+
 
 TOOLS = {
+    SYNC_ORDERS: (SyncOrders, "Antrekan refresh data pesanan dari EasyBoss ke database Seller (tidak mengubah pesanan marketplace)."),
+    SYNC_PRODUCTS: (SyncProducts, "Antrekan refresh produk dari EasyBoss ke database Seller. Tidak mengubah produk, harga atau stok marketplace."),
+    "easyboss_sync_status": (Account, "Status sinkronisasi lokal Seller, waktu terakhir, antrean dan jumlah data."),
+    "easyboss_list_tracking": (AccountTracking, "Daftar pelacakan logistik EasyBoss normal atau terhenti; pagination."),
+    "easyboss_get_tracking": (AccountTrackingDetail, "Riwayat Lihat Jalur untuk nomor pesanan dan toko persis dalam akun."),
     PRODUCT_DETAIL: (ProductTarget, "Detail produk dan semua SKU. product_id=itemId, store_id=shopId; judul opsional untuk pencarian langsung."),
     PRODUCT_ATTRIBUTE: (AttributeChange, "Edit deskripsi, berat kg, dimensi cm, SKU induk, kode SKU varian, foto galeri, kategori/atribut, merek, layanan logistik, COD atau preorder sesuai kontrak marketplace. Dry run lalu konfirmasi dengan intent identik. Lazada berat/dimensi berlaku seluruh varian dengan all_variants=true."),
     PRODUCT_TITLE: (TitleChange, "Edit nama produk Shopee/TikTok/Lazada. Dry run wajib; simpan dengan token dan konfirmasi identik. Hasil ditentukan dari pembacaan ulang detail dan batch."),
@@ -72,25 +95,42 @@ TOOLS = {
     "easyboss_readonly_xhr_query":(Query,"Jalankan binding katalog yang persis diizinkan; tidak menerima URL, header, atau body mentah"),
 }
 ROUTES={"easyboss_list_stores":"stores","easyboss_list_orders":"orders","easyboss_get_order_detail":"order_detail",
-        "easyboss_get_reports":"reports","easyboss_account_status":"status","easyboss_list_collect_box":"collect_box_sources"}
+        "easyboss_list_tracking":"tracking","easyboss_get_reports":"reports","easyboss_account_status":"status","easyboss_list_collect_box":"collect_box_sources"}
 VERSIONS=("2025-11-25","2025-06-18","2025-03-26")
 
 def directory(scope):
     return [{"name":name,"description":desc,"inputSchema":schema.model_json_schema(),
-             "annotations":{"readOnlyHint":name not in WRITE_TOOLS,"destructiveHint":name in WRITE_TOOLS,"idempotentHint":name not in WRITE_TOOLS,"openWorldHint":True},
+             "annotations":{"readOnlyHint":name not in WRITE_TOOLS | SYNC_TOOLS,"destructiveHint":name in WRITE_TOOLS,"idempotentHint":name not in WRITE_TOOLS | SYNC_TOOLS,"openWorldHint":True},
              "securitySchemes":[{"type":"oauth2","scopes":[scope]}],
              "_meta":{"securitySchemes":[{"type":"oauth2","scopes":[scope]}]}}
-            for name,(schema,desc) in TOOLS.items() if name not in WRITE_TOOLS or scope==SCOPE]
+            for name,(schema,desc) in TOOLS.items() if name not in WRITE_TOOLS | SYNC_TOOLS or scope==SCOPE]
 
 def invoke(db,broker,user,name,arguments,scope):
     account_id=None
     outcome="denied"
     operation=name if name in TOOLS else "mcp_unknown_tool"
     try:
-        if name not in TOOLS or (name in WRITE_TOOLS and scope!=SCOPE):
+        if not user.active or user.role!="super_admin" or name not in TOOLS or (name in WRITE_TOOLS | SYNC_TOOLS and scope!=SCOPE):
             raise Denied("Tool tidak diizinkan")
         args=TOOLS[name][0].model_validate(arguments)
-        if name in ORDER_ACTIONS:
+        if name in SYNC_TOOLS or name=="easyboss_sync_status":
+            account = db.get(EasyBossAccount,args.account_id)
+            if not account or account.state!="active" or not account.read_enabled:
+                raise Denied("Akun tidak tersedia")
+            account_id=account.id
+            if name=="easyboss_sync_status":
+                value={"datasets":[status_view(x) for x in db.scalars(select(SyncDataset).where(SyncDataset.account_id==account.id))]}
+            else:
+                keys=([f"orders:{args.platform}",f"orders:{args.platform}:waitProcess"] if name==SYNC_ORDERS else
+                      [f"products:{args.platform}:{v}" for v in (("onsale","offline") if args.status=="all" else (args.status,))])
+                if not all(eligible(db,account_id,k) for k in keys):
+                    raise Denied("Layanan sinkronisasi tidak aktif")
+                value={"datasets":[status_view(enqueue(db,account_id,k)) for k in keys],
+                       "source":"EasyBoss","destination":"Seller","marketplace_modified":False}
+        elif name=="easyboss_get_tracking":
+            account_id=args.account_id if db.get(EasyBossAccount,args.account_id) else None
+            value=run_account(db,broker,args.account_id,"tracking_detail",args.model_dump(exclude={"account_id"}))
+        elif name in ORDER_ACTIONS:
             value=execute(db,broker,user,ORDER_ACTIONS[name],args,channel="mcp")
         elif name in (PRODUCT_DETAIL, PRODUCT_WRITE, PRODUCT_TITLE, PRODUCT_ATTRIBUTE):
             value=execute_product(db,broker,user,args,write=name in (PRODUCT_WRITE,PRODUCT_TITLE,PRODUCT_ATTRIBUTE),channel="mcp")
@@ -125,6 +165,7 @@ def invoke(db,broker,user,name,arguments,scope):
         if not user.active or user.role!="super_admin":
             raise Denied("Akses telah dicabut")
         outcome="ok"
+        value=jsonable_encoder(value)
         result={"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False,allow_nan=False)}],"structuredContent":value}
         if name in (PRODUCT_WRITE,PRODUCT_TITLE,PRODUCT_ATTRIBUTE) and not args.dry_run and any(o["status"] not in ("applied","unchanged") for o in value["outcomes"]):
             result["isError"]=True

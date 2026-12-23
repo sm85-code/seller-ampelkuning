@@ -61,6 +61,18 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+  sync-worker:
+    <<: *app
+    container_name: seller-sync-worker
+    command: ["python", "-m", "seller.sync_worker"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time; assert time.time()-os.stat('/tmp/seller-sync-heartbeat').st_mtime < 600"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
   frontend:
     container_name: seller-frontend
     build: ./apps/frontend

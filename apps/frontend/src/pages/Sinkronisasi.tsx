@@ -5,7 +5,7 @@ import {useOnline} from '../ui/Feedback'
 
 type Slot={dataset:string;status:string;attempts:number;row_count:number|null;synced_at:string|null;error_code:string|null;interval_minutes:number|null;next_due_at:string|null}
 const stateLabels:Record<string,string>={not_synced:'Belum disinkronkan',queued:'Dalam antrean',running:'Berjalan',success:'Berhasil',failed:'Gagal'}
-const domains:Record<string,string>={stores:'Toko',orders:'Pesanan',products:'Produk'}
+const domains:Record<string,string>={stores:'Toko',orders:'Pesanan',products:'Produk',tracking:'Pelacakan logistik'}
 const platforms:Record<string,string>={shopee:'Shopee',tiktok:'TikTok Shop',lazada:'Lazada'}
 const errors:Record<string,string>={incomplete_source:'Data sumber belum lengkap',source_changed:'Data sumber berubah saat dibaca',missing_identity:'Identitas data tidak lengkap',snapshot_limit:'Batas ukuran data tercapai',upstream_unavailable:'EasyBoss tidak tersedia',access_disabled:'Hak akses atau layanan tidak aktif',lease_exhausted:'Batas percobaan tercapai'}
 const date=(s:string|null)=>s?new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—'
@@ -14,9 +14,10 @@ function DatasetRow({slot,superAdmin,online,busy,onQueue}:{slot:Slot;superAdmin:
  const [interval,setIntervalValue]=useState(slot.interval_minutes===null?'':String(slot.interval_minutes))
  useEffect(()=>{setIntervalValue(slot.interval_minutes===null?'':String(slot.interval_minutes))},[slot.interval_minutes])
  const [domain,platform,variant]=slot.dataset.split(':')
+ const sub=domain==='tracking'?(platform==='normal'?'Normal':'Terhenti'):(platforms[platform]||platform)+(variant?' · '+(variant==='onsale'?'Aktif':variant==='waitProcess'?'Perlu diproses':'Nonaktif'):'')
  const active=slot.status==='queued'||slot.status==='running'
  return <section className="panel" aria-label={slot.dataset}>
-  <h3>{domains[domain]||domain} · {platforms[platform]||platform}{variant?' · '+(variant==='onsale'?'Aktif':'Nonaktif'):''}</h3>
+  <h3>{domains[domain]||domain} · {sub}</h3>
   <p><strong>{stateLabels[slot.status]||slot.status}</strong>{slot.row_count!==null?' · '+slot.row_count.toLocaleString('id-ID')+' data':''}</p>
   <p className="muted">Berhasil diperbarui: {date(slot.synced_at)} WIB · Jadwal berikutnya: {date(slot.next_due_at)} WIB</p>
   {slot.error_code&&<p role="status">{errors[slot.error_code]||'Sinkronisasi belum berhasil.'}{slot.synced_at?' Data sebelumnya tetap tersimpan.':''}</p>}
@@ -47,5 +48,5 @@ export function Sinkronisasi({account,user}:{account:Account;user:User}){
    setSlots(old=>old.map(x=>x.dataset===slot.dataset?slot:x));setNotice('Permintaan sinkronisasi tersimpan.');setVersion(v=>v+1)
   }catch(e){setError(err(e))}finally{setBusy(false)}
  }
- return <><Alert message={error}/>{notice&&<p role="status">{notice}</p>}<Panel title="Sinkronisasi data Seller"><p>Refresh data EasyBoss ke penyimpanan Seller. Tidak mengubah pesanan, harga, stok, atau status pada marketplace.</p><p className="muted">Pelacakan, sinkronisasi marketplace dan pemakaian snapshot di halaman utama menunggu verifikasi kontrak dan tahap integrasi.</p></Panel>{slots.map(slot=><DatasetRow key={account.id+slot.dataset} slot={slot} superAdmin={user.role==='super_admin'} online={online} busy={busy} onQueue={queue}/>)}</>
+ return <><Alert message={error}/>{notice&&<p role="status">{notice}</p>}<Panel title="Sinkronisasi data Seller"><p>Refresh data EasyBoss ke penyimpanan Seller. Tidak mengubah pesanan, harga, stok, atau status pada marketplace.</p><p className="muted">Daftar pesanan/produk dan ringkasan beranda memakai snapshot lengkap yang masih segar. Muat ulang membuka data live. Pelacakan mencakup normal dan terhenti. Refresh ini tidak memicu aksi sinkronisasi marketplace.</p></Panel>{slots.map(slot=><DatasetRow key={account.id+slot.dataset} slot={slot} superAdmin={user.role==='super_admin'} online={online} busy={busy} onQueue={queue}/>)}</>
 }
