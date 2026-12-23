@@ -131,13 +131,14 @@ def test_capability_inventory_is_super_admin_only(mcp_env):
     result=call(env.client,access,"easyboss_capability_inventory",{})["structuredContent"]
     assert sum(x["pages"] for x in result["domains"])==result["page_dispositions"]==133
     assert result["observed_xhr"]==351 and not result["erp_integration"] and not result["auto_cancel"]
-    assert result["runtime_read_bindings"]==76
+    assert result["runtime_read_bindings"]==110
     assert result["held_pages"]+result["partial_pages"]+result["package_unavailable_pages"]==133
     from seller.mcp_catalog import metadata,CATALOG
     from seller.warehouse_operations import LISTS
     from seller.warehouse_catalog_extra import LISTS as EXTRA_LISTS
     from seller.order_system_reads import EMPTY_LIVE as CONFIG_EMPTY_LIVE
-    empty_live=set(CONFIG_EMPTY_LIVE)|set(LISTS)|set(EXTRA_LISTS)|{"warehouse_authorized_providers"}|{"collect_box_items","warehouse_goods_single","warehouse_shelf_lookup","drafts_tiktok","drafts_lazada"}
+    from seller.product_marketing_reads import EMPTY_LIVE as PRODUCT_EMPTY_LIVE
+    empty_live=set(PRODUCT_EMPTY_LIVE)|set(CONFIG_EMPTY_LIVE)|set(LISTS)|set(EXTRA_LISTS)|{"warehouse_authorized_providers"}|{"collect_box_items","warehouse_goods_single","warehouse_shelf_lookup","drafts_tiktok","drafts_lazada"}
     assert all(metadata(k)["evidence"].startswith("live_verified_") for k in CATALOG if k not in empty_live)
     assert all(metadata(k)["evidence"]=="ui_schema_empty_live_verified_2026_12_24" for k in empty_live)
     assert all(x["held"] for x in result["domains"])

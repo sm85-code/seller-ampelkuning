@@ -130,6 +130,9 @@ def page_info(total,a):
             "next_page":a.page+1 if not complete and a.page<1000 else None}
 
 def output(key,result,a,secrets, *, dashboard_detail=False):
+    from seller.product_marketing_reads import PRODUCT_READS, output_product
+    if key in PRODUCT_READS:
+        return output_product(key,result,a,secrets)
     from seller.order_system_reads import CONFIG_READS, output_config
     if key in CONFIG_READS:
         return output_config(key,result,a,secrets)
@@ -308,7 +311,7 @@ def xhr(broker,cookies,key,arguments,shop_ids=(), *, dashboard_detail=False):
     data=ReadGuard.check_mcp(key,binding.method,binding.path,arguments,shop_ids)
     path=binding.path
     if binding.method=="GET" and data is not None:
-        path+="?"+urlencode(data)
+        path+="?"+urlencode(data,doseq=True)
         data=None
     result=request_json(broker,cookies,binding.method,path,data)
     if result.get("result") is not True and result.get("result")!="success":
@@ -394,6 +397,9 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
         from seller.tracking import trace_details
         return trace_details(broker,cookies,TrackingDetail.model_validate(arguments))
     _, args = resolve(key, arguments)
+    from seller.product_marketing_reads import PRODUCT_READS, verified_product_read
+    if key in PRODUCT_READS and PRODUCT_READS[key].platform:
+        return verified_product_read(broker,cookies,key,args,arguments)
     if key=="stores" and args.platform=="tiktok":
         from seller.store_operations import enrich_tiktok_stores
         return enrich_tiktok_stores(broker,cookies,xhr(broker,cookies,key,arguments))
