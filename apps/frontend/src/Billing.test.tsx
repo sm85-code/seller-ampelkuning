@@ -1,0 +1,65 @@
+import {render,screen,fireEvent,waitFor,cleanup,within} from '@testing-library/react'
+import {afterEach,expect,it,vi} from 'vitest'
+import {BillingAdmin,BillingCustomer} from './pages/Billing'
+const service={status:'legacy',stored_status:'legacy',plan_id:'standard',ends_at:null,modules:['orders','products'],overrides:{}}
+const customer={id:'A',email:'synthetic@example.invalid',full_name:'Pelanggan Uji',active:true,role:'account_admin',accounts:[],service}
+const plan={id:'standard',name:'Standar',active:true}
+const invoice={id:'00000000-0000-4000-8000-000000000001',number:'INV-TEST',customer_id:'A',plan_id:'standard',plan_name:'Standar',amount_idr:125000,period_start:'2026-12-24',period_end:'2027-01-22',due_date:'2026-12-24',status:'unpaid',revision:1,created_at:'2026-12-23T17:00:00Z',paid_at:null,payment_note:'',service_applied_at:null,overdue:false}
+const json=(v:unknown,status=200)=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/json'}})
+afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()})
+it('manually marks paid and unpaid independently of service, with explicit activation',async()=>{
+ let row={...invoice};const writes:{path:string;body:Record<string,unknown>}[]=[]
+ vi.spyOn(window,'confirm').mockReturnValue(true)
+ vi.stubGlobal('fetch',vi.fn(async(path:string,init:RequestInit)=>{
+  if(init.body){const body=JSON.parse(String(init.body));writes.push({path,body});if(path.endsWith('/payment'))row={...row,status:body.status,revision:row.revision+1,payment_note:body.payment_note};if(path.endsWith('/activate'))row={...row,revision:row.revision+1,service_applied_at:'2026-12-24T00:00:00Z' as never};return json(row)}
+  if(path.endsWith('/config'))return json({payment_instructions:'',rates:{standard:{amount_idr:125000,period_days:30}}})
+  if(path.endsWith('/service-plans'))return json([plan])
+  if(path.endsWith('/customers'))return json([customer])
+  return json({items:[row],total:1,page:1,page_size:20})
+ }))
+ render(<BillingAdmin/>)
+ await screen.findByText('INV-TEST')
+ fireEvent.change(screen.getByLabelText('Status pembayaran'),{target:{value:'paid'}})
+ fireEvent.click(screen.getByRole('button',{name:'Simpan verifikasi manual'}))
+ const activate=await screen.findByRole('button',{name:'Aktifkan / perpanjang layanan'})
+ expect(writes).toEqual([{path:'/api/admin/billing/invoices/'+invoice.id+'/payment',body:{revision:1,status:'paid',payment_note:''}}])
+ fireEvent.click(activate)
+ await waitFor(()=>expect(writes[1]?.path).toMatch(/\/activate$/))
+ await screen.findByText(/Layanan diterapkan/)
+ fireEvent.change(screen.getByLabelText('Status pembayaran'),{target:{value:'unpaid'}})
+ fireEvent.click(screen.getByRole('button',{name:'Simpan verifikasi manual'}))
+ expect(await screen.findByText(/Verifikasi dikoreksi/)).toBeInTheDocument()
+ expect(writes[2].body.status).toBe('unpaid')
+ expect(writes.filter(x=>x.path.endsWith('/activate'))).toHaveLength(1)
+})
+it('prefills an explicitly configured rate but allows a different amount and period',async()=>{
+ const writes:{path:string;body:Record<string,unknown>}[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(path:string,init:RequestInit)=>{
+  if(init.body){writes.push({path,body:JSON.parse(String(init.body))});return json(invoice,201)}
+  if(path.endsWith('/config'))return json({payment_instructions:'',rates:{standard:{amount_idr:125000,period_days:30}}})
+  if(path.endsWith('/service-plans'))return json([plan])
+  if(path.endsWith('/customers'))return json([customer])
+  return json({items:[],total:0,page:1,page_size:20})
+ }))
+ render(<BillingAdmin/>)
+ fireEvent.change(await screen.findByLabelText('Pelanggan'),{target:{value:'A'}})
+ expect(screen.getByLabelText('Nominal tagihan (Rp)')).toHaveValue(125000)
+ fireEvent.change(screen.getByLabelText('Nominal tagihan (Rp)'),{target:{value:'100000'}})
+ fireEvent.change(screen.getByLabelText('Awal periode (WIB)'),{target:{value:'2026-12-24'}})
+ expect(screen.getByLabelText('Akhir periode (inklusif, WIB)')).toHaveValue('2027-01-22')
+ fireEvent.change(screen.getByLabelText('Jatuh tempo (WIB)'),{target:{value:'2026-12-25'}})
+ fireEvent.click(screen.getByRole('button',{name:'Buat tagihan'}))
+ await waitFor(()=>expect(writes).toHaveLength(1))
+ expect(writes[0].body).toMatchObject({customer_id:'A',plan_id:'standard',amount_idr:100000,period_start:'2026-12-24',period_end:'2027-01-22',due_date:'2026-12-25'})
+ expect(typeof writes[0].body.id).toBe('string')
+})
+it('shows customer invoices and instructions read only',async()=>{
+ const fetch=vi.fn(async(path:string)=>json({items:[invoice],total:1,page:1,page_size:20,payment_instructions:'Hubungi pengurus',service}))
+ vi.stubGlobal('fetch',fetch)
+ render(<BillingCustomer/>)
+ expect(await screen.findByText('INV-TEST')).toBeInTheDocument()
+ expect(screen.getByText('Hubungi pengurus')).toBeInTheDocument()
+ expect(screen.getByText('Rp125.000')).toBeInTheDocument()
+ expect(screen.queryByRole('button',{name:'Simpan verifikasi manual'})).not.toBeInTheDocument()
+ expect(fetch.mock.calls[0][0]).toMatch(/^\/api\/billing\/me\?/)
+})

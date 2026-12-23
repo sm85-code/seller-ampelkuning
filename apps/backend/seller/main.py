@@ -23,6 +23,8 @@ from seller.tracking_monitor import router as tracking_monitor_router
 app.include_router(tracking_monitor_router)
 from seller.product_catalog import router as product_catalog_router
 app.include_router(product_catalog_router)
+from seller.billing import router as billing_router
+app.include_router(billing_router)
 
 @app.get("/health")
 def health():
