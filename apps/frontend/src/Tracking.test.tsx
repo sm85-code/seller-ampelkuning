@@ -44,6 +44,6 @@ it('shows an empty history, and retries a failed read only when requested',async
  const modal=await screen.findByRole('dialog',{name:'Lacak Pengiriman'})
  const retry=await within(modal).findByRole('button',{name:'Coba lagi'})
  failure=false;fireEvent.click(retry)
- expect(await within(modal).findByText('Riwayat perjalanan belum tersedia.')).toBeInTheDocument()
+ expect(await within(modal).findByText(/Riwayat perjalanan belum tersedia/)).toBeInTheDocument()
  expect(calls.filter(x=>x.includes('/tracking/'))).toHaveLength(2)
 })

@@ -101,3 +101,21 @@ def test_mcp_sync_tools(mcp_env):
         assert invoke(d,env.broker,d.get(User,"staff"),"easyboss_sync_orders",{"account_id":"A"},SCOPE)["isError"]
         d.get(User,"admin").module_overrides={"sync":False};d.commit()
     assert call(env.client,access,"easyboss_sync_orders",{"account_id":"A"})["isError"]
+
+
+def test_tracking_multiple_verified_packages(monkeypatch):
+    from seller import mcp_read
+    first={"opOrderPackageLogisticsTraceId":"T1","opOrderPackageId":"P1","shopId":"S","logisticsNo":"R1"}
+    second={"opOrderPackageLogisticsTraceId":"T2","opOrderPackageId":"P2","shopId":"S","logisticsNo":"R2"}
+    foreign={"opOrderPackageLogisticsTraceId":"FOREIGN","opOrderPackageId":"P3","shopId":"OTHER","logisticsNo":"R3"}
+    def list_read(b,c,key,args):
+        return {"tracking":[first,foreign] if args["status"]=="normal" else [second],"complete":True}
+    monkeypatch.setattr(mcp_read,"xhr",list_read)
+    def detail_read(b,c,method,path,args):
+        assert args=={"opOrderPackageLogisticsTraceIds":["T1","T2"]}
+        return {"result":"success","errors":[],"traceInfoMap":{
+            "T1":{**first,"traceInfo":{"appTrackList":[{"description":"A","updateTime":1},{"description":"B","updateTime":2}]}},
+            "T2":{**second,"traceInfo":None}}}
+    monkeypatch.setattr(tracking,"request_json",detail_read)
+    v=tracking.trace_details(None,[],TrackingDetail(order_number="O",store_id="S"))["tracking"]
+    assert len(v)==2 and v[0]["events"][0]["description"]=="B" and not v[1]["timeline_available"]

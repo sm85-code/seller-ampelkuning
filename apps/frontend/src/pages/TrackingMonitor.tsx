@@ -1,0 +1,45 @@
+import {useEffect,useState} from 'react'
+import {api,err,query,type Account,type Row} from '../api'
+import {Panel,Alert} from '../App'
+import {display,formatWib} from '../format'
+import {TrackingSheet,trackingLabel} from './Tracking'
+import {Marketplace} from '../ui/OrderCards'
+type Snapshot={dataset:string;status:string;synced_at:string|null;stale:boolean;error_code:string|null}
+type Result={items:Row[];counts:Record<string,number>;stores:{id:string;name:string}[];couriers:string[];datasets:Snapshot[];total:number;page_size:number;partial:boolean;stale:boolean;can_refresh:boolean}
+const statuses={shipping:'Dalam perjalanan',delivered:'Diterima',failed:'Gagal dikirim',returned:'Retur',exception:'Pengecualian',waiting:'Menunggu pencarian'}
+export function TrackingMonitor({account}:{account:Account}){
+ const [platform,setPlatform]=useState(''),[status,setStatus]=useState(''),[store,setStore]=useState(''),[courier,setCourier]=useState(''),[keyword,setKeyword]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1),[version,setVersion]=useState(0),[data,setData]=useState<Result|null>(null),[busy,setBusy]=useState(true),[queuing,setQueuing]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[detail,setDetail]=useState<Row|null>(null)
+ const q=query({account_id:account.id,platform,status,store_id:store,courier,keyword:search,page,page_size:20})
+ useEffect(()=>{
+  const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined
+  async function load(){
+   try{const value=await api<Result>('/dashboard/tracking-monitor'+q,'GET',undefined,controller.signal)
+    if(!controller.signal.aborted){setData(value);setError('');if(value.datasets.some(s=>s.status==='queued'||s.status==='running'))timer=setTimeout(load,10000)}
+   }catch(e){if(!controller.signal.aborted){setData(null);setError(err(e))}}
+   finally{if(!controller.signal.aborted)setBusy(false)}
+  }
+  setBusy(true);setData(null);void load()
+  return()=>{controller.abort();if(timer)clearTimeout(timer)}
+ },[q,version])
+ async function refresh(){setQueuing(true);setError('');setMessage('');try{await api('/dashboard/tracking-monitor/refresh','POST',{account_id:account.id});setMessage('Sinkronisasi pelacakan masuk antrean. Tidak ada perubahan pesanan.');setVersion(v=>v+1)}catch(e){setError(err(e))}finally{setQueuing(false)}}
+ const update=(setter:(v:string)=>void,value:string)=>{setter(value);setPage(1)}
+ const shops=data?.stores??[],couriers=data?.couriers??[]
+ return <><Panel title="Pemantauan EasyBoss" action={<button className="quiet" disabled={busy} onClick={()=>setVersion(v=>v+1)}>Muat ulang</button>}>
+  <p className="muted">Status paket asli EasyBoss dari snapshot normal dan terhenti. Keterlambatan terhadap SLA tidak dihitung tanpa estimasi atau SLA terverifikasi.</p>
+  {data?.datasets.map(d=><p key={d.dataset}><strong>{d.dataset==='tracking:normal'?'Normal':'Terhenti'}</strong> · {formatWib(d.synced_at)} · {d.error_code?'Gagal; data terakhir':d.stale?'Data belum segar':d.status==='queued'?'Dalam antrean':d.status==='running'?'Memperbarui':'Tersimpan'}</p>)}
+  {(data?.partial||data?.stale)&&<p className="notice">Snapshot belum lengkap atau belum segar. Angka hanya mencakup data yang tersedia.</p>}
+  {data?.can_refresh&&<button className="primary" disabled={queuing||data.datasets.some(s=>s.status==='queued'||s.status==='running')} onClick={()=>void refresh()}>Sinkronkan pelacakan</button>}
+  {message&&<p role="status">{message}</p>}
+ </Panel>
+ <div className="filters">
+  <label>Platform<select value={platform} onChange={e=>update(setPlatform,e.target.value)}><option value="">Semua</option><option value="shopee">Shopee</option><option value="tiktok">TikTok</option><option value="lazada">Lazada</option></select></label>
+  <label>Status<select value={status} onChange={e=>update(setStatus,e.target.value)}><option value="">Semua</option>{Object.entries(statuses).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></label>
+  <label>Toko<select value={store} onChange={e=>update(setStore,e.target.value)}><option value="">Semua toko yang diizinkan</option>{store&&!shops.some(s=>s.id===store)&&<option value={store}>{store}</option>}{shops.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
+  <label>Kurir<select value={courier} onChange={e=>update(setCourier,e.target.value)}><option value="">Semua kurir</option>{courier&&!couriers.includes(courier)&&<option>{courier}</option>}{couriers.map(s=><option key={s}>{s}</option>)}</select></label>
+  <form className="search-form" onSubmit={e=>{e.preventDefault();update(setSearch,keyword.trim())}}><label>Nomor pesanan / resi / paket<input value={keyword} maxLength={100} onChange={e=>setKeyword(e.target.value)}/></label><button className="quiet">Cari</button></form>
+ </div><Alert message={error}/>{busy&&<p role="status">Memuat pemantauan…</p>}
+ {data&&<><div className="metrics">{Object.entries(statuses).map(([k,v])=><div className="metric" key={k}><small>{v}</small><strong>{data.partial&&data.total===0?'—':display(data.counts[k])}</strong></div>)}</div>
+ <Panel title="Daftar pelacakan">{data.items.length===0?<p className="muted">Tidak ada data yang tersedia pada hasil ini.</p>:data.items.map((r,i)=><article className="record" key={String(r.opOrderPackageLogisticsTraceId??i)}><div><Marketplace platform={r.platform}/><strong>{display(r.platformOrderSn)}</strong></div><div><span>Toko</span><strong>{display(r.shopName??r.shopId)}</strong></div><div><span>Kurir / resi</span><strong>{display(r.logisticsCompany)} · {display(r.logisticsNo)}</strong></div><div><span>Status</span><strong>{trackingLabel(r)}{r.status==='pause'?' · Terhenti':''}</strong></div><p>{display(r.lastTraceMessage)}</p><small>{formatWib(r.gmtLastTrace)}</small><button className="quiet" onClick={()=>setDetail(r)}>Lihat riwayat</button></article>)}</Panel>
+ <div className="pagination"><button className="quiet" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Sebelumnya</button><span>Halaman {page} · {data.total} hasil</span><button className="quiet" disabled={page*data.page_size>=data.total} onClick={()=>setPage(p=>p+1)}>Berikutnya</button></div></>}
+ {detail&&<TrackingSheet accountId={account.id} order={detail} onClose={()=>setDetail(null)}/>}</>
+}
