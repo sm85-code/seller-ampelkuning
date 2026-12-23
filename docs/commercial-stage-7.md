@@ -4,7 +4,7 @@ Base produksi PR #31: 284d0fb9e9e3834bdaefe428fb5f4225546d7487.
 ## Release matrix
 - Tahap 1: PR #24 fondasi SaaS, akun EasyBoss dengan persetujuan SA, trial default 14 hari, paket, hak akses dan isolasi.
 - Tahap 2: PR #26/#27 antrean/scheduler snapshot akun dan toko, pemulihan sesi, pelacakan. Refresh lokal bukan sinkronisasi upstream yang mengubah data.
-- Tahap 3: PR #28 pengiriman default drop-off kecuali Lazada; tanpa auto-cancel; label PDF dan Lacak Pengiriman pada fase shipping/partially_shipping.
+- Tahap 3: PR #28 pengiriman default drop-off kecuali Lazada; tanpa auto-cancel; label PDF dan Lacak Pengiriman pada fase shipping/partially_shipping/awaiting_receipt.
 - Tahap 4: PR #29 katalog, produk, harga/stok/atribut, detail, freshness dan invalidasi.
 - Tahap 5: PR #30 invoice dan verifikasi manual SA, tanpa gateway; status pembayaran tidak mengubah masa aktif kecuali diterapkan secara eksplisit.
 - Tahap 6: PR #31 parity desktop/mobile, 15 halaman live, 5 viewport order, 70 frontend tests; desain order mobile dipertahankan.

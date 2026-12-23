@@ -6,7 +6,7 @@ const labels:Record<string,string>={wait:'Menunggu pencarian',notFound:'Resi tid
 export const trackingLabel=(r:Row)=>String(r.tracking_status_label??labels[String(r.logisticsStatus)]??r.logisticsStatusName??'Belum diketahui')
 
 export function canTrackOrder(row:Row){
- return row.order_status==='shipping'&&['shipping','partially_shipping'].includes(String(row.order_phase??row.order_status))&&Boolean(row.platformOrderSn&&row.shopId)
+ return row.order_status==='shipping'&&['shipping','partially_shipping','awaiting_receipt'].includes(String(row.order_phase??row.order_status))&&Boolean(row.platformOrderSn&&row.shopId)
 }
 
 export function TrackingSheet({accountId,order,onClose}:{accountId:string;order:Row;onClose:()=>void}){

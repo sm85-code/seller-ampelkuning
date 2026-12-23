@@ -20,18 +20,18 @@ beforeEach(()=>{
  }))
 })
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
-it('only exposes tracking in transit and sends the exact account, store and order; never prefetches or writes',async()=>{
- expect(rows.filter(canTrackOrder).map(r=>r.platformOrderSn)).toEqual(['ORDER-0','ORDER-1'])
+it('exposes tracking in transit or awaiting buyer receipt with exact account, store and order; never prefetches or writes',async()=>{
+ expect(rows.filter(canTrackOrder).map(r=>r.platformOrderSn)).toEqual(['ORDER-0','ORDER-1','ORDER-5'])
  const {container}=render(<Dashboard account={account} menu="orders"/>)
  await screen.findAllByRole('button',{name:'Lacak Pengiriman'})
  const mobile=container.querySelector('.mobile-cards')!
  const buttons=within(mobile as HTMLElement).getAllByRole('button',{name:'Lacak Pengiriman'})
- expect(buttons).toHaveLength(2)
+ expect(buttons).toHaveLength(3)
  expect(calls.some(x=>x.includes('/tracking/'))).toBe(false)
- fireEvent.click(buttons[0])
+ fireEvent.click(buttons[2])
  const modal=await screen.findByRole('dialog',{name:'Lacak Pengiriman'})
  expect(await within(modal).findByText('Paket dalam perjalanan')).toBeInTheDocument()
- expect(calls.filter(x=>x.includes('/tracking/'))).toEqual(['/api/dashboard/tracking/ORDER-0?account_id=A&store_id=S'])
+ expect(calls.filter(x=>x.includes('/tracking/'))).toEqual(['/api/dashboard/tracking/ORDER-5?account_id=A&store_id=S'])
  expect(calls.some(x=>x.includes('/order-actions/'))).toBe(false)
  fireEvent.click(within(modal).getByRole('button',{name:'Tutup'}))
  expect(screen.queryByRole('dialog',{name:'Lacak Pengiriman'})).not.toBeInTheDocument()
