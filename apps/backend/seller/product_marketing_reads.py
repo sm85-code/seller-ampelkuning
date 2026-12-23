@@ -33,6 +33,17 @@ PROMOTION="tiktokPromotionId shopId platformPromotionId title promotionType prod
 DEAL_COUNTS="allCount ongoingCount upcomingCount expiredCount"
 
 PRODUCT_READS={
+    "watermark_groups": simple("POST","/api/watermark/watermark/getWatermarkGroupList","group","list",
+        "watermarkGroupId name parentId level watermarkTotal","Daftar grup watermark tingkat teratas"),
+    "ad_campaigns_shopee": page("POST",SH+"/ads/ads/searchProductCampaignList","promotionList",
+        "shopeeAdsProductCampaignId shopId platformCampaignId adType region biddingMethod campaignPlacement adName campaignStatus startTime endTime gmtStartTime gmtEndTime gmtLocalStartTime gmtLocalEndTime campaignBudget impression clicks ctr expense broadGmv broadOrder broadOrderAmount broadRoi broadCir cr cpc directOrder directOrderAmount directGmv directRoi directCir directCr cpdc gmtLastRsyncDailyPerformance currency showCampaignStatus",
+        "Daftar kampanye iklan produk Shopee dengan metrik yang tersedia; tidak sinkron atau mengubah iklan",(("campaignStatus",""),),"shopee","shopIds"),
+    "ad_campaign_counts_shopee": Read("POST",SH+"/ads/ads/getProductCampaignStatusCntMap","productCampaignStateCntMap","counts",
+        tuple("paused scheduled ongoing ended".split()),"Jumlah kampanye iklan produk Shopee per status",(("campaignStatus",""),),"shopee","shopIds"),
+    "flash_sale_counts_shopee": Read("POST",SH+"/marketing/flash_sale/state_run_status","runStatusAndCountMap","counts",
+        tuple("upcoming ongoing expired".split()),"Jumlah flash sale Shopee pada toko terverifikasi",(("keywordType","title"),("keywordContentRp","ss")),"shopee","shopIds"),
+    "flash_sale_extension_shopee": simple("GET",SH+"/marketing/flash_sale/get_auto_extension","autoExtension","settings",
+        "isEnable selectType","Status auto-extension flash sale Shopee; tidak mengaktifkan"),
     "scrape_form_options": simple("GET",CB+"/getCollectBoxCollectSettingForm","","options",
         "skipCollected skipCollectedType skipOffSale skipPostFee skipHasBrandName skipZeroStockSku skipPreSale","Opsi form scrape, bukan pengaturan yang tersimpan"),
     "scrape_templates": simple("GET",CB+"/getCollectBoxCollectSettingTemplateList","collectBoxCollectSettingList","list",

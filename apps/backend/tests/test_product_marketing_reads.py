@@ -145,3 +145,20 @@ def test_shape_and_projection(key):
         if spec.mode=="page":
             with pytest.raises(BrokerError):output(key,{spec.group:[],spec.total_key:1},args,[])
             with pytest.raises(BrokerError):output(key,{spec.group:[],spec.total_key:False},args,[])
+
+
+def test_pr49_exact_observed_forms_and_projection():
+    cases = {
+        "watermark_groups": ("POST", "/api/watermark/watermark/getWatermarkGroupList", {}),
+        "ad_campaigns_shopee": ("POST", "/api/platform/shopee/ads/ads/searchProductCampaignList", {"campaignStatus":"", "pageNo":2, "pageSize":20, "shopIds":["A","B"]}),
+        "ad_campaign_counts_shopee": ("POST", "/api/platform/shopee/ads/ads/getProductCampaignStatusCntMap", {"campaignStatus":"", "shopIds":["A","B"]}),
+        "flash_sale_counts_shopee": ("POST", "/api/platform/shopee/marketing/flash_sale/state_run_status", {"keywordType":"title", "keywordContentRp":"ss", "shopIds":["A","B"]}),
+        "flash_sale_extension_shopee": ("GET", "/api/platform/shopee/marketing/flash_sale/get_auto_extension", None),
+    }
+    for key, (method,path,payload) in cases.items():
+        spec=PRODUCT_READS[key]
+        assert (spec.method,spec.path)==(method,path)
+        assert product_payload(key,args_for(key,page=2),["A","B"])==payload
+    row={"shopeeAdsProductCampaignId":9007199254740993,"shopId":"A","adName":"Synthetic","expense":"100","broadRoi":"2","accessToken":"private","customerName":"private"}
+    projected=output("ad_campaigns_shopee",{"promotionList":[row],"total":1},args_for("ad_campaigns_shopee"),[])["rows"][0]
+    assert projected=={"shopeeAdsProductCampaignId":"9007199254740993","shopId":"A","adName":"Synthetic","expense":"100","broadRoi":"2"}
