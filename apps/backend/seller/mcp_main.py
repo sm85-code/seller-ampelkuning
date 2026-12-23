@@ -87,6 +87,12 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_packaging_log": (NATIVE_STATUS["easyboss_native_packaging_log"],"Log stok satu kemasan terverifikasi, 20 per halaman."),
+    "easyboss_native_batch_log": (NATIVE_STATUS["easyboss_native_batch_log"],"Log perubahan stok satu batch terverifikasi, 20 per halaman."),
+    "easyboss_native_stocktake_detail": (NATIVE_STATUS["easyboss_native_stocktake_detail"],"Detail stock opname menunggu dari akun terverifikasi."),
+    "easyboss_native_adjust_batch_stock": (NATIVE_ACTIONS["easyboss_native_adjust_batch_stock"][1],"Tetapkan stok tersedia satu batch tidak terkunci/tidak rusak; dry run dan konfirmasi sekali pakai."),
+    "easyboss_native_start_stocktake": (NATIVE_ACTIONS["easyboss_native_start_stocktake"][1],"Mulai stock opname menunggu. MENGUNCI stok terkait; acknowledge_stock_lock=true wajib, dry run dan konfirmasi."),
+    "easyboss_native_delete_stocktake": (NATIVE_ACTIONS["easyboss_native_delete_stocktake"][1],"Hapus satu stock opname menunggu, dry run dan konfirmasi."),
     "easyboss_native_add_packaging": (NATIVE_ACTIONS["easyboss_native_add_packaging"][1],"Tambah satu bahan kemasan EasyBoss native. Nilai harga/ukuran/berat bilangan bulat; dry run dan konfirmasi identik sekali pakai."),
     "easyboss_native_edit_packaging": (NATIVE_ACTIONS["easyboss_native_edit_packaging"][1],"Edit satu bahan kemasan pada halaman terverifikasi, seluruh field wajib. Dry run dan konfirmasi identik."),
     "easyboss_native_set_packaging_stock": (NATIVE_ACTIONS["easyboss_native_set_packaging_stock"][1],"Tetapkan jumlah stok kemasan dengan mode fixed, bukan selisih. Dry run dan konfirmasi identik."),
