@@ -9,9 +9,9 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 2 | PRODUCTS | /common_collect_box/index (Scrape Products) | empty | list, detail, preview_link, preview_keyword | scrape_link, scrape_keyword, scrape_extension, scrape_store, delete, claim | Collect Box source/quota/month and four-tab item listing (empty live; row schema from official UI); detail/scrape/claim/mutation held |
 | 3 | PRODUCTS | /common_collect_box/collect_setting (Scrape Products) | verified | get | update | Held; no verified runtime contract for this page |
 | 4 | PRODUCTS | /common_collect_box/claim_setting (Scrape Products) | verified | get, keywords_list, groups_list | update, keywords_update, groups_update | Held; no verified runtime contract for this page |
-| 5 | PRODUCTS | /common/selecting_products_tiktok (Scrape Products) | paid | list, entitlement_get | — | Held; no verified runtime contract for this page |
-| 6 | PRODUCTS | /common/selecting_products_shopee (Scrape Products) | paid | list, entitlement_get | — | Held; no verified runtime contract for this page |
-| 7 | PRODUCTS | /common_collect_box/selecting_products_lazada (Scrape Products) | paid | list, entitlement_get | — | Held; no verified runtime contract for this page |
+| 5 | PRODUCTS | /common/selecting_products_tiktok (Scrape Products) | paid | list, entitlement_get | — | Tidak tersedia di paket saat ini; UI paid-user resource pack required, 24 Dec 2026 WIB; no purchase |
+| 6 | PRODUCTS | /common/selecting_products_shopee (Scrape Products) | paid | list, entitlement_get | — | Tidak tersedia di paket saat ini; UI paid-user resource pack required, 24 Dec 2026 WIB; no purchase |
+| 7 | PRODUCTS | /common_collect_box/selecting_products_lazada (Scrape Products) | paid | list, entitlement_get | — | Tidak tersedia di paket saat ini; UI paid-user resource pack required, 24 Dec 2026 WIB; no purchase |
 | 8 | PRODUCTS | /common_collect_box/product_template (General Functions) | empty | list, detail | create, update, delete | Held; no verified runtime contract for this page |
 | 9 | PRODUCTS | /common_collect_box/product_move (General Functions) | verified | list, preview | copy, copy_store, sync | Held; no verified runtime contract for this page |
 | 10 | PRODUCTS | /common_collect_box/price_template/index (General Functions) | empty | list, detail, calculate_preview | create, update, delete | Held; no verified runtime contract for this page |
@@ -102,10 +102,10 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 95 | DATA | /stat/data_large_screen | empty | summary, ranking, trend | — | Held; no verified runtime contract for this page |
 | 96 | DATA | /stat/profit_statistics/overview | verified | summary | — | Profit summary only |
 | 97 | DATA | /stat/profit_statistics/detail | verified | list, detail | — | Profit summary only; detailed list/export held |
-| 98 | DATA | /stat/item/summary | verified | list, export | — | Held; no verified runtime contract for this page |
-| 99 | DATA | /stat/item/sale | verified | list, export | — | Held; no verified runtime contract for this page |
+| 98 | DATA | /stat/item/summary | verified | list, export | — | Native seven-day product indicators/trend; export and additional filters held |
+| 99 | DATA | /stat/item/sale | verified | list, export | — | Native seven-day product sales/distribution; export and additional filters held |
 | 100 | DATA | /stat/order/summary | error | list, export | — | Held; no verified runtime contract for this page |
-| 101 | DATA | /stat/order/shop | verified | list, export | — | Held; no verified runtime contract for this page |
+| 101 | DATA | /stat/order/shop | verified | list, export | — | Native seven-day store report; export and additional filters held |
 | 102 | DATA | /stat/warehouse/goods_sale | empty | list, export, records_export | — | Held; no verified runtime contract for this page |
 | 103 | DATA | /stat/warehouse/warehouse_out_and_in | empty | list, export, records_export | — | Held; no verified runtime contract for this page |
 | 104 | DATA | /stat/packaging | empty | list, export | — | Held; no verified runtime contract for this page |

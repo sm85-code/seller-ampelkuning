@@ -12,7 +12,7 @@ from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, Iden
 from seller.crypto import SecretError
 from seller.models import EasyBossAccount, Session, now
 from seller.mcp_oauth import expired
-from seller.mcp_catalog import resolve, TrackingDetail
+from seller.mcp_catalog import resolve, TrackingDetail, DETAIL_REPORT_KEYS
 
 STORE_FIELDS=("shopId","shopName","platformShopName","platform","site","status")
 PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status","price","stock","currency",
@@ -229,6 +229,24 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
         if type(total) is not int or total<0 or len(goods)!=min(a.page_size,max(0,total-(a.page-1)*a.page_size)):
             raise BrokerError("Pagination barang gudang tidak konsisten")
         return {"goods":goods,"total":total,"goods_mode":"single",**page_info(total,a)}
+    if key in DETAIL_REPORT_KEYS:
+        latest=safe_value(result.get("latestStatDate"),secrets)
+        if key=="report_product_status":
+            fields=("dt","dtDisplay","itemCount","onSaleItemCount","orderItemCount","onSaleItemIncCount")
+            return {"rows":[project(x,fields,secrets) for x in rows(result,"statItemStatusDtList")],
+                    "trend":[project(x,fields,secrets) for x in rows(result,"trendStatItemStatusDtList")],"latest_stat_date":latest}
+        if key=="report_sales_distribution":
+            return {"distribution":[project(x,("label","rate"),secrets) for x in rows(result,"rateList")]}
+        if key=="report_product_sales":
+            fields=("platformItemId","shopId","saleCount","accountCurrencySaleAmount","payOrderCount","refundOrderCount","refundItemCount","accountCurrencyRefundOrderAmount","refundItemRate","platform","title","platformItemNum","shopName")
+            data=[string_ids(project(x,fields,secrets),("shopId","platformItemId")) for x in rows(result,"statOrderItemList")]
+            total=result.get("total")
+            if type(total) is not int or total<0 or len(data)!=min(a.page_size,max(0,total-(a.page-1)*a.page_size)):
+                raise BrokerError("Pagination laporan penjualan berubah")
+            return {"products":data,"total":total,**page_info(total,a),"latest_stat_date":latest,
+                    "summary":project(result.get("sumStat"),("itemCount","saleCount","accountCurrencySaleAmount","payOrderCount","refundOrderCount","accountCurrencyRefundOrderAmount","refundItemCount"),secrets)}
+        fields=("shopId","shopName","buyerCount","orderCount","accountCurrencyOrderAmount","payBuyerCount","payOrderCount","accountCurrencyPayOrderAmount","accountCurrencyPaidOrderAmount","refundBuyerCount","refundOrderCount","accountCurrencyRefundOrderAmount","validOrderCount")
+        return {"stores":[string_ids(project(x,fields,secrets),("shopId",)) for x in rows(result,"shopStatOrderList")],"latest_stat_date":latest}
     if key=="collect_box_items":
         items=[]
         seen=set()
@@ -347,6 +365,19 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
     if key=="stores" and args.platform=="tiktok":
         from seller.store_operations import enrich_tiktok_stores
         return enrich_tiktok_stores(broker,cookies,xhr(broker,cookies,key,arguments))
+    if key in DETAIL_REPORT_KEYS:
+        ids=set()
+        for platform in (("shopee","tiktok","lazada") if args.platform=="all" else (args.platform,)):
+            data=xhr(broker,cookies,"stores",{"platform":platform})
+            if not data["complete"] or any(not row.get("shopId") for row in data["stores"]):
+                raise BrokerError("Daftar toko belum lengkap")
+            ids.update(str(row["shopId"]) for row in data["stores"])
+        if not ids:
+            raise Denied("Tidak ada toko marketplace terverifikasi")
+        data=xhr(broker,cookies,key,arguments,sorted(ids))
+        if key in ("report_product_sales","report_store_sales") and any(x.get("shopId") not in ids for x in data["products" if key=="report_product_sales" else "stores"]):
+            raise BrokerError("Identitas toko laporan tidak sesuai")
+        return {**data,"scope":"verified_marketplace_stores","store_count":len(ids),"date_from":args.date_from,"date_to":args.date_to,"platform":args.platform}
     if key.startswith("products_"):
         shop_data = xhr(broker, cookies, "stores", {"platform": args.platform})
         if not shop_data["complete"] or any(row.get("shopId") is None for row in shop_data["stores"]):

@@ -67,6 +67,24 @@ class Products(Page):
     status: Literal["onsale","offline"] = "onsale"
     keyword: str = Field("",max_length=100)
 
+class DetailedReport(Args):
+    platform: Literal["all","shopee","tiktok","lazada"] = "all"
+    date_from: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+    @model_validator(mode="after")
+    def check_range(self):
+        start,end=date.fromisoformat(self.date_from),date.fromisoformat(self.date_to)
+        if (end-start).days!=6:
+            raise ValueError("Kontrak terverifikasi: tujuh hari kalender")
+        return self
+
+class DetailedProductSales(DetailedReport):
+    page: int = Field(1,ge=1,le=1000)
+    page_size: Literal[20] = 20
+
+DETAIL_REPORT_KEYS=("report_product_status","report_sales_distribution","report_product_sales","report_store_sales")
+
 class RealTimeDay(Args):
     day: Literal["today","yesterday"] = "today"
 
@@ -103,6 +121,10 @@ CATALOG = {
     "realtime_order_summary":Binding("GET","/api/stat/order/getTodayOrderData",RealTimeDay,"reports","Ringkasan transaksi native hari ini atau kemarin"),
     "realtime_hourly_sales":Binding("GET","/api/stat/order/getGoodsSkuSaleData",Empty,"reports","Tren penjualan per jam hari ini"),
     "realtime_platform_ranking":Binding("GET","/api/stat/order/getTopFiveOrderAmountPlatformDataList",Empty,"reports","Peringkat penjualan platform dan tren harian"),
+    "report_product_status":Binding("POST","/api/stat/order/getStatItemStatusDtList",DetailedReport,"reports","Laporan produk dan tren status harian"),
+    "report_sales_distribution":Binding("POST","/api/stat/order/getOrderItemCountRateList",DetailedReport,"reports","Distribusi penjualan produk per toko"),
+    "report_product_sales":Binding("POST","/api/stat/order/getStatOrderItemList",DetailedProductSales,"reports","Laporan penjualan produk per toko"),
+    "report_store_sales":Binding("POST","/api/stat/order/getShopStatOrderList",DetailedReport,"reports","Laporan transaksi per toko"),
     "reports":Binding("POST","/api/order/bill/getOrderTotalBillStat",Reports,"reports","Ringkasan profit atau settlement per tanggal"),
     "collect_box_items":Binding("POST","/api/move/common_collect_box/searchDetailList",CollectBoxItems,"collect_box","Daftar item Collect Box per tab"),
     "collect_box_sources":Binding("GET","/api/move/common_collect_box/getCollectedSourceList",Empty,"collect_box","Daftar sumber koleksi; bukan daftar item"),
@@ -163,6 +185,16 @@ def payload(key,a,shop_ids=()):
         return {"statDay":"today","isExcludeMarketingOrder":"0"}
     if key=="realtime_platform_ranking":
         return {"dateType":"day","isExcludeMarketingOrder":"0"}
+    if key in DETAIL_REPORT_KEYS:
+        common={"filterDays":"7","gmtDateFrom":a.date_from,"gmtDateTo":a.date_to,"shopFilterType":"shopId","shopIds":list(shop_ids)}
+        if key=="report_product_status":
+            return {**common,"dateType":"day"}
+        if key in ("report_sales_distribution","report_product_sales"):
+            common.update(statDimension="spu",itemFilter={"title":"","titleRp":"ss"})
+            if key=="report_sales_distribution":
+                return {**common,"itemSplitType":"shop"}
+            return {**common,"pageNo":a.page,"pageSize":a.page_size}
+        return common
     if key=="reports":
         return {"platform":a.platform,"currency":"IDR","orderGmtType":a.basis,"dataDimension":"order",
                 "gmtStartFrom":a.date_from+" 01:00:00",

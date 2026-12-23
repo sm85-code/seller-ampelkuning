@@ -13,7 +13,7 @@ from seller.auth import configure, db_dep, audit
 from seller.models import EasyBossAccount
 from seller.easyboss import BrokerError, Denied
 from seller.mcp_oauth import router, principal, ISSUER, SCOPE, bounded_body, error
-from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CollectBoxItems, RealTimeDay, WarehouseGoods, CATALOG, metadata, resolve
+from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CollectBoxItems, RealTimeDay, WarehouseGoods, DetailedReport, DetailedProductSales, CATALOG, metadata, resolve
 from seller.mcp_read import run_account, list_accounts
 from seller.mcp_catalog import Platform, Tracking, TrackingDetail
 from seller.sync_engine import eligible, enqueue, status_view
@@ -41,6 +41,8 @@ class AccountProductDetail(AccountProducts):
     item_id: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
 class AccountReports(Reports,Account): pass
 class AccountRealTimeDay(RealTimeDay,Account): pass
+class AccountDetailedReport(DetailedReport,Account): pass
+class AccountDetailedProductSales(DetailedProductSales,Account): pass
 class AccountWarehouseGoods(WarehouseGoods,Account): pass
 class AccountCollectBoxItems(CollectBoxItems,Account): pass
 class AccountTracking(Tracking,Account): pass
@@ -122,6 +124,10 @@ TOOLS = {
     "easyboss_native_list_warehouse_providers":(Account,"Direktori penyedia gudang pihak ketiga, bukan otorisasi. Tidak mengeluarkan kredensial."),
     "easyboss_native_list_warehouse_goods":(AccountWarehouseGoods,"Daftar SKU barang gudang native mode single, 20 per halaman. Baca saja."),
     "easyboss_native_warehouse_goods_counts":(Account,"Jumlah barang gudang native per mode single/multi/bundle/all. Baca saja."),
+    "easyboss_native_product_report":(AccountDetailedReport,"Laporan produk native 7 hari, toko marketplace terverifikasi."),
+    "easyboss_native_sales_distribution":(AccountDetailedReport,"Distribusi penjualan produk native 7 hari."),
+    "easyboss_native_product_sales":(AccountDetailedProductSales,"Laporan penjualan per produk native 7 hari, pagination 20."),
+    "easyboss_native_store_report":(AccountDetailedReport,"Laporan transaksi toko marketplace terverifikasi, 7 hari."),
     "easyboss_get_reports":(AccountReports,"Ringkasan laporan profit atau settlement"),
     "easyboss_readonly_xhr_query":(Query,"Jalankan binding katalog yang persis diizinkan; tidak menerima URL, header, atau body mentah"),
 }
@@ -131,7 +137,9 @@ ROUTES={"easyboss_list_stores":"stores","easyboss_list_orders":"orders","easybos
         "easyboss_native_platform_ranking":"realtime_platform_ranking",
         "easyboss_native_list_warehouses":"warehouse_list","easyboss_native_list_warehouse_shelves":"warehouse_shelf_lookup",
         "easyboss_native_list_warehouse_providers":"warehouse_provider_list","easyboss_native_list_warehouse_goods":"warehouse_goods_single",
-        "easyboss_native_warehouse_goods_counts":"warehouse_goods_counts"}
+        "easyboss_native_warehouse_goods_counts":"warehouse_goods_counts",
+        "easyboss_native_product_report":"report_product_status","easyboss_native_sales_distribution":"report_sales_distribution",
+        "easyboss_native_product_sales":"report_product_sales","easyboss_native_store_report":"report_store_sales"}
 VERSIONS=("2025-11-25","2025-06-18","2025-03-26")
 
 def directory(scope):
