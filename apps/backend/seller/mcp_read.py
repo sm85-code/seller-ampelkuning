@@ -6,6 +6,7 @@ import math
 import re
 import time
 import httpx
+from urllib.parse import urlencode
 from sqlalchemy import select, func
 from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, IdentityMismatch, SessionExpired, ORIGIN, MAX_BYTES, session_expired_response
 from seller.crypto import SecretError
@@ -83,6 +84,11 @@ def normalized_status(item, tab):
     # closed can include returns, cancellations and other states. ship_success
     # spans both in-transit and completed orders. Never guess on the all tab.
     return TAB_STATUS.get(tab,"unknown")
+REALTIME_METRICS=("payOrderDistributeCount","accountCurrencyPayOrderDistributeAmount","refundOrderDistributeCount",
+                  "accountCurrencyRefundOrderDistributeAmount","buyerCount","orderCount","accountCurrencyOrderAmount",
+                  "payOrderCount","accountCurrencyPayOrderAmount","accountCurrencyPaidOrderAmount","refundBuyerCount",
+                  "refundOrderCount","accountCurrencyRefundOrderAmount","payBuyerCount","accountCurrencyEscrowAmount",
+                  "accountCurrencyProfit","profitRate","entireOrderRefundCount","cancelCount","accountCurrencyCancelAmount")
 REPORT_FIELDS=("orderCount","exchangedOrderAmount","exchangedOrderProfit","exchangedOrderAlreadySettledAmountTotal",
                "exchangedOrderUnSettledAmountTotal","exchangedCostAmount","exchangedRefundAmount","exchangedEscrowAmount")
 DEADLINE=25.0  # wall-clock seconds for one upstream read, however slowly the body trickles in
@@ -173,6 +179,25 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
             raise BrokerError("Skema produk berubah")
         total=safe_value(result.get("total"),secrets)
         return {"products":products,"total":total,**page_info(total,a)}
+    if key=="realtime_order_summary":
+        data=result.get("data")
+        if not isinstance(data,dict) or not {"orderCount","accountCurrencyOrderAmount"}<=data.keys():
+            raise BrokerError("Skema laporan realtime berubah")
+        return {"day":a.day,"exclude_marketing_orders":False,"metrics":{
+            field:project(data[field],("today","yesterday","percentFromYesterday"),secrets)
+            for field in REALTIME_METRICS if field in data}}
+    if key=="realtime_hourly_sales":
+        return {"day":"today","exclude_marketing_orders":False,"hours":[
+            project(row,("dtHour","saleAmount","totalSaleAmount"),secrets)
+            for row in rows(result,"dtHourStatDataList")],"sku_breakdown_available":False}
+    if key=="realtime_platform_ranking":
+        platforms=[]
+        for row in rows(result,"dataList"):
+            item=project(row,("platform","platformName","accountCurrencyPayOrderAmount"),secrets)
+            item["orderAmountTrendData"]=[project(point,("label","value"),secrets)
+                                         for point in rows(row,"orderAmountTrendData")]
+            platforms.append(item)
+        return {"date_type":"day","exclude_marketing_orders":False,"platforms":platforms}
     if key=="collect_box_items":
         items=[]
         seen=set()
@@ -200,7 +225,11 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
 def xhr(broker,cookies,key,arguments,shop_ids=(), *, dashboard_detail=False):
     binding,a=resolve(key,arguments)
     data=ReadGuard.check_mcp(key,binding.method,binding.path,arguments,shop_ids)
-    result=request_json(broker,cookies,binding.method,binding.path,data)
+    path=binding.path
+    if binding.method=="GET" and data is not None:
+        path+="?"+urlencode(data)
+        data=None
+    result=request_json(broker,cookies,binding.method,path,data)
     if result.get("result") is not True and result.get("result")!="success":
         raise BrokerError("EasyBoss menolak query")
     return output(key,result,a,[c["value"] for c in cookies],dashboard_detail=dashboard_detail)

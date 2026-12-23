@@ -515,12 +515,13 @@ def test_stage3_exact_mcp_directory():
         "easyboss_list_accounts","easyboss_account_status","easyboss_catalog_search","easyboss_catalog_get",
         "easyboss_list_stores","easyboss_list_orders","easyboss_get_order_detail","easyboss_list_products",
         "easyboss_get_product_detail","easyboss_list_collect_box","easyboss_list_collect_box_items","easyboss_get_reports","easyboss_readonly_xhr_query",
+        "easyboss_native_realtime_orders","easyboss_native_hourly_sales","easyboss_native_platform_ranking",
         "easyboss_sync_orders","easyboss_sync_products","easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking","easyboss_search_product_catalog",
         "easyboss_sync_stores","easyboss_sync_tracking","easyboss_capability_inventory",
         "easyboss_native_sync_orders","easyboss_native_sync_products","easyboss_native_retry_tracking","easyboss_native_order_sync_status","easyboss_native_product_sync_status",
     }
     legacy={t["name"] for t in directory(LEGACY_SCOPE)}
-    assert len(legacy) == 23
+    assert len(legacy) == 26
     assert {"easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking"}.issubset(legacy)
     assert not {"easyboss_sync_orders","easyboss_sync_products","easyboss_sync_stores","easyboss_sync_tracking"}.intersection(legacy)
 

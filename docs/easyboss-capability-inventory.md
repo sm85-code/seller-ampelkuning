@@ -98,7 +98,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 91 | WAREHOUSE | /warehouse/third_warehouse/stock_order | empty | list, detail | create, update, submit, approve | Held; no verified runtime contract for this page |
 | 92 | WAREHOUSE | /warehouse/third_warehouse/auth_list | verified | providers_list, authorized_list | authorize | Unauthorized count only; authorization held |
 | 93 | WAREHOUSE | /warehouse/third_warehouse/stock_up_suggest | empty | list, detail, export, settings_get | generate_order, quantity_update, safety_stock_update, settings_update, merchant_update | Held; no verified runtime contract for this page |
-| 94 | DATA | /stat/summary | verified | summary, ranking | — | Held; no verified runtime contract for this page |
+| 94 | DATA | /stat/summary | verified | summary, ranking | — | Native today/yesterday order metrics, today hourly trend, daily platform ranking/trend; SKU ranking and additional filters held |
 | 95 | DATA | /stat/data_large_screen | empty | summary, ranking, trend | — | Held; no verified runtime contract for this page |
 | 96 | DATA | /stat/profit_statistics/overview | verified | summary | — | Profit summary only |
 | 97 | DATA | /stat/profit_statistics/detail | verified | list, detail | — | Profit summary only; detailed list/export held |
