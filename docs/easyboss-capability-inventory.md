@@ -75,19 +75,19 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 68 | PURCHASE | /purchase/supplier | empty | list, detail, export | create, update, import, delete, sort | Held; no verified runtime contract for this page |
 | 69 | WAREHOUSE | /warehouse/goods/index | empty | list, detail, groups_list, export | create, update, group_update, bulk_update, import | Single-mode goods list (empty live, official UI schema) and counts; detail, groups, other modes and mutations held |
 | 70 | WAREHOUSE | /warehouse/goods/match | verified | list, detail | auto_map, import, sync, map, unmap | Held; no verified runtime contract for this page |
-| 71 | WAREHOUSE | /warehouse/packaging | empty | list, detail | create, update | Native list and single packaging add/edit/fixed stock/delete (UI capture; synthetic only); detail/logs/other actions held |
+| 71 | WAREHOUSE | /warehouse/packaging | empty | list, detail | create, update | Native list, log and single packaging add/edit/fixed stock/delete (UI capture; synthetic only); other detail held |
 | 72 | WAREHOUSE | /warehouse/goods_storage_rsync | empty | list, detail, records_list | create, update, delete, sync | Held; no verified runtime contract for this page |
 | 73 | WAREHOUSE | /warehouse/move_goods | verified | form_get, preview | import | Held; no verified runtime contract for this page |
 | 74 | WAREHOUSE | /warehouse/retail_goods | empty | list, detail | create, update | Held; no verified runtime contract for this page |
 | 75 | WAREHOUSE | /warehouse/distribution/start_using | locked | get | enable | Held; no verified runtime contract for this page |
 | 76 | WAREHOUSE | /warehouse/checklist | empty | list, detail, print | stock_in, import, bulk_update | Held; no verified runtime contract for this page |
-| 77 | WAREHOUSE | /warehouse/batch_storage | empty | list, detail, export | — | Native list (empty live; UI-derived scalar projection); detail and other actions held |
+| 77 | WAREHOUSE | /warehouse/batch_storage | empty | list, detail, export | — | Native list, change log and unlocked non-defective batch stock adjustment (UI capture; synthetic only); bin relocation/export held |
 | 78 | WAREHOUSE | /warehouse/outbound | empty | list, detail, export | stock_out, stock_in | Held; no verified runtime contract for this page |
 | 79 | WAREHOUSE | /warehouse/setting | verified | list, detail | create, update | Internal warehouse list; detail and mutations held |
 | 80 | WAREHOUSE | /warehouse/shelf_management/shelf_cellList | verified | list, detail, export, print_barcode | create, update, import | Shelf reference lookup only (empty live, official UI schema); slot list, detail, export and mutations held |
 | 81 | WAREHOUSE | /warehouse/print_template/index | empty | list, detail, preview | create, update | Held; no verified runtime contract for this page |
 | 82 | WAREHOUSE | /warehouse/transfer | empty | list, detail | create, update, submit, approve | Native list (empty live; UI-derived scalar projection); detail and other actions held |
-| 83 | WAREHOUSE | /warehouse/warehouse_take_stock | empty | list, detail, print | create, update, submit, approve | Native list (empty live; UI-derived scalar projection); detail and other actions held |
+| 83 | WAREHOUSE | /warehouse/warehouse_take_stock | empty | list, detail, print | create, update, submit, approve | Native waiting list, counts, detail/start/delete (UI capture; synthetic only); creation/edit/count/confirm/other actions held |
 | 84 | WAREHOUSE | /warehouse/pda_work | verified | app_info, equipment_info | buy_equipment | Held; no verified runtime contract for this page |
 | 85 | WAREHOUSE | /warehouse/in_out_management/in | empty | list, detail, export, print | create, import, submit | Native list (empty live; UI-derived scalar projection); detail and other actions held |
 | 86 | WAREHOUSE | /warehouse/return_goods/index | empty | list, detail, lookup | bulk_receive, scan_receive, sync | Native list (empty live; UI-derived scalar projection); detail and other actions held |
