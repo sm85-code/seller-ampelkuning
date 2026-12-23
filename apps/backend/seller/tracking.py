@@ -27,6 +27,7 @@ def tracking_rows(result,args,secrets):
             raise BrokerError("Identitas pelacakan tidak konsisten")
         item.update(string_ids(project(order,("platform","platformOrderSn"),secrets),("platformOrderSn",)))
         item.update(project(package,("logisticsCompany","appPackageNo"),secrets))
+        item.update(project(shop,("shopName","platformShopName"),secrets))
         if not item.get("platformOrderSn") or (args.order_number and item["platformOrderSn"] != args.order_number):
             raise BrokerError("Pesanan pelacakan tidak sesuai")
         out.append(item)

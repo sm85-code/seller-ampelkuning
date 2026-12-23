@@ -80,3 +80,22 @@ it('does not expose shipping write to read-only staff even when account is writa
  expect(await screen.findByRole('button',{name:'Periksa pengiriman / resi'})).toBeInTheDocument()
  expect(screen.queryByRole('button',{name:'Proses & Atur Pengiriman'})).not.toBeInTheDocument()
 })
+
+it('selects drop-off when available and never preselects pickup when drop-off is unavailable',async()=>{
+ optionData={platform:'shopee',courier:'JNE',supported_methods:['pickUp','dropOff'],default_method:'dropOff',dropoff_slugs:['JNE']}
+ render(<Dashboard account={account} menu="orders"/>)
+ fireEvent.click((await screen.findAllByRole('button',{name:'Rincian'}))[0])
+ fireEvent.click(await screen.findByRole('button',{name:'Proses & Atur Pengiriman'}))
+ let modal=await screen.findByRole('dialog',{name:'Pratinjau pengiriman'})
+ expect(within(modal).getByLabelText('Metode pengiriman')).toHaveValue('dropOff')
+ expect(within(modal).getByRole('button',{name:'Konfirmasi proses'})).toBeDisabled()
+ fireEvent.click(within(modal).getByRole('button',{name:'Tutup'}))
+ optionData={platform:'shopee',courier:'JNE',supported_methods:['pickUp'],default_method:null}
+ fireEvent.click(await screen.findByRole('button',{name:'Proses & Atur Pengiriman'}))
+ modal=await screen.findByRole('dialog',{name:'Pratinjau pengiriman'})
+ expect(within(modal).getByLabelText('Metode pengiriman')).toHaveValue('')
+ expect(within(modal).queryByRole('button',{name:'Konfirmasi proses'})).not.toBeInTheDocument()
+ fireEvent.change(within(modal).getByLabelText('Metode pengiriman'),{target:{value:'pickUp'}})
+ expect(within(modal).getByRole('button',{name:'Konfirmasi proses'})).toBeEnabled()
+ expect(calls.some(c=>c.path.endsWith('/arrange'))).toBe(false)
+})

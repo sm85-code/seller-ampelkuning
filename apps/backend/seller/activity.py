@@ -48,6 +48,7 @@ OPERATIONS = {
     "request_approve": ("Setujui permintaan akun", "akun"),
     "request_reject": ("Tolak permintaan akun", "akun"),
     "sync_enqueue": ("Antrekan sinkronisasi Seller", "akun"),
+    "sync_tracking_monitor": ("Antrekan sinkronisasi pelacakan", "akun"),
     "dashboard_tracking_detail": ("Lihat jalur logistik", "baca"),
     "service_config_update": ("Ubah konfigurasi trial", "akun"),
     "service_plan_update": ("Ubah paket layanan", "akun"),
