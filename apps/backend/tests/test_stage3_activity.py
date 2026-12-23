@@ -51,6 +51,15 @@ def test_history(dashboard):
         d.get(StaffScope,("staff","A")).store_ids=None
         d.commit()
     assert st.get(path+"/changes").json()["total"] == 1
+    # A super-admin cross-account staff grant cannot expose disabled customer history.
+    from seller.models import User
+    with DB(env.db) as d:
+        d.add(StaffScope(user_id="staff",account_id="B",store_ids=None,menus={"orders":["read"]}))
+        d.get(User,"admin").module_overrides={"activity":False}
+        d.commit()
+    assert st.get(path+"/changes").json()["total"] == 0
+    assert a.get(path+"/changes").status_code == 403
+    assert st.get(path).json()["total"] == 0
 
 
 def test_overview(dashboard,monkeypatch):

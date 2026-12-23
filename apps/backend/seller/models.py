@@ -1,7 +1,7 @@
 """Local metadata schema. No plaintext secrets or raw upstream responses."""
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import String, Text, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Boolean, ForeignKeyConstraint, JSON, Index, text
+from sqlalchemy import String, Text, DateTime, Integer, ForeignKey, UniqueConstraint, CheckConstraint, Boolean, ForeignKeyConstraint, JSON, Index, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 def now():
@@ -25,6 +25,13 @@ class User(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    service_status: Mapped[str] = mapped_column(String(24), default="legacy", server_default="legacy")
+    service_plan_id: Mapped[str | None] = mapped_column(ForeignKey("service_plans.id"))
+    service_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    service_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    trial_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    module_overrides: Mapped[dict | None] = mapped_column(JSON)
     __table_args__ = (CheckConstraint("role IN ('super_admin','account_admin','staff')", name="user_role"),)
 
 class EasyBossAccount(Base):
@@ -172,3 +179,18 @@ class ProductWriteIntent(Base):
               sqlite_where=text("status IN ('pending','unknown')"),
               postgresql_where=text("status IN ('pending','unknown')")),
     )
+
+
+class ServicePlan(Base):
+    __tablename__ = "service_plans"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    modules: Mapped[list] = mapped_column(JSON)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class ServiceConfig(Base):
+    __tablename__ = "service_config"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    trial_days: Mapped[int] = mapped_column(Integer, default=14)
+    __table_args__ = (CheckConstraint("id = 1 AND trial_days BETWEEN 1 AND 365", name="valid_service_config"),)

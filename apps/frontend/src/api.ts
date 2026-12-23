@@ -3,7 +3,8 @@ export type Menu=keyof typeof MENUS
 export type Role='super_admin'|'account_admin'|'staff'
 export type Row=Record<string,unknown>
 export interface Account {id:string;account_label:string;state:string;session_status:string;read_enabled:boolean;write_enabled:boolean;permissions:Partial<Record<Menu,string[]>>;store_ids:string[]|null}
-export interface User {id:string;email:string;full_name:string;role:Role;active:boolean;accounts:Account[]}
+export interface Service {status:string;stored_status:string;plan_id:string|null;started_at:string|null;ends_at:string|null;trial_started_at:string|null;trial_ends_at:string|null;modules:string[];overrides:Record<string,boolean>}
+export interface User {id:string;email:string;full_name:string;role:Role;active:boolean;accounts:Account[];service?:Service|null;can_manage_staff?:boolean;can_view_activity?:boolean}
 export class ApiError extends Error {constructor(public status:number,message:string){super(message)}}
 export async function api<T>(path:string,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
  let res:Response

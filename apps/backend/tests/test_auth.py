@@ -155,6 +155,15 @@ def test_accounts_and_staff(env):
     assert st.get("/api/staff").status_code==403 and st.get("/api/admin/accounts").status_code==403
     assert st.post("/api/accounts/requests",json=payload).status_code==403
     assert st.get("/api/auth/me").json()["accounts"][0]["store_ids"]==["store-1"]
+    customer = a.get("/api/auth/me").json()["id"]
+    service = "/api/admin/customers/" + customer
+    assert s.patch(service,json={"overrides":{"orders":False,"stores":False}}).status_code==200
+    assert a.post("/api/accounts/requests",json=payload).status_code==403
+    assert a.post("/api/staff",json={**p,"email":"limited@example.invalid"}).status_code==403
+    assert s.patch(service,json={"overrides":{"orders":False,"home":False,"activity":False}}).status_code==200
+    assert st.get("/api/auth/me").json()["accounts"]==[]
+    assert st.get("/api/activity/changes").status_code==403
+    assert s.patch(service,json={"overrides":{}}).status_code==200
     with DB(env.db) as d:
         u=d.get(User,sid)
         assert authorize(d,u,aid,"orders","read","store-1").id==aid
@@ -538,11 +547,11 @@ def test_migrate_super_admin_identity(env):
     from alembic import command
     from alembic.config import Config
     cfg=Config(str(Path(__file__).parents[1]/"alembic.ini"))
-    command.downgrade(cfg,"0007_audit_context")
     s=admin()
+    command.downgrade(cfg,"0007_audit_context")
     with DB(env.db) as d:
-        u=d.scalar(select(User).where(User.role=="super_admin"))
-        d.add(EasyBossAccount(id="legacy-migrate",owner_id=u.id,alias="Legacy",login_email="legacy-migrate@example.invalid",upstream_id="legacy-migrate@example.invalid",credential_ciphertext=env.broker.seal_credentials("legacy-migrate","legacy-migrate@example.invalid",PW),state="active",write_enabled=True))
+        owner_id=d.scalar(select(User.id).where(User.role=="super_admin"))
+        d.add(EasyBossAccount(id="legacy-migrate",owner_id=owner_id,alias="Legacy",login_email="legacy-migrate@example.invalid",upstream_id="legacy-migrate@example.invalid",credential_ciphertext=env.broker.seal_credentials("legacy-migrate","legacy-migrate@example.invalid",PW),state="active",write_enabled=True))
         d.commit()
     command.upgrade(cfg,"head")
     assert s.get("/api/auth/me").status_code==401

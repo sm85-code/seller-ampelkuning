@@ -15,6 +15,8 @@ install(app)
 app.include_router(dashboard_router)
 from seller.activity import router as activity_router
 app.include_router(activity_router)
+from seller.saas import router as saas_router
+app.include_router(saas_router)
 
 @app.get("/health")
 def health():
