@@ -139,14 +139,15 @@ def shipping_plan(row, info, pid, target, read):
             invalid()
         return None, fields
     current = row.get("deliveryOption")
-    method = current if target.method == "platform_default" else target.method
+    # Seller default is drop-off; pickup requires an explicit selection.
+    method = "dropOff" if target.method == "platform_default" else target.method
     if method not in METHODS:
         raise ShippingInputError("Pilih method pickUp atau dropOff terlebih dahulu.")
-    needs_save = target.method != "platform_default" or current not in METHODS
+    needs_save = target.method != "platform_default" or current != method
     params = {}
     if platform == "shopee":
         options = shopee_options(read("options"), pid)
-        if options.methods and method not in options.methods:
+        if (options.methods and method not in options.methods) or (not options.methods and method != current):
             raise ShippingInputError("Metode tidak tersedia untuk paket Shopee ini.")
         if method == "pickUp":
             if target.slug or target.branch_id or target.tracking_no:

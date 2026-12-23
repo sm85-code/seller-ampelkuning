@@ -17,7 +17,7 @@ class Args(BaseModel):
 # Typed shipping choices shared by dashboard and MCP. Order-targeted reads and
 # mutations stay in order_actions; they are not generic readonly XHR bindings.
 class ShippingSelection(Args):
-    method: Literal["platform_default", "pickUp", "dropOff"] = "platform_default"
+    method: Literal["platform_default", "pickUp", "dropOff"] = Field("platform_default", description="Bawaan Seller: dropOff untuk Shopee/TikTok, provider platform untuk Lazada. Pickup wajib eksplisit.")
     pickup_time_id: str | None = Field(None, min_length=1, max_length=100, description="ID slot pickup dari opsi Shopee.")
     address_id: str | None = Field(None, min_length=1, max_length=100, description="ID alamat pickup dari opsi Shopee.")
     slug: str | None = Field(None, min_length=1, max_length=100, description="Slug drop-off dari opsi Shopee.")

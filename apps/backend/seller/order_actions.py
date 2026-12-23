@@ -242,6 +242,18 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                     details.update(options.public(cookies))
                 elif platform == "tiktok":
                     details.update(supported_methods=["platform_default", "pickUp", "dropOff"], pickup_dropoff_selection_available=True)
+                # Native empty Shopee options are not evidence of a new method.
+                if platform != "lazada":
+                    methods = details["supported_methods"]
+                    if "dropOff" in methods:
+                        details["default_method"] = "dropOff"
+                    elif methods == ["platform_default"] and pending_row.get("deliveryOption") == "dropOff":
+                        details["default_method"] = "platform_default"
+                    else:
+                        details["default_method"] = None
+                        details["supported_methods"] = [m for m in methods if m != "platform_default"]
+                else:
+                    details["default_method"] = "platform_default"
             if action == "arrange":
                 if not details["supported_methods"]:
                     raise Denied("Kontrak pengiriman belum tersedia atau pesanan tidak memenuhi syarat")
