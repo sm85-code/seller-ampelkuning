@@ -322,7 +322,7 @@ def test_tools_and_isolation(mcp_env):
     assert {x["name"] for x in items}==set(TOOLS) and all(x["annotations"]["readOnlyHint"] == (x["name"] not in WRITE_TOOLS | SYNC_TOOLS) for x in items)
     data=call(c,token,"easyboss_list_accounts",{})["structuredContent"]
     assert [a["id"] for a in data["accounts"]]==["A","B"] and all(a["write_enabled"] for a in data["accounts"])
-    assert call(c,token,"easyboss_catalog_search",{"query":"product"})["structuredContent"]["total"]==5
+    assert call(c,token,"easyboss_catalog_search",{"query":"product"})["structuredContent"]["total"]==11
     assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"stores"})["structuredContent"]["method"]=="POST"
     assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"tracking"})["structuredContent"]["evidence"]=="live_verified_2026_12_23"
     for a in ("A","B"):

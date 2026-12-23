@@ -76,6 +76,15 @@ class DetailedProductSales(DetailedReport):
 
 DETAIL_REPORT_KEYS=("report_product_status","report_sales_distribution","report_product_sales","report_store_sales")
 
+DraftStatus = Literal["unpublished","timingPublish","publishing","publishSuccess","publishFail"]
+DRAFT_STATUSES=("unpublished","timingPublish","publishing","publishSuccess","publishFail")
+class DraftCounts(Args):
+    platform: Platform
+class DraftList(DraftCounts):
+    status: DraftStatus = "unpublished"
+    page: int = Field(1,ge=1,le=1000)
+    page_size: Literal[20] = 20
+
 class RealTimeDay(Args):
     day: Literal["today","yesterday"] = "today"
 
@@ -116,6 +125,8 @@ CATALOG = {
     "report_sales_distribution":Binding("POST","/api/stat/order/getOrderItemCountRateList",DetailedReport,"reports","Distribusi penjualan produk per toko"),
     "report_product_sales":Binding("POST","/api/stat/order/getStatOrderItemList",DetailedProductSales,"reports","Laporan penjualan produk per toko"),
     "report_store_sales":Binding("POST","/api/stat/order/getShopStatOrderList",DetailedReport,"reports","Laporan transaksi per toko"),
+    **{f"drafts_{platform}":Binding("POST",f"/api/platform/{platform}/move/collect_box/searchCollectBoxDetail",DraftList,"products",f"Daftar draft/publikasi produk {platform}") for platform in ("shopee","tiktok","lazada")},
+    **{f"draft_counts_{platform}":Binding("POST",f"/api/platform/{platform}/move/collect_box/getCollectBoxStatusAndCntMap",DraftCounts,"products",f"Jumlah per status draft/publikasi {platform}") for platform in ("shopee","tiktok","lazada")},
     "reports":Binding("POST","/api/order/bill/getOrderTotalBillStat",Reports,"reports","Ringkasan profit atau settlement per tanggal"),
     "collect_box_items":Binding("POST","/api/move/common_collect_box/searchDetailList",CollectBoxItems,"collect_box","Daftar item Collect Box per tab"),
     "collect_box_sources":Binding("GET","/api/move/common_collect_box/getCollectedSourceList",Empty,"collect_box","Daftar sumber koleksi; bukan daftar item"),
@@ -134,7 +145,7 @@ def metadata(key):
     b=CATALOG[key]
     return {"endpoint_id":key,"method":b.method,"host":"www.easyboss.com","path":b.path,
             "domain":b.domain,"description":b.description,"input_schema":b.args.model_json_schema(),
-            "evidence":"ui_schema_empty_live_verified_2026_12_24" if key in ("collect_box_items","warehouse_goods_single","warehouse_shelf_lookup") else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
+            "evidence":"ui_schema_empty_live_verified_2026_12_24" if key in ("collect_box_items","warehouse_goods_single","warehouse_shelf_lookup","drafts_tiktok","drafts_lazada") else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
 
 def resolve(key, arguments):
     if key not in CATALOG:
@@ -146,6 +157,8 @@ def resolve(key, arguments):
         raise Denied("Parameter tidak valid") from None
     if isinstance(a,Products) and key!="products_"+a.platform:
         raise Denied("Platform tidak sesuai binding")
+    if isinstance(a,DraftCounts) and key not in (f"drafts_{a.platform}",f"draft_counts_{a.platform}"):
+        raise Denied("Platform tidak sesuai binding draf")
     return b,a
 
 def payload(key,a,shop_ids=()):
@@ -176,6 +189,9 @@ def payload(key,a,shop_ids=()):
         return {"statDay":"today","isExcludeMarketingOrder":"0"}
     if key=="realtime_platform_ranking":
         return {"dateType":"day","isExcludeMarketingOrder":"0"}
+    if key.startswith(("drafts_","draft_counts_")):
+        common={"shopIds":list(shop_ids),"status":a.status if isinstance(a,DraftList) else "unpublished","sortField":"","sortType":"","keywordType":"title","keywordContentRp":"ss"}
+        return {**common,"pageNo":a.page,"pageSize":a.page_size} if isinstance(a,DraftList) else common
     if key in DETAIL_REPORT_KEYS:
         end=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
         common={"filterDays":"7","gmtDateFrom":(end-timedelta(days=6)).isoformat(),"gmtDateTo":end.isoformat(),"shopFilterType":"shopId","shopIds":list(shop_ids)}

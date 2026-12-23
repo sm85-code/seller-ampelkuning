@@ -519,12 +519,13 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_list_warehouses","easyboss_native_list_warehouse_shelves","easyboss_native_list_warehouse_providers",
         "easyboss_native_list_warehouse_goods","easyboss_native_warehouse_goods_counts",
         "easyboss_native_product_report","easyboss_native_sales_distribution","easyboss_native_product_sales","easyboss_native_store_report",
+        "easyboss_native_list_drafts","easyboss_native_draft_counts",
         "easyboss_sync_orders","easyboss_sync_products","easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking","easyboss_search_product_catalog",
         "easyboss_sync_stores","easyboss_sync_tracking","easyboss_capability_inventory",
         "easyboss_native_sync_orders","easyboss_native_sync_products","easyboss_native_retry_tracking","easyboss_native_order_sync_status","easyboss_native_product_sync_status",
     }
     legacy={t["name"] for t in directory(LEGACY_SCOPE)}
-    assert len(legacy) == 35
+    assert len(legacy) == 37
     assert {"easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking"}.issubset(legacy)
     assert not {"easyboss_sync_orders","easyboss_sync_products","easyboss_sync_stores","easyboss_sync_tracking"}.intersection(legacy)
 

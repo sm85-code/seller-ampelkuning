@@ -12,7 +12,7 @@ from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, Iden
 from seller.crypto import SecretError
 from seller.models import EasyBossAccount, Session, now
 from seller.mcp_oauth import expired
-from seller.mcp_catalog import resolve, TrackingDetail, DETAIL_REPORT_KEYS
+from seller.mcp_catalog import resolve, TrackingDetail, DETAIL_REPORT_KEYS, DRAFT_STATUSES
 
 STORE_FIELDS=("shopId","shopName","platformShopName","platform","site","status")
 PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status","price","stock","currency",
@@ -229,6 +229,29 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
         if type(total) is not int or total<0 or len(goods)!=min(a.page_size,max(0,total-(a.page-1)*a.page_size)):
             raise BrokerError("Pagination barang gudang tidak konsisten")
         return {"goods":goods,"total":total,"goods_mode":"single",**page_info(total,a)}
+    if key.startswith("draft_counts_"):
+        counts=project(result.get("statusAndCntMap"),DRAFT_STATUSES,secrets)
+        if set(counts)!=set(DRAFT_STATUSES):
+            raise BrokerError("Skema jumlah draf berubah")
+        for k,v in counts.items():
+            if isinstance(v,str) and re.fullmatch(r"[0-9]{1,12}",v):
+                counts[k]=int(v)
+            elif type(v) is not int or v<0:
+                raise BrokerError("Skema jumlah draf berubah")
+        return {"counts":counts,"platform":a.platform}
+    if key.startswith("drafts_"):
+        fields=("collectBoxDetailId","commonCollectBoxDetailId","platform","itemNum","source","sourceSite","sourceItemId","shopId","title","price","minSkuPrice","maxSkuPrice","minSkuSalesPrice","maxSkuSalesPrice","stock","originCurrency","minSkuStock","maxSkuStock","skuCount","gmtCreate","gmtModified","gmtPublish","platformItemId","collectBoxGroupName","collectBoxDetailSkuCount")
+        data=[];seen=set()
+        for row in rows(result,"detailList"):
+            item=string_ids(project(row,fields,secrets),("collectBoxDetailId","commonCollectBoxDetailId","sourceItemId","shopId","platformItemId"))
+            identifier=item.get("collectBoxDetailId")
+            if not isinstance(identifier,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",identifier) or identifier in seen or item.get("platform")!=a.platform:
+                raise BrokerError("Identitas draf tidak valid")
+            seen.add(identifier);data.append(item)
+        total=result.get("total")
+        if type(total) is not int or total<0 or len(data)!=min(a.page_size,max(0,total-(a.page-1)*a.page_size)):
+            raise BrokerError("Pagination draf berubah")
+        return {"drafts":data,"total":total,"platform":a.platform,"status":a.status,**page_info(total,a)}
     if key in DETAIL_REPORT_KEYS:
         latest=safe_value(result.get("latestStatDate"),secrets)
         if key=="report_product_status":
@@ -365,6 +388,17 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
     if key=="stores" and args.platform=="tiktok":
         from seller.store_operations import enrich_tiktok_stores
         return enrich_tiktok_stores(broker,cookies,xhr(broker,cookies,key,arguments))
+    if key.startswith(("drafts_","draft_counts_")):
+        shops=xhr(broker,cookies,"stores",{"platform":args.platform})
+        if not shops["complete"] or any(not row.get("shopId") for row in shops["stores"]):
+            raise BrokerError("Daftar toko belum lengkap")
+        ids={str(row["shopId"]) for row in shops["stores"]}
+        if not ids:
+            raise Denied("Tidak ada toko marketplace terverifikasi")
+        data=xhr(broker,cookies,key,arguments,sorted(ids))
+        if key.startswith("drafts_") and any(x.get("shopId") not in ids for x in data["drafts"]):
+            raise BrokerError("Identitas toko draf tidak sesuai")
+        return data
     if key in DETAIL_REPORT_KEYS:
         ids=set()
         for platform in (("shopee","tiktok","lazada") if args.platform=="all" else (args.platform,)):
