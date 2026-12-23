@@ -20,7 +20,7 @@ from seller.crypto import SecretBox
 from seller.easyboss import IDENTITY,ORIGIN,ReadGuard,Denied,SessionExpired
 from seller.models import User,EasyBossAccount,Session,MCPOAuthClient,MCPOAuthToken,MCPOAuthFlow,AuditLog,now
 from seller.real_login import RealLoginBroker
-from seller.mcp_main import app,TOOLS
+from seller.mcp_main import app,TOOLS,WRITE_TOOLS,SYNC_TOOLS
 from seller.mcp_oauth import ISSUER,RESOURCE,SCOPE
 from seller.mcp_catalog import CATALOG
 from test_foundation import db,cookies
@@ -104,6 +104,24 @@ def mcp_env(db,monkeypatch):
             return httpx.Response(200,json={"result":"success","shopAndCountMap":[
                 {"shopId":a,"platform":"shopee","orderCount":4},
                 {"shopId":"OTHER","platform":"shopee","orderCount":99}]})
+        if path==CATALOG["tracking"].path:
+            params=parse_qs(req.content.decode())
+            status=params["status"][0]
+            order="ORDER-"+a
+            listing=[] if status=="pause" or params.get("platformOrderSns",[order])!=[order] else [{
+                "opOrderPackageLogisticsTraceId":"TRACE-"+a,"opOrderPackageId":"PKG-"+a,
+                "shopId":a,"logisticsNo":"RESI-"+a,"status":status,"logisticsStatus":"inTransit",
+                "opOrder":{"shopId":a,"platform":"shopee","platformOrderSn":order,"buyerName":"hidden"},
+                "package":{"shopId":a,"opOrderPackageId":"PKG-"+a,"logisticsCompany":"SPX"},
+                "shop":{"shopId":a,"accessToken":"hidden"}}]
+            return httpx.Response(200,json={"result":"success","list":listing,"total":len(listing)})
+        if path=="/api/order/logistics_trace/getTraceInfo":
+            assert parse_qs(req.content.decode())=={"opOrderPackageLogisticsTraceIds[0]":["TRACE-"+a]}
+            return httpx.Response(200,json={"result":"success","errors":[],"traceInfoMap":{"TRACE-"+a:{
+                "opOrderPackageLogisticsTraceId":"TRACE-"+a,"opOrderPackageId":"PKG-"+a,"shopId":a,
+                "logisticsNo":"RESI-"+a,"traceInfo":{"appTrackList":[
+                    {"updateTime":1798020000,"description":"Paket dalam perjalanan","platformLogisticsStatus":"inTransit"},
+                    {"updateTime":1798010000,"description":"Paket diterima kurir"}]}}}})
         if path==CATALOG["orders"].path:
             if mode.get("gate"):
                 mode["entered"].set()
@@ -301,7 +319,7 @@ def test_tools_and_isolation(mcp_env):
     _,value=login(c)
     token=value["access_token"]
     items=rpc(c,token,"tools/list").json()["result"]["tools"]
-    assert {x["name"] for x in items}==set(TOOLS) and all(x["annotations"]["readOnlyHint"] == (x["name"] not in ("easyboss_order_arrange_shipment","easyboss_product_update_price_stock","easyboss_product_update_title","easyboss_product_update_attribute")) for x in items)
+    assert {x["name"] for x in items}==set(TOOLS) and all(x["annotations"]["readOnlyHint"] == (x["name"] not in WRITE_TOOLS | SYNC_TOOLS) for x in items)
     data=call(c,token,"easyboss_list_accounts",{})["structuredContent"]
     assert [a["id"] for a in data["accounts"]]==["A","B"] and all(a["write_enabled"] for a in data["accounts"])
     assert call(c,token,"easyboss_catalog_search",{"query":"product"})["structuredContent"]["total"]==3

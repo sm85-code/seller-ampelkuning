@@ -194,3 +194,26 @@ class ServiceConfig(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     trial_days: Mapped[int] = mapped_column(Integer, default=14)
     __table_args__ = (CheckConstraint("id = 1 AND trial_days BETWEEN 1 AND 365", name="valid_service_config"),)
+
+
+class SyncDataset(Base):
+    """One durable sync slot per account and verified upstream dataset."""
+    __tablename__ = "sync_datasets"
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id", ondelete="CASCADE"), primary_key=True)
+    dataset: Mapped[str] = mapped_column(String(40), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_token: Mapped[str | None] = mapped_column(String(36))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(40))
+    interval_minutes: Mapped[int | None] = mapped_column(Integer)
+    snapshot: Mapped[list | None] = mapped_column(JSON, deferred=True)
+    row_count: Mapped[int | None] = mapped_column(Integer)
+    __table_args__ = (
+        CheckConstraint("status IN ('queued','running','success','failed')", name="sync_dataset_status"),
+        Index("ix_sync_dataset_due", "status", "due_at"),
+    )

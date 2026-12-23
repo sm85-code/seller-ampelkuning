@@ -515,8 +515,12 @@ def test_stage3_exact_mcp_directory():
         "easyboss_list_accounts","easyboss_account_status","easyboss_catalog_search","easyboss_catalog_get",
         "easyboss_list_stores","easyboss_list_orders","easyboss_get_order_detail","easyboss_list_products",
         "easyboss_get_product_detail","easyboss_list_collect_box","easyboss_get_reports","easyboss_readonly_xhr_query",
+        "easyboss_sync_orders","easyboss_sync_products","easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking",
     }
-    assert len(directory(LEGACY_SCOPE)) == 15
+    legacy={t["name"] for t in directory(LEGACY_SCOPE)}
+    assert len(legacy) == 18
+    assert {"easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking"}.issubset(legacy)
+    assert not {"easyboss_sync_orders","easyboss_sync_products"}.intersection(legacy)
 
 def test_shopee_live_detail_overrides_stale_listing(product_mock):
     _,session,state=product_mock

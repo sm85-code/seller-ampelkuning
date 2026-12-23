@@ -1,0 +1,95 @@
+import pytest
+from types import SimpleNamespace
+from sqlalchemy.orm import Session as DB
+from seller import tracking
+from seller.easyboss import BrokerError,Denied
+from seller.mcp_catalog import Tracking,TrackingDetail,payload
+from seller.mcp_main import invoke,directory
+from seller.mcp_oauth import SCOPE,LEGACY_SCOPE
+from seller.models import User
+from test_foundation import db
+from test_mcp import mcp_env,login,call
+from test_dashboard import dashboard
+
+
+def test_tracking_and_mcp(dashboard):
+    env, session=dashboard
+    a,b,st=session("admin"),session("other"),session("staff")
+    path="/api/dashboard/tracking/ORDER-A"
+    args={"account_id":"A","store_id":"A"}
+    result=a.get(path,params=args).json()["tracking"]
+    assert len(result)==1 and len(result[0]["events"])==2
+    assert result[0]["events"][0]["updateTime"]==1798020000
+    assert "hidden" not in str(result)
+    assert b.get(path,params=args).status_code==403
+    assert st.get(path,params={**args,"store_id":"B"}).status_code==403
+    assert st.get(path,params=args).status_code==200
+    assert a.get("/api/dashboard/tracking/INVALID!",params=args).status_code==422
+    assert a.get("/api/dashboard/tracking/MISSING",params=args).json()=={"tracking":[]}
+    _,auth=login(env.client)
+    access=auth["access_token"]
+    listing=call(env.client,access,"easyboss_list_tracking",{"account_id":"A"})["structuredContent"]
+    assert listing["total"]==1 and listing["tracking"][0]["shopId"]=="A"
+    t=call(env.client,access,"easyboss_get_tracking",{"account_id":"A","order_number":"ORDER-A","store_id":"A"})
+    assert t["structuredContent"]["tracking"][0]["events"]==result[0]["events"]
+    assert call(env.client,access,"easyboss_get_tracking",{"account_id":"B","order_number":"ORDER-A","store_id":"A"})["structuredContent"]=={"tracking":[]}
+    env.mode["error"]="redirect"
+    assert a.get(path,params=args).status_code==503
+    env.mode["error"]="identity"
+    assert a.get(path,params=args).status_code==403
+    env.mode["error"]=None
+    assert a.get(path,params=args).status_code==403
+
+
+def test_tracking_invalid_source(monkeypatch):
+    good={"opOrderPackageLogisticsTraceId":"T","opOrderPackageId":"P","shopId":"S","logisticsNo":"R","status":"normal",
+          "opOrder":{"shopId":"S","platform":"shopee","platformOrderSn":"O"},
+          "package":{"shopId":"S","opOrderPackageId":"P"},"shop":{"shopId":"S"}}
+    args=Tracking()
+    for row in (1,{**good,"shop":None},{**good,"shopId":"B"},{**good,"status":"pause"},{**good,"opOrder":{"shopId":"S"}}):
+        with pytest.raises(BrokerError):
+            tracking.tracking_rows({"list":[row],"total":1},args,[])
+    with pytest.raises(BrokerError):
+        tracking.tracking_rows({"list":[good],"total":None},args,[])
+    with pytest.raises(BrokerError):
+        tracking.tracking_rows({"list":[good],"total":1},Tracking(order_number="X"),[])
+    assert payload("tracking",Tracking(order_number="O"))["platformOrderSns"]=="O"
+    item=tracking.tracking_rows({"list":[good],"total":1},args,[])["tracking"][0]
+    from seller import mcp_read
+    def mock_list(b,c,key,a):
+        return {"tracking":[item] if a["status"]=="normal" else [],"complete":True}
+    monkeypatch.setattr(mcp_read,"xhr",mock_list)
+    a=TrackingDetail(order_number="O",store_id="S")
+    base={"result":"success","errors":[],"traceInfoMap":{"T":{**good,"traceInfo":{"appTrackList":[{"description":"OK","updateTime":1}]}}}}
+    for v in ({"result":"fail"}, {**base,"traceInfoMap":{"T":{**good,"shopId":"B"}}},
+              {**base,"traceInfoMap":{"T":good}},
+              {**base,"traceInfoMap":{"T":{**good,"traceInfo":{"appTrackList":[{"description":"OK","updateTime":"bad"}]}}}}):
+        monkeypatch.setattr(tracking,"request_json",lambda *args:v)
+        with pytest.raises(BrokerError):
+            tracking.trace_details(None,[],a)
+    monkeypatch.setattr(mcp_read,"xhr",lambda *args:{"tracking":[item],"complete":True})
+    with pytest.raises(BrokerError,match="ambigu"):
+        tracking.trace_details(None,[],a)
+    monkeypatch.setattr(mcp_read,"xhr",lambda *args:{"tracking":[],"complete":False})
+    with pytest.raises(BrokerError,match="ambigu"):
+        tracking.trace_details(None,[],a)
+
+
+def test_mcp_sync_tools(mcp_env):
+    env=mcp_env
+    _,auth=login(env.client)
+    access=auth["access_token"]
+    for name,args,count in (("easyboss_sync_orders",{"account_id":"A","platform":"shopee"},2),
+                            ("easyboss_sync_products",{"account_id":"A","platform":"tiktok"},2),
+                            ("easyboss_sync_products",{"account_id":"A","platform":"lazada","status":"onsale"},1)):
+        result=call(env.client,access,name,args)["structuredContent"]
+        assert len(result["datasets"])==count and not result["marketplace_modified"]
+    status=call(env.client,access,"easyboss_sync_status",{"account_id":"A"})["structuredContent"]
+    assert len(status["datasets"])==5
+    assert call(env.client,access,"easyboss_sync_orders",{"account_id":"missing"})["isError"]
+    assert not any(x["name"]=="easyboss_sync_orders" for x in directory(LEGACY_SCOPE))
+    with DB(env.db) as d:
+        assert invoke(d,env.broker,d.get(User,"super"),"easyboss_sync_orders",{"account_id":"A"},LEGACY_SCOPE)["isError"]
+        assert invoke(d,env.broker,d.get(User,"staff"),"easyboss_sync_orders",{"account_id":"A"},SCOPE)["isError"]
+        d.get(User,"admin").module_overrides={"sync":False};d.commit()
+    assert call(env.client,access,"easyboss_sync_orders",{"account_id":"A"})["isError"]

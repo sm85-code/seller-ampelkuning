@@ -11,3 +11,6 @@ The attached build plan uses stages 0–10, not the nine labels requested by the
 | 2A | Gio isolated staging, restore and hardening | Not started |
 | 2B | ChatGPT integration and production read release with explicit approval | Not started |
 | 2C | Controlled write design and separately authorized rollout | Not started |
+
+## Roadmap lanjutan komersialisasi (23 Desember 2026)
+Roadmap di atas adalah catatan historis pembangunan awal. Untuk pengembangan lanjutan gunakan [Roadmap komersialisasi tujuh tahap](commercial-roadmap.md) dan lima aturan final pemilik.

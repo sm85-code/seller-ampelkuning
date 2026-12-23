@@ -1,0 +1,251 @@
+from datetime import timedelta
+import pytest
+from sqlalchemy.orm import Session as DB
+from sqlalchemy import select
+from seller import sync_engine as eng
+from seller.models import SyncDataset, User, EasyBossAccount, now
+from seller.easyboss import BrokerError
+from test_dashboard import dashboard
+from test_mcp import mcp_env
+from test_foundation import db
+
+
+def test_sync_api_and_worker(dashboard, monkeypatch):
+    env, session = dashboard
+    a, b, s, st = (session(x) for x in ('admin','other','super','staff'))
+    path = '/api/sync/datasets'
+    params = {'account_id':'A'}
+    body = {**params, 'dataset':'orders:shopee'}
+    assert a.get(path,params=params).status_code == 200
+    assert len(a.get(path,params=params).json()['datasets']) == 17
+    assert b.get(path,params=params).status_code == 403
+    assert st.get(path,params=params).status_code == 403
+    assert a.post(path,json={**body,'dataset':'tracking:shopee'}).status_code == 422
+    assert a.post(path,json={**body,'interval_minutes':10}).status_code == 403
+    assert a.get('/api/sync/snapshot',params=body).status_code == 404
+    assert s.post(path,json={**body,'interval_minutes':10}).status_code == 202
+    assert a.post(path,json=body).json()['interval_minutes'] == 10
+    def read(d,broker,aid,key,args):
+        assert aid == 'A' and key == 'orders' and args['tab'] == 'all'
+        return {'orders':[{'opOrderPackageId':'P1','shopId':'S1','platformOrderSn':'O1',
+                          'recipient':{'name':'not persisted'},'buyerMessage':'private'}],
+                'total':1,'complete':True}
+    monkeypatch.setattr(eng,'run_account',read)
+    with DB(env.db) as d:
+        assert eng.refresh_one(d,env.broker) is True
+        assert eng.refresh_one(d,env.broker) is False
+        slot=d.get(SyncDataset,('A','orders:shopee'))
+        assert slot.status=='success' and slot.row_count==1
+        assert slot.snapshot==[{'opOrderPackageId':'P1','shopId':'S1','platformOrderSn':'O1','buyerMessage':'private'}]
+    snap=a.get('/api/sync/snapshot',params=body).json()
+    assert snap['items'][0]['platformOrderSn']=='O1' and snap['synced_at']
+    assert b.get('/api/sync/snapshot',params=body).status_code==403
+    assert st.get('/api/sync/snapshot',params=body).status_code==403
+    assert a.get('/api/sync/snapshot',params={**body,'page':2}).json()['items']==[]
+    with DB(env.db) as d:
+        slot=d.get(SyncDataset,('A','orders:shopee'));slot.due_at=now()-timedelta(seconds=1);d.commit()
+        assert eng.refresh_one(d,env.broker) is True
+    assert a.post(path,json=body).json()['status']=='queued'
+    def unavailable(*args):
+        raise BrokerError('sensitive upstream detail')
+    monkeypatch.setattr(eng,'run_account',unavailable)
+    for attempt in range(1,4):
+        with DB(env.db) as d:
+            slot=d.get(SyncDataset,('A','orders:shopee'));slot.due_at=now()-timedelta(seconds=1);d.commit()
+            assert eng.refresh_one(d,env.broker) is True
+            slot=d.get(SyncDataset,('A','orders:shopee'))
+            assert slot.error_code=='upstream_unavailable'
+            assert slot.attempts==attempt and slot.row_count==1
+            assert slot.status==('queued' if attempt<3 else 'failed')
+    assert a.get('/api/sync/snapshot',params=body).json()['items']==snap['items']
+    with DB(env.db) as d:
+        d.get(User,'admin').module_overrides={'orders':False};d.commit()
+    assert a.post(path,json=body).status_code==403
+    assert a.get('/api/sync/snapshot',params=body).status_code==403
+    assert all(x['dataset']!='orders:shopee' for x in a.get(path,params=params).json()['datasets'])
+    assert s.post(path,json=body).status_code==403
+    with DB(env.db) as d:
+        d.get(User,'admin').service_status='suspended';d.commit()
+    assert a.get(path,params=params).status_code==403
+
+
+def test_leases_and_access(dashboard, monkeypatch):
+    env,_=dashboard
+    ds='stores:shopee'
+    with DB(env.db) as d:
+        eng.enqueue(d,'A',ds)
+        aid,key,token=eng.claim(d)
+        assert eng.claim(d) is None
+        with pytest.raises(eng.SyncError,match='lease_lost'):
+            eng.renew(d,aid,key,'wrong-token')
+        slot=d.get(SyncDataset,(aid,key));slot.lease_until=now()-timedelta(seconds=1);d.commit()
+        _,_,replacement=eng.claim(d)
+        assert token!=replacement
+        eng.renew(d,aid,key,replacement)
+        slot=d.get(SyncDataset,(aid,key));slot.lease_until=now()-timedelta(seconds=1);slot.attempts=3;d.commit()
+        assert eng.claim(d) is None
+        assert d.get(SyncDataset,(aid,key)).error_code=='lease_exhausted'
+        eng.enqueue(d,aid,ds)
+        d.get(User,'admin').module_overrides={'sync':False};d.commit()
+        assert eng.claim(d) is None
+        assert d.get(SyncDataset,(aid,key)).error_code=='access_disabled'
+        d.get(User,'admin').module_overrides={};d.commit()
+        eng.enqueue(d,aid,ds)
+        _,_,token=eng.claim(d)
+        d.get(User,'admin').module_overrides={'stores':False};d.commit()
+        with pytest.raises(eng.SyncError,match='access_disabled'):
+            eng.renew(d,aid,ds,token)
+        assert eng.eligible(d,'missing',ds) is False
+
+
+def test_snapshot_pagination_and_fail_closed(monkeypatch):
+    def read(key,args):
+        assert key=='products_shopee' and args['status']=='offline'
+        page=args['page']
+        return {'products':[{'itemId':str(page),'shopId':'S'}], 'total':2,
+                'complete':page==2,'next_page':None if page==2 else 2}
+    assert len(eng.fetch_snapshot('products:shopee:offline',read))==2
+    def stores(key,args):
+        assert key=='stores' and args=={'platform':'lazada'}
+        return {'stores':[{'shopId':'S'}],'total':1,'complete':True}
+    assert eng.fetch_snapshot('stores:lazada',stores)==[{'shopId':'S'}]
+    cases=[
+        ({'stores':[],'total':None},'incomplete_source'),
+        ({'stores':[{}],'total':1,'complete':True},'missing_identity'),
+        ({'stores':[None],'total':1,'complete':True},'incomplete_source'),
+        ({'stores':[{'shopId':'S'}]*2,'total':2,'complete':True},'source_changed'),
+        ({'stores':[],'total':1,'complete':True},'source_changed'),
+        ({'stores':[{'shopId':'S'}],'total':2,'complete':False},'incomplete_source'),
+    ]
+    for value,reason in cases:
+        with pytest.raises(eng.SyncError,match=reason):
+            eng.fetch_snapshot('stores:shopee',lambda *args: value)
+    with pytest.raises(eng.SyncError,match='source_changed'):
+        eng.fetch_snapshot('products:shopee:offline',lambda key,args:{**read(key,args),'total':args['page']})
+    monkeypatch.setattr(eng,'MAX_PAGES',1)
+    with pytest.raises(eng.SyncError,match='snapshot_limit'):
+        eng.fetch_snapshot('products:shopee:offline',read)
+    monkeypatch.setattr(eng,'MAX_BYTES',1)
+    with pytest.raises(eng.SyncError,match='snapshot_limit'):
+        eng.fetch_snapshot('stores:lazada',stores)
+
+
+def test_worker_fences_and_rechecks(dashboard,monkeypatch):
+    env,_=dashboard
+    ds='orders:shopee'
+    monkeypatch.setattr(eng.time,'sleep',lambda _:None)
+    def paged(d,broker,aid,key,args):
+        p=args['page']
+        return {'orders':[{'opOrderPackageId':str(p),'shopId':'S'}],'total':2,
+                'complete':p==2,'next_page':2 if p==1 else None}
+    monkeypatch.setattr(eng,'run_account',paged)
+    with DB(env.db) as d:
+        eng.enqueue(d,'A',ds)
+        assert eng.refresh_one(d,env.broker)
+        assert d.get(SyncDataset,('A',ds)).row_count==2
+        eng.enqueue(d,'A',ds)
+        def revoked(*args):
+            with DB(env.db) as other:
+                other.get(User,'admin').module_overrides={'orders':False}
+                other.commit()
+            return {'orders':[{'opOrderPackageId':'P','shopId':'S'}],'total':1,'complete':True}
+        monkeypatch.setattr(eng,'run_account',revoked)
+        assert eng.refresh_one(d,env.broker)
+        assert d.get(SyncDataset,('A',ds)).error_code=='access_disabled'
+        assert d.get(SyncDataset,('A',ds)).row_count==2
+        d.get(User,'admin').module_overrides={};d.commit()
+        eng.enqueue(d,'A',ds)
+        def taken_over(*args):
+            with DB(env.db) as other:
+                slot=other.get(SyncDataset,('A',ds))
+                slot.lease_token='other-worker'
+                other.commit()
+            raise BrokerError('upstream unavailable')
+        monkeypatch.setattr(eng,'run_account',taken_over)
+        assert eng.refresh_one(d,env.broker)
+        assert d.get(SyncDataset,('A',ds)).lease_token=='other-worker'
+        assert d.get(SyncDataset,('A',ds)).row_count==2
+
+
+def test_worker_entrypoint(monkeypatch):
+    import runpy
+    import sys
+    import time
+    import seller.auth as auth
+    import seller.sync_worker as worker
+    from types import SimpleNamespace
+    class Session:
+        def __init__(self,engine): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+    monkeypatch.setattr(auth,'configure',lambda app:setattr(app,'state',SimpleNamespace(engine=None,broker=None)))
+    monkeypatch.setattr(eng,'refresh_one',lambda *args:True)
+    monkeypatch.setattr(eng,'seed_schedules',lambda *args:None)
+    import sqlalchemy.orm
+    monkeypatch.setattr(sqlalchemy.orm,'Session',Session)
+    monkeypatch.setattr(sys,'argv',['sync_worker','--once'])
+    runpy.run_module('seller.sync_worker',run_name='__main__')
+    monkeypatch.setattr(worker,'configure',auth.configure)
+    monkeypatch.setattr(worker,'Session',Session)
+    monkeypatch.setattr(worker,'refresh_one',lambda *args:False)
+    monkeypatch.setattr(worker,'seed_schedules',lambda *args:None)
+    monkeypatch.setattr(sys,'argv',['sync_worker'])
+    def stop(seconds):
+        assert seconds==5
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(time,'sleep',stop)
+    with pytest.raises(KeyboardInterrupt):
+        worker.main()
+
+
+def test_cache_and_scheduler(dashboard,monkeypatch):
+    env,session=dashboard
+    a=session("admin"); b=session("other"); st=session("staff")
+    with DB(env.db) as d:
+        eng.seed_schedules(d)
+        assert len(list(d.scalars(select(SyncDataset))))==34
+        eng.seed_schedules(d)
+        assert len(list(d.scalars(select(SyncDataset))))==34
+        for platform in eng.PLATFORMS:
+            for key,rows in [(f"stores:{platform}",[{"shopId":"A","status":"normal","operational_status":"active"}]),
+                             (f"orders:{platform}:waitProcess",[{"shopId":"A","platformOrderSn":"CACHE","opOrderPackageId":"P"}])]:
+                slot=d.get(SyncDataset,("A",key))
+                slot.status="success";slot.synced_at=now();slot.row_count=len(rows);slot.snapshot=rows
+        slot=d.get(SyncDataset,("A","orders:shopee"))
+        slot.status="success";slot.synced_at=now();slot.row_count=2;slot.snapshot=[{"shopId":"A","platformOrderSn":"CACHE1"},{"shopId":"A","platformOrderSn":"CACHE2"}]
+        product=d.get(SyncDataset,("A","products:shopee:onsale"))
+        product.status="success";product.synced_at=now();product.row_count=1;product.snapshot=[{"itemId":"CACHE","shopId":"A"}]
+        d.commit()
+        assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"all","page":1,"page_size":1})["next_page"]==2
+        assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"all","page":2,"page_size":1})["complete"]
+        assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"closed","page":1,"page_size":1}) is None
+        assert eng.cached_read(d,"A","products_shopee",{"platform":"shopee","status":"onsale","keyword":"filter","page":1,"page_size":1}) is None
+        assert eng.cached_read(d,"A","products_shopee",{"platform":"shopee","status":"onsale","keyword":"","page":1,"page_size":1})["products"][0]["itemId"]=="CACHE"
+        d.get(SyncDataset,("A","tracking:normal")).interval_minutes=None;d.commit()
+        eng.seed_schedules(d);assert d.get(SyncDataset,("A","tracking:normal")).interval_minutes is None
+        assert eng.cached_overview(d,"A") is not None
+    params={"account_id":"A","platform":"shopee","prefer_snapshot":True}
+    before=len(env.seen)
+    assert a.get("/api/dashboard/orders",params=params).json()["orders"][0]["platformOrderSn"]=="CACHE1"
+    assert len(env.seen)==before
+    assert b.get("/api/dashboard/orders",params=params).status_code==403
+    assert st.get("/api/dashboard/orders",params=params).json()["orders"][0]["platformOrderSn"]=="ORDER-A"
+    assert a.get("/api/dashboard/stores",params=params).json()["source"]=="snapshot"
+    assert a.get("/api/dashboard/products",params=params).json()["source"]=="snapshot"
+    overview=a.get("/api/dashboard/overview",params=params).json()
+    assert overview["source"]=="snapshot" and overview["totals"]["orders_to_process"]==3
+    with DB(env.db) as d:
+        slot=d.get(SyncDataset,("A","orders:shopee"));slot.synced_at=now()-timedelta(hours=1);d.commit()
+        assert eng.fresh_slot(d,"A","orders:shopee") is None
+        slot=d.get(SyncDataset,("A","stores:shopee"));slot.error_code="source_changed";d.commit()
+        assert eng.cached_overview(d,"A") is None
+        d.get(User,"admin").module_overrides={"sync":False};d.commit()
+        assert eng.fresh_slot(d,"A","products:shopee:onsale") is None
+    assert a.get("/api/dashboard/orders",params=params).json()["orders"][0]["platformOrderSn"]=="ORDER-A"
+
+
+def test_tracking_snapshot_shape():
+    def read(key,args):
+        assert key=="tracking" and args["status"]=="pause" and "platform" not in args
+        return {"tracking":[{"opOrderPackageLogisticsTraceId":"T","shopId":"S"}],"total":1,"complete":True}
+    assert eng.fetch_snapshot("tracking:pause",read)==[{"opOrderPackageLogisticsTraceId":"T","shopId":"S"}]

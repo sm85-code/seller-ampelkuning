@@ -17,6 +17,8 @@ from seller.activity import router as activity_router
 app.include_router(activity_router)
 from seller.saas import router as saas_router
 app.include_router(saas_router)
+from seller.sync_api import router as sync_router
+app.include_router(sync_router)
 
 @app.get("/health")
 def health():
