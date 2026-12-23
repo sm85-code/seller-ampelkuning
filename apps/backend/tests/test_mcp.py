@@ -119,7 +119,7 @@ def mcp_env(db,monkeypatch):
             assert parse_qs(req.content.decode())=={"opOrderPackageLogisticsTraceIds[0]":["TRACE-"+a]}
             return httpx.Response(200,json={"result":"success","errors":[],"traceInfoMap":{"TRACE-"+a:{
                 "opOrderPackageLogisticsTraceId":"TRACE-"+a,"opOrderPackageId":"PKG-"+a,"shopId":a,
-                "logisticsNo":"RESI-"+a,"traceInfo":{"appTrackList":[
+                "logisticsNo":"RESI-"+a,"traceInfo":None if mode.get("tracking_wait") else {"appTrackList":[
                     {"updateTime":1798020000,"description":"Paket dalam perjalanan","platformLogisticsStatus":"inTransit"},
                     {"updateTime":1798010000,"description":"Paket diterima kurir"}]}}}})
         if path==CATALOG["orders"].path:
@@ -324,6 +324,7 @@ def test_tools_and_isolation(mcp_env):
     assert [a["id"] for a in data["accounts"]]==["A","B"] and all(a["write_enabled"] for a in data["accounts"])
     assert call(c,token,"easyboss_catalog_search",{"query":"product"})["structuredContent"]["total"]==3
     assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"stores"})["structuredContent"]["method"]=="POST"
+    assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"tracking"})["structuredContent"]["evidence"]=="live_verified_2026_12_23"
     for a in ("A","B"):
         result=call(c,token,"easyboss_account_status",{"account_id":a})
         assert result["structuredContent"]["session_status"]=="verified"
