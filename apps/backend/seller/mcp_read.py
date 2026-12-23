@@ -130,6 +130,9 @@ def page_info(total,a):
             "next_page":a.page+1 if not complete and a.page<1000 else None}
 
 def output(key,result,a,secrets, *, dashboard_detail=False):
+    from seller.warehouse_operations import LISTS, COUNTS, project_operations
+    if key in LISTS or key in COUNTS:
+        return project_operations(key,result,a,secrets)
     from seller.display_data import enrich_order, enrich_product
     if key=="tracking":
         from seller.tracking import tracking_rows

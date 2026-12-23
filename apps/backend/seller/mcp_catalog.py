@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from seller.easyboss import Denied
+from seller.warehouse_operations import LISTS as WAREHOUSE_LISTS, COUNTS as WAREHOUSE_COUNTS, DESCRIPTIONS as WAREHOUSE_DESCRIPTIONS
 
 class Args(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -110,6 +111,8 @@ class Binding:
     description: str
 
 CATALOG = {
+    **{key:Binding(spec[0],spec[1],WarehouseGoods,"warehouse",WAREHOUSE_DESCRIPTIONS[key]) for key,spec in WAREHOUSE_LISTS.items()},
+    **{key:Binding("GET",spec[0],Empty,"warehouse",WAREHOUSE_DESCRIPTIONS[key]) for key,spec in WAREHOUSE_COUNTS.items()},
     "tracking":Binding("POST","/api/order/logistics_trace/searchLogisticsTrace",Tracking,"orders","Pelacakan logistik EasyBoss normal/terhenti"),
     "stores":Binding("POST","/api/auth/shop/getShopList",Stores,"stores","Daftar toko per platform"),
     "orders":Binding("POST","/api/order/package/searchOrderPackageList",Orders,"orders","Daftar pesanan per tab"),
@@ -145,7 +148,7 @@ def metadata(key):
     b=CATALOG[key]
     return {"endpoint_id":key,"method":b.method,"host":"www.easyboss.com","path":b.path,
             "domain":b.domain,"description":b.description,"input_schema":b.args.model_json_schema(),
-            "evidence":"ui_schema_empty_live_verified_2026_12_24" if key in ("collect_box_items","warehouse_goods_single","warehouse_shelf_lookup","drafts_tiktok","drafts_lazada") else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
+            "evidence":"ui_schema_empty_live_verified_2026_12_24" if key in WAREHOUSE_LISTS or key in ("collect_box_items","warehouse_goods_single","warehouse_shelf_lookup","drafts_tiktok","drafts_lazada") else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
 
 def resolve(key, arguments):
     if key not in CATALOG:
@@ -162,6 +165,8 @@ def resolve(key, arguments):
     return b,a
 
 def payload(key,a,shop_ids=()):
+    if key in WAREHOUSE_LISTS:
+        return {"page":a.page,"pageSize":a.page_size,**WAREHOUSE_LISTS[key][3]}
     if key=="tracking":
         return {"pageSize":a.page_size,"page":a.page,"appPackageNosRp":"eq","platformOrderSnsRp":"eq",
                 "logisticsKeywordRp":"eq","status":a.status,"sortType":"desc","sortField":"gmtReadyToShip",
