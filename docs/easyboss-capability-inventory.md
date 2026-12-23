@@ -86,12 +86,12 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 79 | WAREHOUSE | /warehouse/setting | verified | list, detail | create, update | Internal warehouse list; detail and mutations held |
 | 80 | WAREHOUSE | /warehouse/shelf_management/shelf_cellList | verified | list, detail, export, print_barcode | create, update, import | Shelf reference lookup only (empty live, official UI schema); slot list, detail, export and mutations held |
 | 81 | WAREHOUSE | /warehouse/print_template/index | empty | list, detail, preview | create, update | Held; no verified runtime contract for this page |
-| 82 | WAREHOUSE | /warehouse/transfer | empty | list, detail | create, update, submit, approve | Native list (empty live; UI-derived scalar projection); detail and other actions held |
+| 82 | WAREHOUSE | /warehouse/transfer | empty | list, detail | create, update, submit, approve | Native list/detail projection and confirmed pending delete/execute (UI capture; synthetic only); creation/edit/import/export and other actions held |
 | 83 | WAREHOUSE | /warehouse/warehouse_take_stock | empty | list, detail, print | create, update, submit, approve | Native waiting list, counts, detail/start/delete (UI capture; synthetic only); creation/edit/count/confirm/other actions held |
 | 84 | WAREHOUSE | /warehouse/pda_work | verified | app_info, equipment_info | buy_equipment | Held; no verified runtime contract for this page |
-| 85 | WAREHOUSE | /warehouse/in_out_management/in | empty | list, detail, export, print | create, import, submit | Native list (empty live; UI-derived scalar projection); detail and other actions held |
+| 85 | WAREHOUSE | /warehouse/in_out_management/in | empty | list, detail, export, print | create, import, submit | Native list/detail projection and confirmed pending delete/execute (UI capture; synthetic only); creation/edit/import/export and other actions held |
 | 86 | WAREHOUSE | /warehouse/return_goods/index | empty | list, detail, lookup | bulk_receive, scan_receive, sync | Native list (empty live; UI-derived scalar projection); detail and other actions held |
-| 87 | WAREHOUSE | /warehouse/in_out_management/out | empty | list, detail, export, print | create, submit | Native list (empty live; UI-derived scalar projection); detail and other actions held |
+| 87 | WAREHOUSE | /warehouse/in_out_management/out | empty | list, detail, export, print | create, submit | Native list/detail projection and confirmed pending delete/execute (UI capture; synthetic only); creation/edit/import/export and other actions held |
 | 88 | WAREHOUSE | /warehouse/third_warehouse/goods | empty | list, detail | map, unmap | Held; no verified runtime contract for this page |
 | 89 | WAREHOUSE | /warehouse/push_products | empty | list, detail | push | Held; no verified runtime contract for this page |
 | 90 | WAREHOUSE | /warehouse/third_warehouse/bundle_goods | empty | list, detail | create, map | Held; no verified runtime contract for this page |
