@@ -56,7 +56,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 49 | ORDERS | /purchase/after_sale_order | verified | list, detail, export | return_stock_in, notes_update, tag_update, sync | Held; no verified runtime contract for this page |
 | 50 | ORDERS | /order/setting/logistics_agent | verified | get, templates_list | update, template_update | Held; no verified runtime contract for this page |
 | 51 | ORDERS | /order/setting/pickup_address | verified | get | update | Held; no verified runtime contract for this page |
-| 52 | ORDERS | /order/logistics_tracking | verified | list, detail, export | start_tracking, stop_tracking | List/detail/local sync; native normal trace retry; start/stop and export held |
+| 52 | ORDERS | /order/logistics_tracking | verified | list, detail, export | start_tracking, stop_tracking | List/detail/local sync; native normal trace retry and paused trace Activate Again; manual stop not exposed in current UI, export held |
 | 53 | ORDERS | /order/customer_management/customer_list | empty | list, detail | create, update | Held; no verified runtime contract for this page |
 | 54 | ORDERS | /order/setting/package_auto_arrange | verified | list, detail | create, update, delete | Held; no verified runtime contract for this page |
 | 55 | ORDERS | /order/setting/package_logistics_rule | empty | list, detail | create, update, delete, priority_update | Held; no verified runtime contract for this page |
