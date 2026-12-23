@@ -19,7 +19,7 @@ LISTS = {
         ("goodsSkuWarehouseOutInApplyOrderId","bizNo","bizCodeText","applyOrderStatus","warehouseId","warehouseName","gmtCreate","gmtExecute"),"goodsSkuWarehouseOutInApplyOrderId"),
     "warehouse_transfers": ("POST", "/api/warehouse/allocate_storage_order/searchAllocateStorageOrderList", "list",
         {"allocateStorageOrderSnRp":"ss","goodsSkuOuterIdsRp":"ss","tab":""},
-        ("allocateOrderSn","allocateStorageOrderId","gmtCreate","gmtOutStorage"),"allocateOrderSn"),
+        ("allocateOrderSn","allocateStorageOrderId","originStatus","status","gmtCreate","gmtOutStorage"),"allocateOrderSn"),
     "warehouse_stocktakes": ("POST", "/api/warehouse/warehouse_take_stock/searchTaskList", "list",
         {"goodsNameRp":"ss","foreignGoodsNameRp":"ss","warehouseShelfCellCodeRp":"ss","warehouseTakeStockTaskSnRp":"ss","goodsSkuOuterIdRp":"ss","status":"wait"},
         ("warehouseTakeStockTaskId","warehouseTakeStockTaskSn","warehouseName","name","typeName","status"),"warehouseTakeStockTaskId"),
@@ -64,6 +64,9 @@ def project_operations(key,result,args,secrets):
         item=string_ids(project(raw,fields,secrets),tuple(k for k in fields if k.endswith("Id")))
         if not isinstance(item.get(identity),str) or not item[identity]:
             raise BrokerError("Identitas baris operasi gudang berubah")
+        if key in ("warehouse_stock_in","warehouse_stock_out","warehouse_transfers"):
+            from seller.warehouse_transaction_rows import enrich_transaction
+            enrich_transaction(key,raw,item,secrets)
         items.append(item)
     total=result.get("total")
     if type(total) is not int or total<0 or len(items)>args.page_size or total<len(items):

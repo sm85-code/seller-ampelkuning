@@ -87,6 +87,13 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_warehouse_transaction_detail": (NATIVE_STATUS["easyboss_native_warehouse_transaction_detail"],"Rincian barang/lokasi transfer atau pengajuan stok masuk/keluar dari daftar native."),
+    "easyboss_native_delete_transfer": (NATIVE_ACTIONS["easyboss_native_delete_transfer"][1],"Hapus transfer menunggu stok keluar, satu record, dry run dan konfirmasi."),
+    "easyboss_native_transfer_stock_out": (NATIVE_ACTIONS["easyboss_native_transfer_stock_out"][1],"Proses stok keluar transfer menunggu, mengubah stok nyata bila dikonfirmasi. Dry run dan konfirmasi identik."),
+    "easyboss_native_delete_stock_in": (NATIVE_ACTIONS["easyboss_native_delete_stock_in"][1],"Hapus pengajuan stok masuk yang menunggu. Dry run dan konfirmasi."),
+    "easyboss_native_execute_stock_in": (NATIVE_ACTIONS["easyboss_native_execute_stock_in"][1],"Proses pengajuan stok masuk yang menunggu, mengubah stok. Dry run dan konfirmasi."),
+    "easyboss_native_delete_stock_out": (NATIVE_ACTIONS["easyboss_native_delete_stock_out"][1],"Hapus pengajuan stok keluar yang menunggu. Dry run dan konfirmasi."),
+    "easyboss_native_execute_stock_out": (NATIVE_ACTIONS["easyboss_native_execute_stock_out"][1],"Proses pengajuan stok keluar yang menunggu, mengubah stok. Dry run dan konfirmasi."),
     "easyboss_native_packaging_log": (NATIVE_STATUS["easyboss_native_packaging_log"],"Log stok satu kemasan terverifikasi, 20 per halaman."),
     "easyboss_native_batch_log": (NATIVE_STATUS["easyboss_native_batch_log"],"Log perubahan stok satu batch terverifikasi, 20 per halaman."),
     "easyboss_native_stocktake_detail": (NATIVE_STATUS["easyboss_native_stocktake_detail"],"Detail stock opname menunggu dari akun terverifikasi."),

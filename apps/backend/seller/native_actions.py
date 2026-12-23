@@ -17,6 +17,8 @@ from seller.store_operations import require_tiktok_active
 from seller import collect_box_actions as collect
 from seller import packaging_actions as packaging
 from seller import warehouse_details as warehouse
+from seller import warehouse_transaction_actions as transactions
+import json
 
 ORDER_SYNC = "/api/order/purchase/rsyncOpOrderByRange"
 ORDER_STATUS = "/api/order/purchase/getRsyncOpOrderResult"
@@ -107,7 +109,19 @@ class NativeBatchAdjust(NativeWarehouseAction):
 class NativeStocktakeStart(NativeWarehouseAction):
     acknowledge_stock_lock: bool = False
 
+class NativeWarehouseTransactionDetail(NativeWarehouseRecord):
+    kind: Literal["transfer","stock_in","stock_out"]
+
+class NativeWarehouseExecute(NativeWarehouseAction):
+    note: str = Field("",max_length=200)
+
 ACTIONS = {
+    "easyboss_native_delete_transfer": ("transfer_delete",NativeWarehouseAction),
+    "easyboss_native_transfer_stock_out": ("transfer_out",NativeWarehouseAction),
+    "easyboss_native_delete_stock_in": ("stock_in_delete",NativeWarehouseAction),
+    "easyboss_native_execute_stock_in": ("stock_in_execute",NativeWarehouseExecute),
+    "easyboss_native_delete_stock_out": ("stock_out_delete",NativeWarehouseAction),
+    "easyboss_native_execute_stock_out": ("stock_out_execute",NativeWarehouseExecute),
     "easyboss_native_adjust_batch_stock": ("batch_adjust",NativeBatchAdjust),
     "easyboss_native_start_stocktake": ("stocktake_start",NativeStocktakeStart),
     "easyboss_native_delete_stocktake": ("stocktake_delete",NativeWarehouseAction),
@@ -123,6 +137,7 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    "easyboss_native_warehouse_transaction_detail": NativeWarehouseTransactionDetail,
     "easyboss_native_packaging_log": NativeWarehouseLog,
     "easyboss_native_batch_log": NativeWarehouseLog,
     "easyboss_native_stocktake_detail": NativeWarehouseRecord,
@@ -160,6 +175,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name=="easyboss_native_warehouse_transaction_detail":
+        return transactions.detail(broker,cookies,args)
     if name in warehouse.DETAILS:
         return warehouse.detail(broker,cookies,name,args)
     if name=="easyboss_native_collect_item_detail":
@@ -222,6 +239,8 @@ def execute_native(db,broker,user,name,args):
         target=None
         if action in ("collect_delete","collect_claim"):
             path,fields,target=collect.plan(broker,cookies,action,args,store_check)
+        elif action in transactions.ACTIONS:
+            path,fields,target=transactions.plan(broker,cookies,action,args)
         elif action in warehouse.ACTIONS:
             path,fields,target=warehouse.plan(broker,cookies,action,args)
         elif action in packaging.PATHS:
@@ -231,7 +250,7 @@ def execute_native(db,broker,user,name,args):
         parameters=args.model_dump(exclude={"dry_run","confirm","intent_token"})
         proof={"actor":actor_id,"name":name,"args":parameters,"fields":fields,"session":sha256(cipher.encode()).hexdigest()}
         if target is not None:
-            proof["target"]=target
+            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in transactions.ACTIONS else target
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
             # the previous day and current time even when selecting 7 days.
@@ -241,7 +260,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"single_warehouse_record" if action in warehouse.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
