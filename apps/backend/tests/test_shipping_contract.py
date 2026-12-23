@@ -199,3 +199,54 @@ def test_shopee_readiness_error_is_actionable(mcp_env):
         "result":"failure","errors":[{"errorMsg":"error_param:Shipping parameters can only be obtained when package is ready to be shipped"}]}))
     with pytest.raises(ShippingInputError,match="paket siap dikirim"):
         xhr(e.broker,cookies("synthetic-A"),"options","ORDER-A","A")
+
+
+def test_default_dropoff_never_falls_back_to_pickup():
+    row={"deliveryOption":"pickUp","logisticsNo":"T"}
+    pickup_only=response({"pickUp":{"options":{"addressList":[]}}})
+    malformed=ArrangeOrder.model_construct(**TARGET,method="invalid")
+    with pytest.raises(ShippingInputError,match="Pilih method"):
+        shipping_plan(row,{"platform":"shopee"},"A",malformed,lambda *args:pickup_only)
+    with pytest.raises(ShippingInputError,match="Metode tidak tersedia"):
+        plan("shopee",row,response=pickup_only)
+    with pytest.raises(ShippingInputError,match="Metode tidak tersedia"):
+        plan("shopee",row,response=response([]))
+    assert plan("shopee",row,response=response([]),method="pickUp")==(None,{})
+    save,_=plan("shopee",row,slug="JNE",branch_id="123")
+    assert save["opOrderPackageIdAndDeliveryOptionMap"]=={"A":"dropOff"}
+    save,_=plan("tiktok",row)
+    assert save["opOrderPackageIdAndDeliveryOptionMap"]=={"A":"dropOff"}
+    save,_=plan("tiktok",{})
+    assert save["opOrderPackageIdAndDeliveryOptionMap"]=={"A":"dropOff"}
+
+
+@pytest.mark.parametrize("platform,current,available,default,methods",[
+    ("shopee","pickUp",{"pickUp":{"options":{}}},None,["pickUp"]),
+    ("shopee","pickUp",[],None,["pickUp"]),
+    ("shopee","dropOff",[],"platform_default",["platform_default"]),
+    ("shopee",None,[],None,[]),
+    ("shopee","pickUp",{"dropOff":{"options":{}}},"dropOff",["dropOff"]),
+    ("tiktok","pickUp",None,"dropOff",["pickUp","dropOff"]),
+    ("lazada",None,None,"platform_default",["platform_default"]),
+])
+def test_options_preferred_method_read_only(dashboard,platform,current,available,default,methods):
+    env,session=dashboard
+    original=env.broker._transport
+    seen=[]
+    def handler(req):
+        path=req.url.path;seen.append(path)
+        if path.endswith("searchOrderPackageList"):
+            return httpx.Response(200,json={"result":"success","total":1,"packageList":[{"opOrderPackageId":"A","shopId":"A","isSplit":0,
+                "deliveryOption":current,"logisticsNo":"T","items":{"I":{}},
+                "orderInfo":{"platformOrderSn":"ORDER-A","platform":platform,"opOrderId":"O","platformOrderStatus":"SHIPPED"}}]})
+        if path==OPTIONS:
+            return httpx.Response(200,json=response(available))
+        if path==SAVE or path.endswith("arrangeOpOrderPackages"):
+            pytest.fail("options must never write")
+        return original.handle_request(req)
+    env.broker._transport=httpx.MockTransport(handler)
+    c=session("admin")
+    out=c.post("/api/dashboard/order-actions/options",json=TARGET)
+    assert out.status_code==200,out.text
+    assert out.json()["default_method"]==default
+    assert out.json()["supported_methods"]==methods

@@ -8,7 +8,7 @@ import {Sheet} from '../ui/Sheet'
 import {LabelPdf,labelTarget} from '../ui/LabelPdf'
 export function ShippingActions({account,order,refresh,autoOpen=false}:{account:Account;order:Row;refresh:()=>void;autoOpen?:boolean}){
  const [preview,setPreview]=useState<Row|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('')
- const [method,setMethod]=useState('platform_default'),[slot,setSlot]=useState(''),[slug,setSlug]=useState(''),[branchId,setBranchId]=useState(''),[tracking,setTracking]=useState('')
+ const [method,setMethod]=useState(''),[slot,setSlot]=useState(''),[slug,setSlug]=useState(''),[branchId,setBranchId]=useState(''),[tracking,setTracking]=useState('')
  const [labelOpen,setLabelOpen]=useState(false)
  const pending=useRef(false)
  const online=useOnline()
@@ -38,7 +38,8 @@ export function ShippingActions({account,order,refresh,autoOpen=false}:{account:
  {order.labelAvailable===true&&<button className="primary" disabled={busy||!online} onClick={()=>setLabelOpen(true)}>Cetak PDF resi</button>}
  <button className="quiet" disabled={busy||!online} onClick={()=>void run('options')}>{canWrite&&(!order.order_status||order.order_status==='to_process'||order.order_status==='unknown')?'Proses & Atur Pengiriman':'Periksa pengiriman / resi'}</button>
  {preview&&<Sheet title="Pratinjau pengiriman" busy={busy} onClose={()=>setPreview(null)}>
- <Alert message={error}/><p>Nomor: {target.order_id}</p><p>Kurir: {display(preview.courier)}</p><p>Metode: {display(preview.collection_method)}</p>
+ <Alert message={error}/><p>Nomor: {target.order_id}</p><p>Kurir: {display(preview.courier)}</p><p>Metode saat ini: {display(preview.collection_method)}</p>
+ {canWrite&&preview.default_method===null&&<p className="notice">{Array.isArray(preview.supported_methods)&&preview.supported_methods.length>0?'Drop-off tidak tersedia. Pilih metode pengiriman secara eksplisit.':'Metode pengiriman belum tersedia untuk paket ini.'}</p>}
  {canWrite&&Array.isArray(preview.supported_methods)&&preview.supported_methods.length>0&&<label>Metode pengiriman<select value={method} onChange={e=>{setMethod(e.target.value);setSlot('');setSlug('');setBranchId('');setTracking('')}}>{!method&&<option value="">Pilih metode pengiriman</option>}{preview.supported_methods.map(m=><option key={String(m)} value={String(m)}>{m==='pickUp'?'Dijemput kurir (pickup)':m==='dropOff'?'Antar sendiri (drop-off)':preview.platform==='lazada'?'Bawaan platform':'Drop-off (bawaan Seller)'}</option>)}</select></label>}
  {method==='pickUp'&&Array.isArray(preview.pickup_slots)&&preview.pickup_slots.length>0&&<label>Jadwal jemput<select value={slot} onChange={e=>setSlot(e.target.value)}><option value="">Pilih jadwal</option>{(preview.pickup_slots as Row[]).map((s,i)=><option key={i} value={JSON.stringify({pickup_time_id:s.pickup_time_id,address_id:s.address_id})}>{display(s.date)} {display(s.time_text)} · Alamat {display(s.address_id)}</option>)}</select></label>}
  {method==='dropOff'&&Array.isArray(preview.dropoff_slugs)&&preview.dropoff_slugs.length>0&&<label>Kode kurir drop-off<select value={slug} onChange={e=>setSlug(e.target.value)}><option value="">Pilih kode kurir</option>{preview.dropoff_slugs.map(s=><option key={String(s)}>{String(s)}</option>)}</select></label>}

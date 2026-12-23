@@ -247,11 +247,13 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                     methods = details["supported_methods"]
                     if "dropOff" in methods:
                         details["default_method"] = "dropOff"
+                        details["supported_methods"] = [m for m in methods if m != "platform_default"]
                     elif methods == ["platform_default"] and pending_row.get("deliveryOption") == "dropOff":
                         details["default_method"] = "platform_default"
                     else:
                         details["default_method"] = None
-                        details["supported_methods"] = [m for m in methods if m != "platform_default"]
+                        details["supported_methods"] = (["pickUp"] if methods == ["platform_default"] and pending_row.get("deliveryOption") == "pickUp"
+                                                        else [m for m in methods if m != "platform_default"])
                 else:
                     details["default_method"] = "platform_default"
             if action == "arrange":
@@ -260,6 +262,8 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                 def read_contract(key, params=None):
                     return xhr(broker, cookies, key, target.order_id, pid, params=params)
                 save, arrange = shipping_plan(row, info, pid, target, read_contract)
+                effective_method = "dropOff" if target.method == "platform_default" and info.get("platform") != "lazada" else target.method
+                details["method"] = effective_method
                 plan = [save, arrange, sha256(ciphertext.encode()).hexdigest(), info.get("platform"),
                         info.get("platformOrderStatus"), row.get("deliveryOption"), row.get("logisticsNo"),
                         row.get("appPackageOperateStatus"), row.get("platformPackageStatus")]
@@ -295,7 +299,7 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                     outcome = "ok"
                     details["arranged"] = True
                 else:
-                    details.update(dry_run=True, arranged=False, method=target.method,
+                    details.update(dry_run=True, arranged=False,
                                    save_delivery_option=save is not None,
                                    intent_token=issue_intent(broker._box, actor_id, target, pid, plan))
             elif action == "label":

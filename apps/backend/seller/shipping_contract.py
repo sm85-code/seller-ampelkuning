@@ -168,7 +168,7 @@ def shipping_plan(row, info, pid, target, read):
                     params[field] = supplied
             if target.tracking_no:
                 params["trackingNo"] = target.tracking_no
-        needs_save = needs_save or not row.get("logisticsNo") or bool(params)
+        needs_save = (needs_save if options.methods else current != method) or not row.get("logisticsNo") or bool(params)
     if not needs_save:
         return None, {}
     body = {"opOrderPackageIdAndDeliveryOptionMap": {pid: method}, "isSetDeliverToAllWaitProcess": 0}
