@@ -21,6 +21,8 @@ from seller.sync_api import router as sync_router
 app.include_router(sync_router)
 from seller.tracking_monitor import router as tracking_monitor_router
 app.include_router(tracking_monitor_router)
+from seller.product_catalog import router as product_catalog_router
+app.include_router(product_catalog_router)
 
 @app.get("/health")
 def health():

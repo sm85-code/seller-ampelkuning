@@ -730,6 +730,8 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
     if success and status != "applied":
         message="Respons sukses tetapi nilai SKU belum terverifikasi; jangan ulangi."
     db.get(ProductWriteIntent,key).status=status
+    from seller.sync_engine import invalidate_product_snapshot
+    invalidate_product_snapshot(db,target.account_id,target.platform)
     audit(db,actor,"product_"+kind,status,account=target.account_id,channel=channel,
           store_id=target.store_id,target_id=pid,detail={"kind":kind,"sku":sku,"before":before.get(sku),"after":after.get(sku)})
     db.commit()

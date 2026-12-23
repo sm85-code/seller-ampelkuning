@@ -55,12 +55,33 @@ def enqueue(db, account_id, dataset, *, schedule=None, change_schedule=False):
     elif slot.status not in ("queued", "running"):
         slot.status, slot.attempts = "queued", 0
         slot.due_at = slot.requested_at = stamp
-        slot.error_code = None
+        # Preserve stale/error indicators until a complete refresh succeeds.
+        if slot.synced_at is None:
+            slot.error_code = None
         slot.updated_at = stamp
     if change_schedule:
         slot.interval_minutes = schedule
     db.commit()
     return slot
+
+
+def invalidate_product_snapshot(db, account_id, platform):
+    """Fence an in-flight snapshot after an attempted product mutation.
+    Retain the last complete rows, but never present them as fresh.
+    Caller owns the transaction with the reconciled write intent.
+    """
+    key=f"products:{platform}:onsale"
+    db.get(EasyBossAccount, account_id, with_for_update=True)
+    slot=db.get(SyncDataset,(account_id,key),with_for_update=True,populate_existing=True)
+    if slot is None:
+        return
+    stamp=now()
+    slot.error_code="product_changed"
+    slot.updated_at=stamp
+    slot.lease_token=slot.lease_until=None
+    slot.status="queued" if eligible(db,account_id,key) else "failed"
+    slot.attempts=0
+    slot.due_at=slot.requested_at=stamp
 
 
 def default_interval(dataset):

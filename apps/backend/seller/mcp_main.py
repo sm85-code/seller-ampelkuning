@@ -2,7 +2,7 @@
 from contextlib import asynccontextmanager
 import json
 import os
-from fastapi import FastAPI, Request, Depends
+from fastapi import FastAPI, Request, Depends, HTTPException
 from fastapi.responses import JSONResponse, Response
 from fastapi.encoders import jsonable_encoder
 from starlette.concurrency import run_in_threadpool
@@ -31,6 +31,11 @@ class AccountStores(Stores,Account): pass
 class AccountOrders(Orders,Account): pass
 class AccountOrderDetail(OrderDetail,Account): pass
 class AccountProducts(Products,Account): pass
+class ProductCatalogSearch(AccountProducts):
+    store_id: str = Field("",max_length=100)
+    native_status: str = Field("",max_length=100)
+    search_by: Literal["all","title","sku","id"] = "all"
+
 class AccountProductDetail(AccountProducts):
     item_id: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
 class AccountReports(Reports,Account): pass
@@ -88,6 +93,7 @@ TOOLS = {
     "easyboss_list_stores":(AccountStores,"Daftar toko per akun dan platform"),
     "easyboss_list_orders":(AccountOrders,"Daftar pesanan per akun; pagination terbatas"),
     "easyboss_get_order_detail":(AccountOrderDetail,"Cari satu nomor pesanan persis; proyeksi tanpa data pembeli"),
+    "easyboss_search_product_catalog":(ProductCatalogSearch,"Cari nama, SKU, varian atau ID dari snapshot lengkap Seller; filter toko sebelum pagination. Periksa stale dan synced_at; detail dan aksi tulis tetap live."),
     "easyboss_list_products":(AccountProducts,"Daftar produk dari toko pada akun yang dipilih"),
     "easyboss_get_product_detail":(AccountProductDetail,"Cari ID produk persis dalam halaman hasil pencarian; hanya proyeksi field yang tersedia, bukan detail lengkap."),
     "easyboss_list_collect_box":(Account,"Daftar sumber Collect Box (bukan item produk; kontrak POST listing belum terbukti)."),
@@ -127,6 +133,17 @@ def invoke(db,broker,user,name,arguments,scope):
                     raise Denied("Layanan sinkronisasi tidak aktif")
                 value={"datasets":[status_view(enqueue(db,account_id,k)) for k in keys],
                        "source":"EasyBoss","destination":"Seller","marketplace_modified":False}
+        elif name=="easyboss_search_product_catalog":
+            from seller.product_catalog import search_snapshot
+            account=db.get(EasyBossAccount,args.account_id)
+            if not account or account.state!="active" or not account.read_enabled:
+                raise Denied("Akun tidak tersedia")
+            account_id=account.id
+            try:
+                value=search_snapshot(db,account_id,None,args.platform,args.status,args.store_id,
+                                      args.keyword,args.search_by,args.page,args.page_size,args.native_status)
+            except HTTPException as exc:
+                raise ProductDenied(str(exc.detail)) from None
         elif name=="easyboss_get_tracking":
             account_id=args.account_id if db.get(EasyBossAccount,args.account_id) else None
             value=run_account(db,broker,args.account_id,"tracking_detail",args.model_dump(exclude={"account_id"}))

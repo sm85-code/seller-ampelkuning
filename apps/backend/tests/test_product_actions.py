@@ -515,10 +515,10 @@ def test_stage3_exact_mcp_directory():
         "easyboss_list_accounts","easyboss_account_status","easyboss_catalog_search","easyboss_catalog_get",
         "easyboss_list_stores","easyboss_list_orders","easyboss_get_order_detail","easyboss_list_products",
         "easyboss_get_product_detail","easyboss_list_collect_box","easyboss_get_reports","easyboss_readonly_xhr_query",
-        "easyboss_sync_orders","easyboss_sync_products","easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking",
+        "easyboss_sync_orders","easyboss_sync_products","easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking","easyboss_search_product_catalog",
     }
     legacy={t["name"] for t in directory(LEGACY_SCOPE)}
-    assert len(legacy) == 18
+    assert len(legacy) == 19
     assert {"easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking"}.issubset(legacy)
     assert not {"easyboss_sync_orders","easyboss_sync_products"}.intersection(legacy)
 
@@ -629,3 +629,24 @@ def test_title_confirm_rejects_target_and_batch_drift(product_mock,monkeypatch):
     assert not state["saves"]
     with DB(e.db) as d:
         assert d.query(ProductWriteIntent).count()==0
+
+
+@pytest.mark.parametrize("mode",["ok","timeout_before"])
+def test_confirmed_product_attempt_invalidates_catalog(product_mock,mode):
+    from seller.models import SyncDataset,now
+    e,session,state=product_mock
+    c=session("admin")
+    key=("A","products:shopee:onsale")
+    with DB(e.db) as d:
+        d.add(SyncDataset(account_id=key[0],dataset=key[1],status="success",snapshot=[{"itemId":"ITEM","shopId":"A","price":100}],row_count=1,synced_at=now(),interval_minutes=60))
+        d.commit()
+    dry=preview(c,platform="shopee",price=135)
+    with DB(e.db) as d:
+        assert d.get(SyncDataset,key).error_code is None
+    state["mode"]=mode
+    result=real(c,dry,platform="shopee",price=135)
+    assert result["applied"]==(mode=="ok")
+    with DB(e.db) as d:
+        slot=d.get(SyncDataset,key)
+        assert slot.status=="queued" and slot.error_code=="product_changed" and slot.snapshot[0]["price"]==100
+    assert len(state["saves"])==1

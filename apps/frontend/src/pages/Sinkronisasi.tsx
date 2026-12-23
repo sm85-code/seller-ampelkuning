@@ -7,7 +7,7 @@ type Slot={dataset:string;status:string;attempts:number;row_count:number|null;sy
 const stateLabels:Record<string,string>={not_synced:'Belum disinkronkan',queued:'Dalam antrean',running:'Berjalan',success:'Berhasil',failed:'Gagal'}
 const domains:Record<string,string>={stores:'Toko',orders:'Pesanan',products:'Produk',tracking:'Pelacakan logistik'}
 const platforms:Record<string,string>={shopee:'Shopee',tiktok:'TikTok Shop',lazada:'Lazada'}
-const errors:Record<string,string>={incomplete_source:'Data sumber belum lengkap',source_changed:'Data sumber berubah saat dibaca',missing_identity:'Identitas data tidak lengkap',snapshot_limit:'Batas ukuran data tercapai',upstream_unavailable:'EasyBoss tidak tersedia',access_disabled:'Hak akses atau layanan tidak aktif',lease_exhausted:'Batas percobaan tercapai'}
+const errors:Record<string,string>={product_changed:'Produk berubah; menunggu snapshot baru',incomplete_source:'Data sumber belum lengkap',source_changed:'Data sumber berubah saat dibaca',missing_identity:'Identitas data tidak lengkap',snapshot_limit:'Batas ukuran data tercapai',upstream_unavailable:'EasyBoss tidak tersedia',access_disabled:'Hak akses atau layanan tidak aktif',lease_exhausted:'Batas percobaan tercapai'}
 const date=(s:string|null)=>s?new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—'
 
 function DatasetRow({slot,superAdmin,online,busy,onQueue}:{slot:Slot;superAdmin:boolean;online:boolean;busy:boolean;onQueue:(dataset:string,interval?:number|null)=>Promise<void>}){
