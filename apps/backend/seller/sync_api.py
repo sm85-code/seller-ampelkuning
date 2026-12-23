@@ -1,0 +1,76 @@
+"""Account-scoped management and local snapshot reads; no upstream write endpoints."""
+from typing import Literal
+from fastapi import APIRouter, Depends, Query
+from pydantic import Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session as DB
+from seller.auth import Input, current, db_dep, authorize, fail, audit
+from seller.models import EasyBossAccount, SyncDataset, User
+from seller.service import allowed
+from seller.sync_engine import DATASETS, eligible, enqueue, status_view
+
+router = APIRouter(prefix="/api/sync")
+Dataset = Literal["stores:shopee", "stores:tiktok", "stores:lazada",
+                  "orders:shopee", "orders:tiktok", "orders:lazada",
+                  "products:shopee:onsale", "products:shopee:offline",
+                  "products:tiktok:onsale", "products:tiktok:offline",
+                  "products:lazada:onsale", "products:lazada:offline"]
+
+
+class RefreshInput(Input):
+    account_id: str = Field(min_length=1, max_length=36)
+    dataset: Dataset
+    interval_minutes: int | None = Field(default=None, ge=5, le=1440)
+
+
+def sync_access(db, user, account_id):
+    # Stage 2 account-wide snapshots must not be exposed to store-scoped staff.
+    account = db.get(EasyBossAccount, account_id)
+    if (user.role not in ("super_admin", "account_admin") or not account
+            or account.state != "active" or not account.read_enabled
+            or (user.role != "super_admin" and account.owner_id != user.id)
+            or not allowed(db, user, account.owner_id, "sync")):
+        fail(403, "Akses sinkronisasi ditolak.")
+    return account
+
+
+@router.get("/datasets")
+def datasets(account_id: str, user: User = Depends(current), db: DB = Depends(db_dep)):
+    account = sync_access(db, user, account_id)
+    slots = {s.dataset: s for s in db.scalars(select(SyncDataset).where(SyncDataset.account_id == account.id))}
+    return {"account_id": account.id, "datasets": [
+        status_view(slots[key]) if key in slots else {"dataset": key, "status": "not_synced",
+            "attempts": 0, "requested_at": None, "updated_at": None, "synced_at": None,
+            "row_count": None, "error_code": None, "interval_minutes": None, "next_due_at": None}
+        for key, (domain, _, _) in DATASETS.items() if allowed(db, user, account.owner_id, domain)]}
+
+
+@router.post("/datasets", status_code=202)
+def queue(payload: RefreshInput, user: User = Depends(current), db: DB = Depends(db_dep)):
+    account = sync_access(db, user, payload.account_id)
+    authorize(db, user, account.id, DATASETS[payload.dataset][0])
+    change_schedule = "interval_minutes" in payload.model_fields_set
+    if change_schedule and user.role != "super_admin":
+        fail(403, "Hanya Super Admin dapat mengubah interval.")
+    if not eligible(db, account.id, payload.dataset):
+        fail(403, "Layanan atau modul pelanggan tidak aktif.")
+    slot = enqueue(db, account.id, payload.dataset, schedule=payload.interval_minutes,
+                   change_schedule=change_schedule)
+    audit(db, user.id, "sync_enqueue", account=account.id, detail={"dataset": slot.dataset,
+          "interval_minutes": slot.interval_minutes})
+    db.commit()
+    return status_view(slot)
+
+
+@router.get("/snapshot")
+def snapshot(account_id: str, dataset: Dataset, page: int = Query(1, ge=1),
+             page_size: int = Query(50, ge=1, le=100), user: User = Depends(current),
+             db: DB = Depends(db_dep)):
+    account = sync_access(db, user, account_id)
+    authorize(db, user, account.id, DATASETS[dataset][0])
+    slot = db.get(SyncDataset, (account.id, dataset))
+    if not slot or slot.synced_at is None:
+        fail(404, "Snapshot belum tersedia.")
+    start = (page - 1) * page_size
+    return {**status_view(slot), "items": slot.snapshot[start:start + page_size],
+            "page": page, "page_size": page_size}

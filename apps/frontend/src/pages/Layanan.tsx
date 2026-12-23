@@ -2,7 +2,7 @@ import {useEffect,useState,type FormEvent} from 'react'
 import {api,err,type User,type Service} from '../api'
 import {Alert,Panel} from '../App'
 
-const labels:Record<string,string>={home:'Dashboard',stores:'Akun & toko',orders:'Pesanan & pengiriman',products:'Produk, harga & stok',reports:'Laporan',collect_box:'Collect Box',staff:'Staf',activity:'Riwayat',sync:'Sinkronisasi (rencana)',warehouse:'Gudang (rencana)',inventory:'Persediaan (rencana)',purchases:'Pembelian (rencana)',finance:'Keuangan (rencana)',erp:'Integrasi ERP (rencana)',automation:'Otomasi lanjutan (rencana)'}
+const labels:Record<string,string>={home:'Dashboard',stores:'Akun & toko',orders:'Pesanan & pengiriman',products:'Produk, harga & stok',reports:'Laporan',collect_box:'Collect Box',staff:'Staf',activity:'Riwayat',sync:'Sinkronisasi',warehouse:'Gudang (rencana)',inventory:'Persediaan (rencana)',purchases:'Pembelian (rencana)',finance:'Keuangan (rencana)',erp:'ERP (tidak diimplementasikan)',automation:'Otomasi lanjutan (rencana)'}
 const statuses:Record<string,string>={legacy:'Akses lama (tanpa kedaluwarsa)',pending:'Menunggu persetujuan',trial:'Trial',active:'Aktif',grace:'Masa tenggang',expired:'Kedaluwarsa',suspended:'Ditangguhkan',cancelled:'Dihentikan'}
 const date=(s:string|null)=>s?new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—'
 const localDate=(s:string|null)=>s?new Date(new Date(s).getTime()-new Date(s).getTimezoneOffset()*60000).toISOString().slice(0,16):''
