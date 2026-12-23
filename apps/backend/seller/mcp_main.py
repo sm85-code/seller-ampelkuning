@@ -17,6 +17,8 @@ from seller.mcp_catalog import ShopCategoryPage, CommissionSettings, Args, Empty
 from seller.mcp_read import run_account, list_accounts
 from seller.order_system_reads import CONFIG_READS
 from seller.product_marketing_reads import PRODUCT_READS
+from seller.remaining_reads import REMAINING_READS
+from seller.mcp_catalog import OtherMarketplacePage, ShopGroups, OfflineShop
 from seller.warehouse_catalog_extra import LISTS as EXTRA_LISTS, READS as EXTRA_READS
 from seller.warehouse_operations import LISTS as WAREHOUSE_LISTS, COUNTS as WAREHOUSE_COUNTS, DESCRIPTIONS as WAREHOUSE_DESCRIPTIONS
 from seller.mcp_catalog import Platform, Tracking, TrackingDetail
@@ -51,6 +53,10 @@ class AccountDraftCounts(DraftCounts,Account): pass
 class AccountDetailedProductSales(DetailedProductSales,Account): pass
 class AccountWarehouseGoods(WarehouseGoods,Account): pass
 class AccountShopCategoryPage(ShopCategoryPage,Account): pass
+class AccountOtherMarketplacePage(OtherMarketplacePage,Account): pass
+class AccountShopGroups(ShopGroups,Account): pass
+class AccountOfflineShop(OfflineShop,Account): pass
+REMAINING_ACCOUNT_ARGS={"empty":Account,"page":AccountWarehouseGoods,"other_page":AccountOtherMarketplacePage,"groups":AccountShopGroups,"offline":AccountOfflineShop,"shop_page":AccountShopCategoryPage}
 class AccountCommissionSettings(CommissionSettings,Account): pass
 class AccountCollectBoxItems(CollectBoxItems,Account): pass
 class AccountTracking(Tracking,Account): pass
@@ -92,6 +98,7 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    **{f"easyboss_native_{key}":(REMAINING_ACCOUNT_ARGS[spec.arg_kind],spec.description+"; baca saja.") for key,spec in REMAINING_READS.items()},
     **{f"easyboss_native_{key}":(AccountShopCategoryPage if spec.shop_filter=="shopId" else AccountWarehouseGoods if spec.mode=="page" else Account,spec.description+"; baca saja.") for key,spec in PRODUCT_READS.items()},
     **{f"easyboss_native_{key}":(AccountWarehouseGoods if spec[2]=="page" else AccountCommissionSettings if spec[2]=="commission" else Account,spec[-1]+"; baca saja.") for key,spec in CONFIG_READS.items()},
     **{f"easyboss_native_{key}":(AccountWarehouseGoods,spec[-1]+"; 20 per halaman, baca saja.") for key,spec in EXTRA_LISTS.items()},
@@ -170,7 +177,7 @@ TOOLS = {
     "easyboss_get_reports":(AccountReports,"Ringkasan laporan profit atau settlement"),
     "easyboss_readonly_xhr_query":(Query,"Jalankan binding katalog yang persis diizinkan; tidak menerima URL, header, atau body mentah"),
 }
-ROUTES={**{f"easyboss_native_{key}":key for key in PRODUCT_READS | CONFIG_READS | EXTRA_LISTS | EXTRA_READS | WAREHOUSE_LISTS | WAREHOUSE_COUNTS},"easyboss_list_stores":"stores","easyboss_list_orders":"orders","easyboss_get_order_detail":"order_detail",
+ROUTES={**{f"easyboss_native_{key}":key for key in REMAINING_READS | PRODUCT_READS | CONFIG_READS | EXTRA_LISTS | EXTRA_READS | WAREHOUSE_LISTS | WAREHOUSE_COUNTS},"easyboss_list_stores":"stores","easyboss_list_orders":"orders","easyboss_get_order_detail":"order_detail",
         "easyboss_list_tracking":"tracking","easyboss_get_reports":"reports","easyboss_account_status":"status","easyboss_list_collect_box":"collect_box_sources","easyboss_list_collect_box_items":"collect_box_items",
         "easyboss_native_realtime_orders":"realtime_order_summary","easyboss_native_hourly_sales":"realtime_hourly_sales",
         "easyboss_native_platform_ranking":"realtime_platform_ranking",

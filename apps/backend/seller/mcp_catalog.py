@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from seller.easyboss import Denied
+from seller.remaining_reads import REMAINING_READS, EMPTY_LIVE as REMAINING_EMPTY_LIVE, remaining_payload
 from seller.product_marketing_reads import PRODUCT_READS, EMPTY_LIVE as PRODUCT_EMPTY_LIVE, product_payload
 from seller.order_system_reads import CONFIG_READS, EMPTY_LIVE as CONFIG_EMPTY_LIVE, config_payload
 from seller.warehouse_catalog_extra import LISTS as EXTRA_LISTS, READS as EXTRA_READS, ROOT as EXTRA_ROOT
@@ -46,6 +47,17 @@ class WarehouseGoods(Page):
 
 class ShopCategoryPage(WarehouseGoods):
     shop_id: str = Field(min_length=1,max_length=100)
+
+class OtherMarketplacePage(WarehouseGoods):
+    platform: Literal["daraz","akulaku","tokopediaTk","tokopedia"]
+
+class ShopGroups(Args):
+    platform: Literal["shopee","daraz","akulaku","tokopediaTk","tokopedia"]
+
+class OfflineShop(Args):
+    platform: Literal["manual","retail"]
+
+REMAINING_ARGS={"empty":Empty,"page":WarehouseGoods,"other_page":OtherMarketplacePage,"groups":ShopGroups,"offline":OfflineShop,"shop_page":ShopCategoryPage}
 
 class CommissionSettings(Args):
     platform: Literal["lazada","tiktok","tokopediaTk"]
@@ -120,6 +132,7 @@ class Binding:
     description: str
 
 CATALOG = {
+    **{key:Binding(spec.method,spec.path,REMAINING_ARGS[spec.arg_kind],spec.domain,spec.description) for key,spec in REMAINING_READS.items()},
     **{key:Binding(spec.method,spec.path,ShopCategoryPage if spec.shop_filter=="shopId" else WarehouseGoods if spec.mode=="page" else Empty,"products",spec.description) for key,spec in PRODUCT_READS.items()},
     **{key:Binding("GET",spec[0],WarehouseGoods if spec[2]=="page" else CommissionSettings if spec[2]=="commission" else Empty,"orders" if key.startswith("order_") else "system",spec[-1]) for key,spec in CONFIG_READS.items()},
     **{key:Binding(spec[0],EXTRA_ROOT+spec[1],WarehouseGoods,"purchase" if key.startswith("purchase_") else "warehouse",spec[-1]) for key,spec in EXTRA_LISTS.items()},
@@ -161,7 +174,7 @@ def metadata(key):
     b=CATALOG[key]
     return {"endpoint_id":key,"method":b.method,"host":"www.easyboss.com","path":b.path,
             "domain":b.domain,"description":b.description,"input_schema":b.args.model_json_schema(),
-            "evidence":"ui_schema_empty_live_verified_2026_12_24" if key in WAREHOUSE_LISTS or key in EXTRA_LISTS or key in CONFIG_EMPTY_LIVE or key in PRODUCT_EMPTY_LIVE or key=="warehouse_authorized_providers" or key in ("collect_box_items","warehouse_goods_single","warehouse_shelf_lookup","drafts_tiktok","drafts_lazada") else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
+            "evidence":"ui_schema_empty_live_verified_2026_12_24" if key in WAREHOUSE_LISTS or key in EXTRA_LISTS or key in CONFIG_EMPTY_LIVE or key in PRODUCT_EMPTY_LIVE or key in REMAINING_EMPTY_LIVE or key=="warehouse_authorized_providers" or key in ("collect_box_items","warehouse_goods_single","warehouse_shelf_lookup","drafts_tiktok","drafts_lazada") else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
 
 def resolve(key, arguments):
     if key not in CATALOG:
@@ -178,6 +191,8 @@ def resolve(key, arguments):
     return b,a
 
 def payload(key,a,shop_ids=()):
+    if key in REMAINING_READS:
+        return remaining_payload(key,a,shop_ids)
     if key in PRODUCT_READS:
         return product_payload(key,a,shop_ids)
     if key in CONFIG_READS:

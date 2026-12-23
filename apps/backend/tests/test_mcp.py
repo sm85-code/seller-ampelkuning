@@ -324,15 +324,17 @@ def test_tools_and_isolation(mcp_env):
     assert [a["id"] for a in data["accounts"]]==["A","B"] and all(a["write_enabled"] for a in data["accounts"])
     from seller.product_marketing_reads import PRODUCT_READS
     expected_products=set(PRODUCT_READS)|{
+        "watermark_groups","shopee_ad_campaigns","shopee_ad_counts","shopee_ad_daily","shopee_flash_sales","shopee_flash_counts","shopee_flash_extension","picture_space_quota",
         "products_shopee","products_tiktok","products_lazada","report_product_status","report_product_sales",
         "drafts_shopee","drafts_tiktok","drafts_lazada","draft_counts_shopee","draft_counts_tiktok","draft_counts_lazada",
     }
     found=call(c,token,"easyboss_catalog_search",{"query":"product","limit":50})["structuredContent"]
-    assert found["total"]==45 and {x["endpoint_id"] for x in found["matches"]}==expected_products
+    tail=call(c,token,"easyboss_catalog_search",{"query":"product","offset":50,"limit":50})["structuredContent"]
+    assert found["total"]==tail["total"]==53 and {x["endpoint_id"] for x in found["matches"]+tail["matches"]}==expected_products
     first=call(c,token,"easyboss_catalog_search",{"query":"product"})["structuredContent"]
     second=call(c,token,"easyboss_catalog_search",{"query":"product","offset":20,"limit":50})["structuredContent"]
-    assert first["total"]==second["total"]==45 and len(first["matches"])==20 and len(second["matches"])==25
-    assert first["matches"]+second["matches"]==found["matches"]
+    assert first["total"]==second["total"]==53 and len(first["matches"])==20 and len(second["matches"])==33
+    assert first["matches"]+second["matches"]==found["matches"]+tail["matches"]
     assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"stores"})["structuredContent"]["method"]=="POST"
     assert call(c,token,"easyboss_catalog_get",{"endpoint_id":"tracking"})["structuredContent"]["evidence"]=="live_verified_2026_12_23"
     for a in ("A","B"):

@@ -130,6 +130,9 @@ def page_info(total,a):
             "next_page":a.page+1 if not complete and a.page<1000 else None}
 
 def output(key,result,a,secrets, *, dashboard_detail=False):
+    from seller.remaining_reads import REMAINING_READS, remaining_output
+    if key in REMAINING_READS:
+        return remaining_output(key,result,a,secrets)
     from seller.product_marketing_reads import PRODUCT_READS, output_product
     if key in PRODUCT_READS:
         return output_product(key,result,a,secrets)
@@ -397,6 +400,9 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
         from seller.tracking import trace_details
         return trace_details(broker,cookies,TrackingDetail.model_validate(arguments))
     _, args = resolve(key, arguments)
+    from seller.remaining_reads import REMAINING_READS, verified_remaining_read
+    if key in REMAINING_READS and REMAINING_READS[key].scope:
+        return verified_remaining_read(broker,cookies,key,args,arguments)
     from seller.product_marketing_reads import PRODUCT_READS, verified_product_read
     if key in PRODUCT_READS and PRODUCT_READS[key].platform:
         return verified_product_read(broker,cookies,key,args,arguments)
