@@ -340,7 +340,7 @@ def test_tools_and_isolation(mcp_env):
             detail=call(c,token,"easyboss_get_product_detail",{"account_id":a,"platform":platform,"item_id":a})["structuredContent"]
             assert detail["found"] and detail["product"]["itemId"]==a and detail["detail_level"]=="list_projection"
         sources=call(c,token,"easyboss_list_collect_box",{"account_id":a})["structuredContent"]
-        assert sources["source_count"]==2 and not sources["item_listing_available"] and "hidden" not in str(sources)
+        assert sources["source_count"]==2 and sources["item_listing_available"] and "hidden" not in str(sources)
         result=call(c,token,"easyboss_get_reports",{"account_id":a,"date_from":"2026-12-01","date_to":"2026-12-02"})
         assert result["structuredContent"]["orderCount"]==3
         for key in ("collect_box_quota","collect_box_month","lazada_choice_count","warehouse_unauthorized_count"):

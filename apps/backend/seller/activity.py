@@ -86,7 +86,7 @@ for name, label in {
     "list_stores": "Lihat toko", "list_orders": "Lihat pesanan",
     "get_order_detail": "Lihat detail pesanan", "list_products": "Lihat produk",
     "get_product_detail": "Lihat detail produk", "product_get_detail": "Lihat detail produk",
-    "list_collect_box": "Lihat Collect Box", "get_reports": "Lihat laporan",
+    "list_collect_box": "Lihat Collect Box", "list_collect_box_items": "Daftar item Collect Box", "get_reports": "Lihat laporan",
     "readonly_xhr_query": "Baca data EasyBoss", "order_get_shipping_options": "Lihat opsi pengiriman",
     "order_get_shipping_label": "Ambil resi",
 }.items():
