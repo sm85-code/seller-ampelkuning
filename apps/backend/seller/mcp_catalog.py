@@ -36,6 +36,10 @@ class Page(Args):
     page: int = Field(1,ge=1,le=1000)
     page_size: int = Field(20,ge=1,le=50)
 
+class CollectBoxItems(Page):
+    page_size: Literal[20] = 20
+    tab: Literal["all","noClaimed","claimed","collectFail"] = "all"
+
 class Orders(Page):
     platform: Literal["","shopee","tiktok","lazada"] = ""
     tab: Literal["waitProcess","waitShip","submitPlatform","waitReceiverConfirm","finished","closed","all"] = "all"
@@ -91,6 +95,7 @@ CATALOG = {
     "products_tiktok":Binding("POST","/api/platform/tiktok/item/item/searchItemList",Products,"products","Daftar produk TikTok"),
     "products_lazada":Binding("POST","/api/platform/lazada/item/item/searchItemList",Products,"products","Daftar produk Lazada"),
     "reports":Binding("POST","/api/order/bill/getOrderTotalBillStat",Reports,"reports","Ringkasan profit atau settlement per tanggal"),
+    "collect_box_items":Binding("POST","/api/move/common_collect_box/searchDetailList",CollectBoxItems,"collect_box","Daftar item Collect Box per tab"),
     "collect_box_sources":Binding("GET","/api/move/common_collect_box/getCollectedSourceList",Empty,"collect_box","Daftar sumber koleksi; bukan daftar item"),
     "collect_box_quota":Binding("GET","/api/move/common_collect_box/getCommonCollectBoxCurrentCntAndMaxLimit",Empty,"collect_box","Jumlah produk dan kapasitas Collect Box"),
     "collect_box_month":Binding("GET","/api/move/common_collect_box/getCurrMonthCollectInfo",Empty,"collect_box","Kuota Collect Box bulan berjalan"),
@@ -102,7 +107,7 @@ def metadata(key):
     b=CATALOG[key]
     return {"endpoint_id":key,"method":b.method,"host":"www.easyboss.com","path":b.path,
             "domain":b.domain,"description":b.description,"input_schema":b.args.model_json_schema(),
-            "evidence":"live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
+            "evidence":"ui_schema_empty_live_verified_2026_12_24" if key=="collect_box_items" else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
 
 def resolve(key, arguments):
     if key not in CATALOG:
@@ -133,6 +138,8 @@ def payload(key,a,shop_ids=()):
     if key.startswith("products_"):
         return {"status":a.status,"sortType":"desc","sortField":"platformCreate","keywordType":"title",
                 "keywordContent":a.keyword,"shopId":list(shop_ids),"pageNo":a.page,"pageSize":a.page_size}
+    if key=="collect_box_items":
+        return {"pageNo":a.page,"pageSize":a.page_size,"filter":{"tabPaneName":a.tab,"sortType":"desc"}}
     if key=="reports":
         return {"platform":a.platform,"currency":"IDR","orderGmtType":a.basis,"dataDimension":"order",
                 "gmtStartFrom":a.date_from+" 01:00:00",

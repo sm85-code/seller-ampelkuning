@@ -13,7 +13,7 @@ from seller.auth import configure, db_dep, audit
 from seller.models import EasyBossAccount
 from seller.easyboss import BrokerError, Denied
 from seller.mcp_oauth import router, principal, ISSUER, SCOPE, bounded_body, error
-from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CATALOG, metadata, resolve
+from seller.mcp_catalog import Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CollectBoxItems, CATALOG, metadata, resolve
 from seller.mcp_read import run_account, list_accounts
 from seller.mcp_catalog import Platform, Tracking, TrackingDetail
 from seller.sync_engine import eligible, enqueue, status_view
@@ -40,6 +40,7 @@ class ProductCatalogSearch(AccountProducts):
 class AccountProductDetail(AccountProducts):
     item_id: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
 class AccountReports(Reports,Account): pass
+class AccountCollectBoxItems(CollectBoxItems,Account): pass
 class AccountTracking(Tracking,Account): pass
 class AccountTrackingDetail(TrackingDetail,Account): pass
 class SyncTracking(Account):
@@ -109,12 +110,13 @@ TOOLS = {
     "easyboss_search_product_catalog":(ProductCatalogSearch,"Cari nama, SKU, varian atau ID dari snapshot lengkap Seller; filter toko sebelum pagination. Periksa stale dan synced_at; detail dan aksi tulis tetap live."),
     "easyboss_list_products":(AccountProducts,"Daftar produk dari toko pada akun yang dipilih"),
     "easyboss_get_product_detail":(AccountProductDetail,"Cari ID produk persis dalam halaman hasil pencarian; hanya proyeksi field yang tersedia, bukan detail lengkap."),
-    "easyboss_list_collect_box":(Account,"Daftar sumber Collect Box (bukan item produk; kontrak POST listing belum terbukti)."),
+    "easyboss_list_collect_box":(Account,"Daftar sumber Collect Box; gunakan easyboss_list_collect_box_items untuk daftar item."),
+    "easyboss_list_collect_box_items":(AccountCollectBoxItems,"Daftar item native Collect Box, tab all/noClaimed/claimed/collectFail, 20 per halaman; baca saja."),
     "easyboss_get_reports":(AccountReports,"Ringkasan laporan profit atau settlement"),
     "easyboss_readonly_xhr_query":(Query,"Jalankan binding katalog yang persis diizinkan; tidak menerima URL, header, atau body mentah"),
 }
 ROUTES={"easyboss_list_stores":"stores","easyboss_list_orders":"orders","easyboss_get_order_detail":"order_detail",
-        "easyboss_list_tracking":"tracking","easyboss_get_reports":"reports","easyboss_account_status":"status","easyboss_list_collect_box":"collect_box_sources"}
+        "easyboss_list_tracking":"tracking","easyboss_get_reports":"reports","easyboss_account_status":"status","easyboss_list_collect_box":"collect_box_sources","easyboss_list_collect_box_items":"collect_box_items"}
 VERSIONS=("2025-11-25","2025-06-18","2025-03-26")
 
 def directory(scope):
@@ -182,7 +184,7 @@ def invoke(db,broker,user,name,arguments,scope):
             query=args.query.casefold()
             matches=[metadata(k) for k,b in CATALOG.items() if query in (k+" "+b.path+" "+b.domain+" "+b.description).casefold()]
             value={"observed":351,"runtime_bindings":len(CATALOG),"matches":matches[args.offset:args.offset+args.limit],
-                   "total":len(matches),"held_capabilities":["collect_box_item_list"]}
+                   "total":len(matches),"held_capabilities":["collect_box_item_detail","collect_box_scrape_claim","collect_box_mutations"]}
         elif name=="easyboss_catalog_get":
             if args.endpoint_id not in CATALOG:
                 raise Denied("Endpoint tidak diizinkan")

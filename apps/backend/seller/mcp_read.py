@@ -20,6 +20,8 @@ PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status",
                 "itemNum","sellCnt","ratingStar","isPreSell","saleAttrNames","packageDimensionUnit","gmtPlatformCreate","gmtPlatformModified")
 SKU_FIELDS=("itemSkuId","platformSkuId","skuSubName","outerSkuId","salePrice","originalPrice","stock","picUrl",
             "saleAttrValues","reservedStock","status","packageLength","packageWidth","packageHeight","packageWeight")
+COLLECT_ITEM_FIELDS=("commonCollectBoxDetailId","title","sourceItemId","source","price","minSkuPrice","maxSkuPrice",
+                     "salePrice","minSkuSalePrice","maxSkuSalePrice","currency","stock","status","gmtCreate")
 SOURCE_FIELDS=("source","sourceName","platform","site","name")
 ORDER_FIELDS=("opOrderPackageId","shopId","appPackageOperateStatus","gmtLastDelivery","shopName","platformShopName",
               "platformPackageId","appPackageNo","platformPackageNo","logisticsNo","logisticsCompany","logisticsMethod",
@@ -171,10 +173,24 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
             raise BrokerError("Skema produk berubah")
         total=safe_value(result.get("total"),secrets)
         return {"products":products,"total":total,**page_info(total,a)}
+    if key=="collect_box_items":
+        items=[]
+        seen=set()
+        for row in rows(result,"detailList"):
+            item=string_ids(project(row,COLLECT_ITEM_FIELDS,secrets),("commonCollectBoxDetailId","sourceItemId"))
+            identifier=item.get("commonCollectBoxDetailId")
+            if not isinstance(identifier,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",identifier) or identifier in seen:
+                raise BrokerError("Identitas item Collect Box tidak valid")
+            seen.add(identifier)
+            items.append(item)
+        total=result.get("total")
+        if type(total) is not int or total<0 or len(items)!=min(a.page_size,max(0,total-(a.page-1)*a.page_size)):
+            raise BrokerError("Pagination Collect Box tidak konsisten")
+        return {"items":items,"total":total,"tab":a.tab,**page_info(total,a)}
     if key=="collect_box_sources":
         values=rows(result,"collectedSourceList")
         return {"sources":[project(v,SOURCE_FIELDS,secrets) if isinstance(v,dict) else safe_value(v,secrets) for v in values],
-                "source_count":len(values),"item_listing_available":False}
+                "source_count":len(values),"item_listing_available":True}
     fields=REPORT_FIELDS if key=="reports" else QUOTA_FIELDS[key]
     result=project(result,fields,secrets)
     if not result:

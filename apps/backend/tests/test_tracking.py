@@ -131,9 +131,10 @@ def test_capability_inventory_is_super_admin_only(mcp_env):
     result=call(env.client,access,"easyboss_capability_inventory",{})["structuredContent"]
     assert sum(x["pages"] for x in result["domains"])==result["page_dispositions"]==133
     assert result["observed_xhr"]==351 and not result["erp_integration"] and not result["auto_cancel"]
-    assert result["runtime_read_bindings"]==14
+    assert result["runtime_read_bindings"]==15
     from seller.mcp_catalog import metadata,CATALOG
-    assert all(metadata(k)["evidence"].startswith("live_verified_") for k in CATALOG)
+    assert all(metadata(k)["evidence"].startswith("live_verified_") for k in CATALOG if k!="collect_box_items")
+    assert metadata("collect_box_items")["evidence"]=="ui_schema_empty_live_verified_2026_12_24"
     assert all(x["held"] for x in result["domains"])
     with DB(env.db) as d:
         assert invoke(d,env.broker,d.get(User,"staff"),"easyboss_capability_inventory",{},SCOPE)["isError"]
