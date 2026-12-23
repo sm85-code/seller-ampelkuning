@@ -522,6 +522,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_list_warehouse_goods","easyboss_native_warehouse_goods_counts",
         "easyboss_native_product_report","easyboss_native_sales_distribution","easyboss_native_product_sales","easyboss_native_store_report",
         "easyboss_native_list_drafts","easyboss_native_draft_counts",
+        "easyboss_native_add_packaging","easyboss_native_edit_packaging","easyboss_native_set_packaging_stock","easyboss_native_delete_packaging",
         "easyboss_native_collect_item_detail","easyboss_native_delete_collect_item","easyboss_native_claim_collect_item",
         "easyboss_sync_orders","easyboss_sync_products","easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking","easyboss_search_product_catalog",
         "easyboss_sync_stores","easyboss_sync_tracking","easyboss_capability_inventory",

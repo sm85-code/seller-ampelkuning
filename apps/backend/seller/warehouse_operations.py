@@ -27,7 +27,7 @@ LISTS = {
         {"batchNoListRp":"ss","goodsSkuOuterIdListRp":"ss","isDisplayNoStockNum":0,"warehouseShelfCellCodeListRp":"ss","gmtField":"gmtCreate"},
         ("goodsSkuWarehouseBatchStorageId","warehouseShelfCellCode","warehouseName","purchasePrice","stockNum","availableStockNum","lockedStockNum","faultyStockNum","averageStockAge","batchNo","gmtFirstInStorage","gmtModified"),"goodsSkuWarehouseBatchStorageId"),
     "warehouse_packaging": ("GET", "/api/warehouse/packaging/searchPackagingList", "packagingList",
-        {"packagingCodesRp":"ss"},("packagingId","packagingCode","name","price","length","width","height","weight","availableStockNum"),"packagingId"),
+        {"packagingCodesRp":"ss"},("packagingId","packagingCode","name","price","length","width","height","weight","availableStockNum","remark"),"packagingId"),
     "warehouse_returns": ("GET", "/api/order/warehouse_return_order/searchWarehouseReturnOrderList", "list",
         {},("warehouseReturnOrderId","returnSn","appPackageNo","status","statusText"),"warehouseReturnOrderId"),
 }
