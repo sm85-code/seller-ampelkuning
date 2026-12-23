@@ -18,6 +18,7 @@ from seller import collect_box_actions as collect
 from seller import packaging_actions as packaging
 from seller import warehouse_details as warehouse
 from seller import warehouse_transaction_actions as transactions
+from seller.warehouse_catalog_extra import slot_query
 import json
 
 ORDER_SYNC = "/api/order/purchase/rsyncOpOrderByRange"
@@ -115,6 +116,13 @@ class NativeWarehouseTransactionDetail(NativeWarehouseRecord):
 class NativeWarehouseExecute(NativeWarehouseAction):
     note: str = Field("",max_length=200)
 
+class NativeWarehouseSlotAccount(NativeAccount):
+    warehouse_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+
+class NativeWarehouseSlots(NativeWarehouseSlotAccount):
+    page: int = Field(1,ge=1,le=1000)
+    page_size: Literal[20] = 20
+
 ACTIONS = {
     "easyboss_native_delete_transfer": ("transfer_delete",NativeWarehouseAction),
     "easyboss_native_transfer_stock_out": ("transfer_out",NativeWarehouseAction),
@@ -137,6 +145,8 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    "easyboss_native_warehouse_slots": NativeWarehouseSlots,
+    "easyboss_native_warehouse_slot_counts": NativeWarehouseSlotAccount,
     "easyboss_native_warehouse_transaction_detail": NativeWarehouseTransactionDetail,
     "easyboss_native_packaging_log": NativeWarehouseLog,
     "easyboss_native_batch_log": NativeWarehouseLog,
@@ -175,6 +185,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name in ("easyboss_native_warehouse_slots","easyboss_native_warehouse_slot_counts"):
+        return slot_query(broker,cookies,args,counts=name.endswith("_counts"))
     if name=="easyboss_native_warehouse_transaction_detail":
         return transactions.detail(broker,cookies,args)
     if name in warehouse.DETAILS:

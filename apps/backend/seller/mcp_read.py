@@ -130,6 +130,9 @@ def page_info(total,a):
             "next_page":a.page+1 if not complete and a.page<1000 else None}
 
 def output(key,result,a,secrets, *, dashboard_detail=False):
+    from seller.warehouse_catalog_extra import LISTS as EXTRA_LISTS, READS as EXTRA_READS, output_extra
+    if key in EXTRA_LISTS or key in EXTRA_READS:
+        return output_extra(key,result,a,secrets)
     from seller.warehouse_operations import LISTS, COUNTS, project_operations
     if key in LISTS or key in COUNTS:
         return project_operations(key,result,a,secrets)

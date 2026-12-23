@@ -509,9 +509,11 @@ def test_stage3_mcp_product_channel(product_mock):
 
 
 def test_stage3_exact_mcp_directory():
+    from seller.warehouse_catalog_extra import LISTS as EXTRA_LISTS, READS as EXTRA_READS
     from seller.warehouse_operations import LISTS,COUNTS
     assert {t["name"] for t in directory(SCOPE)} == {
-        *(f"easyboss_native_{key}" for key in LISTS | COUNTS),
+        *(f"easyboss_native_{key}" for key in EXTRA_LISTS | EXTRA_READS | LISTS | COUNTS),
+        "easyboss_native_warehouse_slots","easyboss_native_warehouse_slot_counts",
         "easyboss_product_get_detail","easyboss_product_update_price_stock","easyboss_product_update_title","easyboss_product_update_attribute",
         "easyboss_order_get_shipping_options","easyboss_order_arrange_shipment","easyboss_order_get_shipping_label",
         "easyboss_list_accounts","easyboss_account_status","easyboss_catalog_search","easyboss_catalog_get",
@@ -531,7 +533,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_sync_orders","easyboss_native_sync_products","easyboss_native_retry_tracking","easyboss_native_reactivate_tracking","easyboss_native_order_sync_status","easyboss_native_product_sync_status",
     }
     legacy={t["name"] for t in directory(LEGACY_SCOPE)}
-    assert len(legacy) == 53
+    assert len(legacy) == 74
     assert {"easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking"}.issubset(legacy)
     assert not {"easyboss_sync_orders","easyboss_sync_products","easyboss_sync_stores","easyboss_sync_tracking"}.intersection(legacy)
 
