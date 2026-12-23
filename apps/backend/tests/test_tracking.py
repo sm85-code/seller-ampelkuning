@@ -89,11 +89,14 @@ def test_mcp_sync_tools(mcp_env):
     access=auth["access_token"]
     for name,args,count in (("easyboss_sync_orders",{"account_id":"A","platform":"shopee"},2),
                             ("easyboss_sync_products",{"account_id":"A","platform":"tiktok"},2),
-                            ("easyboss_sync_products",{"account_id":"A","platform":"lazada","status":"onsale"},1)):
+                            ("easyboss_sync_products",{"account_id":"A","platform":"lazada","status":"onsale"},1),
+                            ("easyboss_sync_stores",{"account_id":"A","platform":"shopee"},1),
+                            ("easyboss_sync_tracking",{"account_id":"A"},2),
+                            ("easyboss_sync_tracking",{"account_id":"A","status":"pause"},1)):
         result=call(env.client,access,name,args)["structuredContent"]
         assert len(result["datasets"])==count and not result["marketplace_modified"]
     status=call(env.client,access,"easyboss_sync_status",{"account_id":"A"})["structuredContent"]
-    assert len(status["datasets"])==5
+    assert len(status["datasets"])==8
     assert call(env.client,access,"easyboss_sync_orders",{"account_id":"missing"})["isError"]
     assert not any(x["name"]=="easyboss_sync_orders" for x in directory(LEGACY_SCOPE))
     with DB(env.db) as d:
@@ -119,3 +122,18 @@ def test_tracking_multiple_verified_packages(monkeypatch):
     monkeypatch.setattr(tracking,"request_json",detail_read)
     v=tracking.trace_details(None,[],TrackingDetail(order_number="O",store_id="S"))["tracking"]
     assert len(v)==2 and v[0]["events"][0]["description"]=="B" and not v[1]["timeline_available"]
+
+
+def test_capability_inventory_is_super_admin_only(mcp_env):
+    env=mcp_env
+    _,auth=login(env.client)
+    access=auth["access_token"]
+    result=call(env.client,access,"easyboss_capability_inventory",{})["structuredContent"]
+    assert sum(x["pages"] for x in result["domains"])==result["page_dispositions"]==133
+    assert result["observed_xhr"]==351 and not result["erp_integration"] and not result["auto_cancel"]
+    assert result["runtime_read_bindings"]==14
+    from seller.mcp_catalog import metadata,CATALOG
+    assert all(metadata(k)["evidence"].startswith("live_verified_") for k in CATALOG)
+    assert all(x["held"] for x in result["domains"])
+    with DB(env.db) as d:
+        assert invoke(d,env.broker,d.get(User,"staff"),"easyboss_capability_inventory",{},SCOPE)["isError"]

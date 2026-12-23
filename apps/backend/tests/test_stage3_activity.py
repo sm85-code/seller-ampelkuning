@@ -91,3 +91,30 @@ def test_overview(dashboard,monkeypatch):
     result=get(a,"overview").json()
     assert result["account"]["connection"]=="bermasalah"
     assert result["totals"]["orders_to_process"] is None
+
+
+def test_history_does_not_leak_cross_account_or_revoked_store(dashboard):
+    from seller.models import User
+    env,session=dashboard
+    with DB(env.db) as d:
+        d.get(User,"staff").staff_owner_id="admin"
+        d.add(StaffScope(user_id="staff",account_id="B",store_ids=["B"],menus={"orders":["read"]}))
+        audit(d,"staff","order_arrange","started",account="A",store_id="A",target_id="OWN")
+        audit(d,"staff","order_arrange","started",account="A",store_id="X",target_id="REVOKED")
+        audit(d,"staff","order_arrange","started",account="B",store_id="B",target_id="FOREIGN")
+        audit(d,"staff","staff_change_password")
+        d.commit()
+    a,b,st,sa=map(session,("admin","other","staff","super"))
+    path="/api/activity"
+    def targets(c):return {x["target_id"] for x in c.get(path).json()["items"]}
+    assert targets(a)=={"OWN","REVOKED",None}
+    assert targets(b)=={"FOREIGN"}
+    assert targets(st)=={"OWN","FOREIGN",None}
+    assert targets(sa)=={"OWN","REVOKED","FOREIGN",None}
+    assert all(x["id"]!="B" for x in a.get(path).json()["accounts"])
+    with DB(env.db) as d:
+        d.delete(d.get(StaffScope,("staff","B")));d.commit()
+    assert targets(st)=={"OWN",None}
+    with DB(env.db) as d:
+        d.get(User,"admin").module_overrides={"activity":False};d.commit()
+    assert st.get(path).status_code==403
