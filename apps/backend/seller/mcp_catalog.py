@@ -64,6 +64,9 @@ class Products(Page):
     status: Literal["onsale","offline"] = "onsale"
     keyword: str = Field("",max_length=100)
 
+class RealTimeDay(Args):
+    day: Literal["today","yesterday"] = "today"
+
 class Reports(Args):
     platform: Platform = "shopee"
     date_from: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -94,6 +97,9 @@ CATALOG = {
     "products_shopee":Binding("POST","/api/platform/shopee/item/item/searchItemList",Products,"products","Daftar produk Shopee"),
     "products_tiktok":Binding("POST","/api/platform/tiktok/item/item/searchItemList",Products,"products","Daftar produk TikTok"),
     "products_lazada":Binding("POST","/api/platform/lazada/item/item/searchItemList",Products,"products","Daftar produk Lazada"),
+    "realtime_order_summary":Binding("GET","/api/stat/order/getTodayOrderData",RealTimeDay,"reports","Ringkasan transaksi native hari ini atau kemarin"),
+    "realtime_hourly_sales":Binding("GET","/api/stat/order/getGoodsSkuSaleData",Empty,"reports","Tren penjualan per jam hari ini"),
+    "realtime_platform_ranking":Binding("GET","/api/stat/order/getTopFiveOrderAmountPlatformDataList",Empty,"reports","Peringkat penjualan platform dan tren harian"),
     "reports":Binding("POST","/api/order/bill/getOrderTotalBillStat",Reports,"reports","Ringkasan profit atau settlement per tanggal"),
     "collect_box_items":Binding("POST","/api/move/common_collect_box/searchDetailList",CollectBoxItems,"collect_box","Daftar item Collect Box per tab"),
     "collect_box_sources":Binding("GET","/api/move/common_collect_box/getCollectedSourceList",Empty,"collect_box","Daftar sumber koleksi; bukan daftar item"),
@@ -140,6 +146,12 @@ def payload(key,a,shop_ids=()):
                 "keywordContent":a.keyword,"shopId":list(shop_ids),"pageNo":a.page,"pageSize":a.page_size}
     if key=="collect_box_items":
         return {"pageNo":a.page,"pageSize":a.page_size,"filter":{"tabPaneName":a.tab,"sortType":"desc"}}
+    if key=="realtime_order_summary":
+        return {"statDay":a.day,"isExcludeMarketingOrder":"0"}
+    if key=="realtime_hourly_sales":
+        return {"statDay":"today","isExcludeMarketingOrder":"0"}
+    if key=="realtime_platform_ranking":
+        return {"dateType":"day","isExcludeMarketingOrder":"0"}
     if key=="reports":
         return {"platform":a.platform,"currency":"IDR","orderGmtType":a.basis,"dataDimension":"order",
                 "gmtStartFrom":a.date_from+" 01:00:00",
