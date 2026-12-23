@@ -1,5 +1,7 @@
 """Exact UI report form replay, scoped to verified marketplace stores."""
 import httpx
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import pytest
 from urllib.parse import parse_qs
 from seller.mcp_catalog import CATALOG,DETAIL_REPORT_KEYS
@@ -8,7 +10,7 @@ from test_foundation import db
 
 PATHS={CATALOG[k].path:k for k in DETAIL_REPORT_KEYS}
 TOOLS=("easyboss_native_product_report","easyboss_native_sales_distribution","easyboss_native_product_sales","easyboss_native_store_report")
-ARGS={"account_id":"A","date_from":"2026-12-16","date_to":"2026-12-22"}
+ARGS={"account_id":"A"}
 
 def test_detailed_reports(mcp_env,monkeypatch):
     env=mcp_env
@@ -24,7 +26,8 @@ def test_detailed_reports(mcp_env,monkeypatch):
         account=req.headers["cookie"][-1]
         assert req.method=="POST" and req.url.host=="www.easyboss.com"
         form=parse_qs(req.content.decode(),keep_blank_values=True)
-        expected={"filterDays":["7"],"gmtDateFrom":["2026-12-16"],"gmtDateTo":["2026-12-22"],"shopFilterType":["shopId"],"shopIds[0]":[account]}
+        end=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
+        expected={"filterDays":["7"],"gmtDateFrom":[(end-timedelta(days=6)).isoformat()],"gmtDateTo":[end.isoformat()],"shopFilterType":["shopId"],"shopIds[0]":[account]}
         if key=="report_product_status":
             assert form=={**expected,"dateType":["day"]}
             row={"dt":1,"itemCount":2,"private":"hidden"}
@@ -44,7 +47,7 @@ def test_detailed_reports(mcp_env,monkeypatch):
     for account in ("A","B"):
         for tool in TOOLS:
             result=call(env.client,access,tool,{**ARGS,"account_id":account})["structuredContent"]
-            assert result["scope"]=="verified_marketplace_stores" and result["store_count"]==1 and "hidden" not in str(result)
+            assert result["scope"]=="verified_marketplace_stores" and result["period"]=="native_last_7_days" and result["store_count"]==1 and "hidden" not in str(result)
         assert call(env.client,access,TOOLS[2],{**ARGS,"account_id":account,"platform":"shopee"})["structuredContent"]["products"][0]["platformItemId"]=="9007199254740993"
     for args in ({"date_to":"2026-12-23"},{"shop_ids":["other"]},{"platform":"manual"}):
         assert call(env.client,access,TOOLS[0],{**ARGS,**args})["isError"]

@@ -377,7 +377,7 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
         data=xhr(broker,cookies,key,arguments,sorted(ids))
         if key in ("report_product_sales","report_store_sales") and any(x.get("shopId") not in ids for x in data["products" if key=="report_product_sales" else "stores"]):
             raise BrokerError("Identitas toko laporan tidak sesuai")
-        return {**data,"scope":"verified_marketplace_stores","store_count":len(ids),"date_from":args.date_from,"date_to":args.date_to,"platform":args.platform}
+        return {**data,"scope":"verified_marketplace_stores","store_count":len(ids),"period":"native_last_7_days","platform":args.platform}
     if key.startswith("products_"):
         shop_data = xhr(broker, cookies, "stores", {"platform": args.platform})
         if not shop_data["complete"] or any(row.get("shopId") is None for row in shop_data["stores"]):

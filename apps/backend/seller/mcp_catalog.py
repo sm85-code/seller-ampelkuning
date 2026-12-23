@@ -6,7 +6,8 @@ _shops, eb_pesanan_list/detail, eb_produk_list, _bill.
 All other observed endpoints are held until typed replay evidence exists.
 """
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from seller.easyboss import Denied
@@ -69,16 +70,6 @@ class Products(Page):
 
 class DetailedReport(Args):
     platform: Literal["all","shopee","tiktok","lazada"] = "all"
-    date_from: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
-    date_to: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
-
-    @model_validator(mode="after")
-    def check_range(self):
-        start,end=date.fromisoformat(self.date_from),date.fromisoformat(self.date_to)
-        if (end-start).days!=6:
-            raise ValueError("Kontrak terverifikasi: tujuh hari kalender")
-        return self
-
 class DetailedProductSales(DetailedReport):
     page: int = Field(1,ge=1,le=1000)
     page_size: Literal[20] = 20
@@ -186,7 +177,8 @@ def payload(key,a,shop_ids=()):
     if key=="realtime_platform_ranking":
         return {"dateType":"day","isExcludeMarketingOrder":"0"}
     if key in DETAIL_REPORT_KEYS:
-        common={"filterDays":"7","gmtDateFrom":a.date_from,"gmtDateTo":a.date_to,"shopFilterType":"shopId","shopIds":list(shop_ids)}
+        end=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
+        common={"filterDays":"7","gmtDateFrom":(end-timedelta(days=6)).isoformat(),"gmtDateTo":end.isoformat(),"shopFilterType":"shopId","shopIds":list(shop_ids)}
         if key=="report_product_status":
             return {**common,"dateType":"day"}
         if key in ("report_sales_distribution","report_product_sales"):
