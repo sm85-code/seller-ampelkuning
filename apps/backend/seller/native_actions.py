@@ -21,6 +21,7 @@ ORDER_STATUS = "/api/order/purchase/getRsyncOpOrderResult"
 PRODUCT_SYNC = "/api/item/item/rsyncFullItem"
 PRODUCT_STATUS = "/api/item/item/getShopFullItemRsycingInfoMap"
 TRACKING_REQUERY = "/api/order/logistics_trace/rsyncLogisticsTrace"
+TRACKING_REACTIVATE = "/api/order/logistics_trace/batchActiveTrace"
 ID_PATTERN = r"^[A-Za-z0-9_-]+$"
 
 
@@ -70,6 +71,7 @@ ACTIONS = {
     "easyboss_native_sync_orders": ("orders",NativeOrderSync),
     "easyboss_native_sync_products": ("products",NativeProductSync),
     "easyboss_native_retry_tracking": ("tracking",NativeTrackingRetry),
+    "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
     "easyboss_native_collect_item_detail": NativeCollectTarget,
@@ -140,11 +142,12 @@ def plan(broker,cookies,action,args):
         if current["state"]["isExistsRsyncQueue"]:
             raise Denied("Sinkronisasi produk native sedang berlangsung")
         return PRODUCT_SYNC,{"shopIds":[args.store_id]}
-    data=xhr(broker,cookies,"tracking",{"status":"normal","order_number":args.order_number,"page":1,"page_size":50})
+    status_name="pause" if action=="tracking_reactivate" else "normal"
+    data=xhr(broker,cookies,"tracking",{"status":status_name,"order_number":args.order_number,"page":1,"page_size":50})
     matches=[r for r in data["tracking"] if r["shopId"]==args.store_id and r["opOrderPackageLogisticsTraceId"]==args.trace_id]
     if not data["complete"] or len(matches)!=1:
-        raise Denied("Pelacakan normal tidak ditemukan atau ambigu")
-    return TRACKING_REQUERY,{"opOrderPackageLogisticsTraceIds":[args.trace_id]}
+        raise Denied("Pelacakan pada status yang diminta tidak ditemukan atau ambigu")
+    return (TRACKING_REACTIVATE if action=="tracking_reactivate" else TRACKING_REQUERY),{"opOrderPackageLogisticsTraceIds":[args.trace_id]}
 
 
 def execute_native(db,broker,user,name,args):

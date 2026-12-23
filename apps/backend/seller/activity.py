@@ -36,6 +36,7 @@ OPERATIONS = {
     "easyboss_native_claim_collect_item": ("Klaim item Collect Box", "tulis"),
     "easyboss_native_sync_orders": ("Sinkron pesanan asli EasyBoss", "tulis"),
     "easyboss_native_sync_products": ("Sinkron produk asli EasyBoss", "tulis"),
+    "easyboss_native_reactivate_tracking": ("Aktifkan ulang pelacakan EasyBoss", "tulis"),
     "easyboss_native_retry_tracking": ("Mencari ulang pelacakan EasyBoss", "tulis"),
     "easyboss_native_order_sync_status": ("Status sinkron pesanan EasyBoss", "baca"),
     "easyboss_native_product_sync_status": ("Status sinkron produk EasyBoss", "baca"),

@@ -23,7 +23,8 @@ def native_env(mcp_env,monkeypatch):
     def xhr(b,c,key,args):
         if key=="stores":
             return {"stores":[{"shopId":"S","status":state["store_status"]}],"complete":state["complete"]}
-        assert key=="tracking" and args["status"]=="normal" and args["order_number"]=="ORDER"
+        assert key=="tracking" and args["status"] in ("normal","pause") and args["order_number"]=="ORDER"
+        state["last_tracking_status"]=args["status"]
         return {"tracking":[{"shopId":"S","opOrderPackageLogisticsTraceId":"T"}] if state["trace"] else [],"complete":state["complete"]}
     def request(b,c,method,path,data):
         assert method=="POST"
@@ -40,13 +41,14 @@ def native_env(mcp_env,monkeypatch):
 
 
 def writes(seen):
-    return [(p,d) for p,d in seen if p in (native.ORDER_SYNC,native.PRODUCT_SYNC,native.TRACKING_REQUERY)]
+    return [(p,d) for p,d in seen if p in (native.ORDER_SYNC,native.PRODUCT_SYNC,native.TRACKING_REQUERY,native.TRACKING_REACTIVATE)]
 
 
 @pytest.mark.parametrize("name,args,path",[
     ("easyboss_native_sync_orders",{"days":7},native.ORDER_SYNC),
     ("easyboss_native_sync_products",{"platform":"shopee","store_id":"S"},native.PRODUCT_SYNC),
-    ("easyboss_native_retry_tracking",{"order_number":"ORDER","store_id":"S","trace_id":"T"},native.TRACKING_REQUERY)])
+    ("easyboss_native_retry_tracking",{"order_number":"ORDER","store_id":"S","trace_id":"T"},native.TRACKING_REQUERY),
+    ("easyboss_native_reactivate_tracking",{"order_number":"ORDER","store_id":"S","trace_id":"T"},native.TRACKING_REACTIVATE)])
 def test_native_dispatch_confirm_and_no_replay(native_env,name,args,path):
     env,state,seen,token=native_env
     args={"account_id":"A",**args}
@@ -73,6 +75,7 @@ def test_native_dispatch_confirm_and_no_replay(native_env,name,args,path):
         assert data=={"shopIds":["S"]}
     else:
         assert data=={"opOrderPackageLogisticsTraceIds":["T"]}
+        assert state["last_tracking_status"]==("pause" if path==native.TRACKING_REACTIVATE else "normal")
     assert call(env.client,token,name,confirmed)["isError"]
     assert len(writes(seen))==1
     with DB(env.db) as d:
