@@ -51,7 +51,7 @@ def test_native_remaining_reads(mcp_env,monkeypatch):
     access=auth["access_token"]
     original=env.broker._transport
     seen=[]
-    state={"shops":"normal","wrong_shop":False}
+    state={"shops":"normal","wrong_shop":False,"missing_row_shop":False}
     def handler(req):
         account=req.headers["cookie"][-1]
         params=parse_qs(req.url.query.decode() if req.method=="GET" else req.content.decode(),keep_blank_values=True)
@@ -72,6 +72,8 @@ def test_native_remaining_reads(mcp_env,monkeypatch):
         data=fixture(key,account,page)
         if state["wrong_shop"]:
             data[spec.group][0]["shopId"]="FOREIGN"
+        if state["missing_row_shop"]:
+            data[spec.group][0].pop("shopId")
         seen.append((account,key))
         return httpx.Response(200,json={"result":"success",**data})
     monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
@@ -96,6 +98,35 @@ def test_native_remaining_reads(mcp_env,monkeypatch):
     state["shops"]="normal"
     state["wrong_shop"]=True
     assert call(env.client,access,name,args)["isError"]
+    state["wrong_shop"]=False
+    state["missing_row_shop"]=True
+    for key in ("shopee_ad_campaigns","shopee_flash_sales","tiktok_sku_mapping"):
+        assert call(env.client,access,"easyboss_native_"+key,{"account_id":"A",**arguments(key)})["isError"]
+
+def test_consolidated_observed_forms():
+    cases=(
+        ("watermark_groups","POST","/api/watermark/watermark/getWatermarkGroupList",{},{}),
+        ("shopee_ad_campaigns","POST","/api/platform/shopee/ads/ads/searchProductCampaignList",{"page":2},{"campaignStatus":"","pageNo":"2","pageSize":"20","shopIds[0]":"A","shopIds[1]":"B"}),
+        ("shopee_ad_counts","POST","/api/platform/shopee/ads/ads/getProductCampaignStatusCntMap",{},{"campaignStatus":"","shopIds[0]":"A","shopIds[1]":"B"}),
+        ("shopee_flash_counts","POST","/api/platform/shopee/marketing/flash_sale/state_run_status",{},{"keywordType":"title","keywordContentRp":"ss","shopIds[0]":"A","shopIds[1]":"B"}),
+        ("shopee_flash_extension","GET","/api/platform/shopee/marketing/flash_sale/get_auto_extension",{},{}),
+        ("shopee_flash_sales","POST","/api/platform/shopee/marketing/flash_sale/search",{"page":2},{"pageNo":"2","pageSize":"20","filter[shopIds][0]":"A","filter[shopIds][1]":"B","filter[runStatus]":"","filter[keywordType]":"title","filter[keywordContentRp]":"ss"}),
+    )
+    for key,method,path,params,expected in cases:
+        spec=REMAINING_READS[key]
+        assert (spec.method,spec.path)==(method,path)
+        args=REMAINING_ARGS[spec.arg_kind].model_validate(params)
+        assert form_fields(remaining_payload(key,args,["A","B"]) or {})==expected
+    for platform in ("daraz","akulaku","tokopediaTk","tokopedia"):
+        key="other_marketplace_stores"
+        spec=REMAINING_READS[key]
+        args=REMAINING_ARGS[spec.arg_kind].model_validate({"platform":platform,"page":2})
+        assert form_fields(remaining_payload(key,args))=={"platform":platform,"site":"","keyword":"","isCnsc":"","onlyReauthorization":"0","isAuthInvalid":"","pageNo":"2","pageSize":"20"}
+    for platform in ("shopee","daraz","akulaku","tokopediaTk","tokopedia"):
+        key="marketplace_shop_groups"
+        spec=REMAINING_READS[key]
+        args=REMAINING_ARGS[spec.arg_kind].model_validate({"platform":platform})
+        assert remaining_payload(key,args)=={"platform":platform}
 
 @pytest.mark.parametrize("key",list(REMAINING_READS))
 def test_remaining_shapes(key):

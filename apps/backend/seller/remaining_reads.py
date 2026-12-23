@@ -184,6 +184,6 @@ def verified_remaining_read(broker,cookies,key,args,arguments):
             raise Denied("Toko tidak terverifikasi pada akun ini")
         ids={args.shop_id}
     data=xhr(broker,cookies,key,arguments,sorted(ids))
-    if any("shopId" in r and r["shopId"] not in ids for r in data.get("rows",[])):
+    if "shopId" in spec.fields and any(r.get("shopId") not in ids for r in data.get("rows",[])):
         raise BrokerError("Identitas toko tidak sesuai")
     return data

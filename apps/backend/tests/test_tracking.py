@@ -132,6 +132,7 @@ def test_capability_inventory_is_super_admin_only(mcp_env):
     assert sum(x["pages"] for x in result["domains"])==result["page_dispositions"]==133
     assert result["observed_xhr"]==351 and not result["erp_integration"] and not result["auto_cancel"]
     assert result["runtime_read_bindings"]==140
+    assert (result["held_pages"],result["partial_pages"],result["package_unavailable_pages"])==(26,104,3)
     assert result["held_pages"]+result["partial_pages"]+result["package_unavailable_pages"]==133
     from seller.mcp_catalog import metadata,CATALOG
     from seller.warehouse_operations import LISTS
