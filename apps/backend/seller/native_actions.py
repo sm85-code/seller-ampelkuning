@@ -15,6 +15,7 @@ from seller.mcp_read import request_json, xhr, project
 from seller.models import EasyBossAccount, NativeDispatch, Session, User
 from seller.store_operations import require_tiktok_active
 from seller import collect_box_actions as collect
+from seller import packaging_actions as packaging
 
 ORDER_SYNC = "/api/order/purchase/rsyncOpOrderByRange"
 ORDER_STATUS = "/api/order/purchase/getRsyncOpOrderResult"
@@ -65,7 +66,34 @@ class NativeCollectDelete(NativeCollectTarget,NativeConfirmation):
 class NativeCollectClaim(NativeCollectTarget,NativeStore,NativeConfirmation):
     pass
 
+class NativePackagingFields(NativeConfirmation):
+    name: str = Field(min_length=1,max_length=100,pattern=r"^\S(?:.*\S)?$")
+    price: int = Field(ge=0,le=1000000000)
+    length_cm: int = Field(ge=0,le=100000)
+    width_cm: int = Field(ge=0,le=100000)
+    height_cm: int = Field(ge=0,le=100000)
+    weight_g: int = Field(ge=0,le=1000000000)
+    remark: str = Field("",max_length=200)
+
+class NativePackagingTarget(NativeConfirmation):
+    packaging_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    page: int = Field(1,ge=1,le=1000)
+
+class NativePackagingEdit(NativePackagingFields,NativePackagingTarget):
+    pass
+
+class NativePackagingStock(NativePackagingTarget):
+    stock: int = Field(ge=0,le=1000000000)
+    remark: str = Field("",max_length=200)
+
+class NativePackagingDelete(NativePackagingTarget):
+    acknowledge_product_reference_removal: bool = False
+
 ACTIONS = {
+    "easyboss_native_add_packaging": ("packaging_add",NativePackagingFields),
+    "easyboss_native_edit_packaging": ("packaging_edit",NativePackagingEdit),
+    "easyboss_native_set_packaging_stock": ("packaging_stock",NativePackagingStock),
+    "easyboss_native_delete_packaging": ("packaging_delete",NativePackagingDelete),
     "easyboss_native_delete_collect_item": ("collect_delete",NativeCollectDelete),
     "easyboss_native_claim_collect_item": ("collect_claim",NativeCollectClaim),
     "easyboss_native_sync_orders": ("orders",NativeOrderSync),
@@ -168,6 +196,8 @@ def execute_native(db,broker,user,name,args):
         target=None
         if action in ("collect_delete","collect_claim"):
             path,fields,target=collect.plan(broker,cookies,action,args,store_check)
+        elif action in packaging.PATHS:
+            path,fields,target=packaging.plan(broker,cookies,action,args)
         else:
             path,fields=plan(broker,cookies,action,args)
         parameters=args.model_dump(exclude={"dry_run","confirm","intent_token"})
@@ -183,7 +213,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"single_packaging_material" if action in packaging.PATHS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
@@ -193,7 +223,7 @@ def execute_native(db,broker,user,name,args):
             raise Denied("Konfirmasi kedaluwarsa atau parameter berubah")
         key=sha256(args.intent_token.encode()).hexdigest()
         db.add(NativeDispatch(token_hash=key,account_id=args.account_id,actor_id=actor_id,action=action,status="reserved"))
-        audit(db,actor_id,name,"started",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",getattr(args,"detail_id",None)),detail=parameters)
+        audit(db,actor_id,name,"started",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",getattr(args,"detail_id",getattr(args,"packaging_id",None))),detail=parameters)
         try:
             db.commit()
         except IntegrityError:
@@ -213,5 +243,5 @@ def execute_native(db,broker,user,name,args):
                     "parameters":parameters,"upstream_dispatched":True}
         finally:
             db.get(NativeDispatch,key).status=result_status
-            audit(db,actor_id,name,"ok" if result_status=="accepted" else "unknown" if result_status=="unknown" else "denied",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",getattr(args,"detail_id",None)),detail={"dispatch_status":result_status})
+            audit(db,actor_id,name,"ok" if result_status=="accepted" else "unknown" if result_status=="unknown" else "denied",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",getattr(args,"detail_id",getattr(args,"packaging_id",None))),detail={"dispatch_status":result_status})
             db.commit()

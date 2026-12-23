@@ -87,6 +87,10 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_add_packaging": (NATIVE_ACTIONS["easyboss_native_add_packaging"][1],"Tambah satu bahan kemasan EasyBoss native. Nilai harga/ukuran/berat bilangan bulat; dry run dan konfirmasi identik sekali pakai."),
+    "easyboss_native_edit_packaging": (NATIVE_ACTIONS["easyboss_native_edit_packaging"][1],"Edit satu bahan kemasan pada halaman terverifikasi, seluruh field wajib. Dry run dan konfirmasi identik."),
+    "easyboss_native_set_packaging_stock": (NATIVE_ACTIONS["easyboss_native_set_packaging_stock"][1],"Tetapkan jumlah stok kemasan dengan mode fixed, bukan selisih. Dry run dan konfirmasi identik."),
+    "easyboss_native_delete_packaging": (NATIVE_ACTIONS["easyboss_native_delete_packaging"][1],"Hapus satu kemasan; PERINGATAN: referensi kemasan pada produk ikut dihapus. Wajib acknowledge_product_reference_removal=true, dry run dan konfirmasi identik."),
     **{f"easyboss_native_{key}":(AccountWarehouseGoods,WAREHOUSE_DESCRIPTIONS[key]+"; daftar native, 20 per halaman, baca saja. Proyeksi field UI resmi.") for key in WAREHOUSE_LISTS},
     **{f"easyboss_native_{key}":(Account,WAREHOUSE_DESCRIPTIONS[key]+"; baca saja.") for key in WAREHOUSE_COUNTS},
     "easyboss_native_collect_item_detail": (NATIVE_STATUS["easyboss_native_collect_item_detail"],"Detail editor Collect Box untuk item terverifikasi pada page/tab akun. Skema UI resmi; belum ada populated live item."),

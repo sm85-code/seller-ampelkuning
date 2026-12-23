@@ -75,7 +75,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 68 | PURCHASE | /purchase/supplier | empty | list, detail, export | create, update, import, delete, sort | Held; no verified runtime contract for this page |
 | 69 | WAREHOUSE | /warehouse/goods/index | empty | list, detail, groups_list, export | create, update, group_update, bulk_update, import | Single-mode goods list (empty live, official UI schema) and counts; detail, groups, other modes and mutations held |
 | 70 | WAREHOUSE | /warehouse/goods/match | verified | list, detail | auto_map, import, sync, map, unmap | Held; no verified runtime contract for this page |
-| 71 | WAREHOUSE | /warehouse/packaging | empty | list, detail | create, update | Native list (empty live; UI-derived scalar projection); detail and other actions held |
+| 71 | WAREHOUSE | /warehouse/packaging | empty | list, detail | create, update | Native list and single packaging add/edit/fixed stock/delete (UI capture; synthetic only); detail/logs/other actions held |
 | 72 | WAREHOUSE | /warehouse/goods_storage_rsync | empty | list, detail, records_list | create, update, delete, sync | Held; no verified runtime contract for this page |
 | 73 | WAREHOUSE | /warehouse/move_goods | verified | form_get, preview | import | Held; no verified runtime contract for this page |
 | 74 | WAREHOUSE | /warehouse/retail_goods | empty | list, detail | create, update | Held; no verified runtime contract for this page |
