@@ -142,3 +142,5 @@ UI status is observation, not verified wire contract. Proposed operations below 
 Stage 7 (24 Dec 2026 WIB), tax settings batch: authenticated UI captured GET /api/logistics/tax_setting/getShopTaxSetting (no query/body), HTTP 200, result success, one setting group with empty shopSettingMap, 221 country options, three tax type options. MCP exposes only group key/name, entry counts and allowlisted option value/label. No tax identifiers or raw shopSettingMap; no save request or tax mutation performed. Populated setting-map details and updates remain held. The other four Held pages remain unchanged.
 
 Shopee IDR draft editor: native category/brand/variation/logistics options, bounded single/two-axis draft creation and explicit initial publish under unchanged immediate settings; advanced attributes, certificates, size charts and populated transaction verification remain held.
+
+Shopee voucher operations: native live IDR limits, one-store detail, fixed-amount store voucher creation with a bounded redemption period/budget, explicit active termination or future deletion. Real voucher writes unverified (empty account data); no auto-extension or paid resource purchase.

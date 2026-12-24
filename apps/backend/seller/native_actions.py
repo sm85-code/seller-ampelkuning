@@ -25,7 +25,7 @@ from seller import promotion_extension as promotion
 from seller import promotion_details as promo_details
 from seller import warehouse_followup as followup
 from seller import product_lifecycle as lifecycle
-from seller import draft_editor
+from seller import draft_editor,voucher_actions
 from seller import operational_followup as operations
 from seller import shopee_price_template as shopee_template
 from seller.warehouse_catalog_extra import slot_query
@@ -277,6 +277,26 @@ class NativeLifecycleAction(NativeLifecycleList,NativeConfirmation):
     operation: Literal["list","delist","delete"]
     acknowledge_delete: bool = False
 
+class NativeShopeeVoucher(NativeAccount):
+    store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+
+class NativeShopeeVoucherDetail(NativeShopeeVoucher):
+    voucher_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+
+class NativeShopeeVoucherCreate(NativeShopeeVoucher,NativeConfirmation):
+    name: str = Field(min_length=1,max_length=100)
+    code: str = Field(pattern=r"^[A-Z0-9]{1,5}$")
+    start_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+    end_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+    discount_amount: int = Field(gt=0,le=1000000000)
+    min_basket: int = Field(gt=0,le=1000000000)
+    quantity: int = Field(gt=0,le=200000)
+    acknowledge_promotion: bool = False
+
+class NativeShopeeVoucherChange(NativeShopeeVoucherDetail,NativeConfirmation):
+    operation: Literal["stop","delete"]
+    acknowledge_promotion: bool = False
+
 class NativeShopeeDraftOptions(NativeStore):
     platform: Literal["shopee"] = "shopee"
     category_id: str = Field(pattern=r"^[0-9]{1,30}$")
@@ -425,6 +445,8 @@ class NativeBoostToggle(NativeConfirmation):
     acknowledge_account_scope: bool = False
 
 ACTIONS = {
+    "easyboss_native_create_shopee_voucher": ("shopee_voucher_create",NativeShopeeVoucherCreate),
+    "easyboss_native_change_shopee_voucher": ("shopee_voucher_change",NativeShopeeVoucherChange),
     "easyboss_native_create_shopee_product_draft": ("shopee_draft_create",NativeShopeeDraftCreate),
     "easyboss_native_publish_shopee_product_draft": ("shopee_draft_publish",NativeShopeeDraftPublish),
     price_move.PO_IMPORT_TOOL: ("purchase_import",NativePurchaseImport),
@@ -485,6 +507,8 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    voucher_actions.LIMITS: NativeShopeeVoucher,
+    voucher_actions.DETAIL: NativeShopeeVoucherDetail,
     draft_editor.OPTIONS: NativeShopeeDraftOptions,
     lifecycle.COPY_READ: NativeProductCopyTasks,
     followup.COUNT_READ: NativeWarehouseRecord,
@@ -540,6 +564,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name in (voucher_actions.LIMITS,voucher_actions.DETAIL):
+        return voucher_actions.status(broker,cookies,name,args)
     if name==draft_editor.OPTIONS:
         return draft_editor.options(broker,cookies,args)
     if name==lifecycle.COPY_READ:
@@ -650,6 +676,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=shopee_template.plan(broker,cookies,action,args)
         elif action in operations.ACTIONS:
             path,fields,target=operations.plan(broker,cookies,action,args)
+        elif action in voucher_actions.ACTIONS:
+            path,fields,target=voucher_actions.plan(broker,cookies,action,args)
         elif action in draft_editor.ACTIONS:
             path,fields,target=draft_editor.plan(broker,cookies,action,args)
         elif action==lifecycle.COPY_ACTION:
@@ -667,7 +695,7 @@ def execute_native(db,broker,user,name,args):
         parameters=args.model_dump(exclude={"dry_run","confirm","intent_token","file_base64"})
         proof={"actor":actor_id,"name":name,"args":parameters,"fields":fields,"session":sha256(cipher.encode()).hexdigest()}
         if target is not None:
-            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
+            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in voucher_actions.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
             # the previous day and current time even when selecting 7 days.
@@ -677,7 +705,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_draft" if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else "single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else "single_shopee_draft" if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else "single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
@@ -706,6 +734,8 @@ def execute_native(db,broker,user,name,args):
             else:
                 response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
             ensure_success(response)
+            if action in voucher_actions.ACTIONS:
+                voucher_actions.check_response(response)
             if action in draft_editor.ACTIONS:
                 extra.update(draft_editor.check_response(action,response))
             if action in operations.ACTIONS:
