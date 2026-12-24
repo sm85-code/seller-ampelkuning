@@ -1,4 +1,5 @@
 import {translations} from './i18n'
+import {courierText} from './ui/trackingText'
 export function sourceDate(input:unknown):Date{
  const n=typeof input==='number'||(typeof input==='string'&&/^\d{9,13}$/.test(input))?Number(input):NaN
  // EasyBoss's space-separated wall clock is UTC+8 (confirmed against ERP);
@@ -42,6 +43,7 @@ export function display(input:unknown):string{
 export function formatField(key:string,input:unknown,currency?:unknown){
  if(/(?:Id|ID|SkuId|Channel)$/.test(key)&&input!=null&&(typeof input==='number'||typeof input==='string'))return String(input)
  if(key==='countryName')return display(input)
+ if(/^(logisticsCompany|shippingMethod)$/.test(key))return courierText(input)
  if(/^(weight|packageWeight)$/.test(key)&&input!=null&&input!==''){
   const n=Number(input)
   return Number.isFinite(n)?n.toLocaleString('id-ID',{maximumFractionDigits:4}):display(input)

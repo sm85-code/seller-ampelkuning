@@ -4,6 +4,7 @@ import {display,formatField,formatRupiah,formatWib,sourceDate} from '../format'
 import {ProductPhoto} from './ProductPhoto'
 import {DataFields,DataSection,rowArray,rowObject,shopName} from './CommerceDetails'
 import {notify} from './Feedback'
+import {courierText} from './trackingText'
 
 export function OrderSummary({rows,counts,activeTab,onSelect}:{rows:Row[];counts?:Record<string,number|null>;activeTab?:string;onSelect?:(tab:string)=>void}){
  const count=(status:string)=>counts?counts[status]??'—':rows.filter(r=>r.order_status===status).length
@@ -39,7 +40,7 @@ export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;
  const urgency=['to_process','to_ship','packed','ready_to_ship','awaiting_collection','to_process_easyboss'].includes(state)?deadline(row.gmtLastDelivery):''
  return <article className={'order-card '+(detail?'order-card-detail':'')}>
  {selection&&<div className="order-selection">{selection}</div>}
- <header className="order-identities"><div><CopyNumber value={row.platformOrderSn} label="Nomor pesanan"/><div className="order-meta"><Marketplace platform={row.platform}/><small>{display(row.buyerDisplay)}</small></div></div><div><CopyNumber value={tracking} label="Nomor resi"/><small>{display(row.logisticsCompany??row.shippingMethod)}</small></div></header>
+ <header className="order-identities"><div><CopyNumber value={row.platformOrderSn} label="Nomor pesanan"/><div className="order-meta"><Marketplace platform={row.platform}/><small>{display(row.buyerDisplay)}</small></div></div><div><CopyNumber value={tracking} label="Nomor resi"/><small>{courierText(row.logisticsCompany??row.shippingMethod)}</small></div></header>
  <Items row={row} detail={detail}/>
  <div className="order-status-line"><span className={'status-badge status-'+state}>{orderStatus(row)}</span>{!closed&&(row.gmtPrintWaybill?<small>Resi dicetak {formatWib(row.gmtPrintWaybill)}</small>:row.gmtPrintWaybill===null?<small>Resi belum tercatat dicetak</small>:null)}
  {state==='packed'&&<small>Belum dikonfirmasi siap dikirim di Lazada.</small>}</div>
