@@ -25,7 +25,7 @@ from seller import promotion_extension as promotion
 from seller import promotion_details as promo_details
 from seller import warehouse_followup as followup
 from seller import product_lifecycle as lifecycle
-from seller import draft_editor,voucher_actions,offline_orders,scan_returns,sku_matching,other_draft_editor,marketing_operations,aftersales_operations
+from seller import draft_editor,voucher_actions,offline_orders,scan_returns,sku_matching,other_draft_editor,marketing_operations,aftersales_operations,shelf_retail_followup
 from seller import operational_followup as operations
 from seller import shopee_price_template as shopee_template
 from seller.warehouse_catalog_extra import slot_query
@@ -199,6 +199,34 @@ class NativeWarehouseExecute(NativeWarehouseAction):
 
 class NativeWarehouseSlotAccount(NativeAccount):
     warehouse_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+
+class NativeShelfInventory(NativeWarehouseSlotAccount):
+    slot_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    page: int = Field(1,ge=1,le=1000)
+    page_size: Literal[20] = 20
+
+class NativeShelfMove(NativeShelfInventory,NativeConfirmation):
+    target_slot_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    goods_warehouse_ids: list[Annotated[str,Field(min_length=1,max_length=100,pattern=ID_PATTERN)]] = Field(min_length=1,max_length=20)
+    acknowledge_stock_move: bool = False
+
+class NativeShelfMoveTask(NativeAccount):
+    task_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+
+class NativeRetailLine(Args):
+    goods_sku_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    sku_page: int = Field(1,ge=1,le=1000)
+    retail_page: int = Field(1,ge=1,le=1000)
+    quantity: int = Field(gt=0,le=100000)
+    unit_price: int = Field(gt=0,le=1000000000)
+
+class NativeRetailMulti(NativeWarehouseSlotAccount,NativeConfirmation):
+    store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    items: list[NativeRetailLine] = Field(min_length=2,max_length=20)
+    payment_method: Literal["cash","transfer"]
+    discount: int = Field(0,ge=0,le=1000000000)
+    pay_amount: int = Field(ge=0,le=100000000000000)
+    acknowledge_order: bool = False
 
 class NativeOfflineOptions(NativeAccount):
     order_type: Literal["manual","retail"]
@@ -561,6 +589,8 @@ class NativeBoostToggle(NativeConfirmation):
     acknowledge_account_scope: bool = False
 
 ACTIONS = {
+    "easyboss_native_move_shelf_stock": ("shelf_move_stock",NativeShelfMove),
+    "easyboss_native_create_retail_order_multi": ("retail_order_multi",NativeRetailMulti),
     "easyboss_native_update_return_note": ("return_note",NativeReturnNote),
     "easyboss_native_update_return_tracking": ("return_tracking",NativeReturnTracking),
     "easyboss_native_change_marketing_campaign": ("marketing_campaign_change",NativeMarketingChange),
@@ -637,6 +667,8 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    shelf_retail_followup.INVENTORY: NativeShelfInventory,
+    shelf_retail_followup.TASK: NativeShelfMoveTask,
     aftersales_operations.LIST: NativeAftersalesList,
     aftersales_operations.RECORDS: NativeWarehouseRecord,
     marketing_operations.READ: NativeMarketingList,
@@ -703,6 +735,10 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name==shelf_retail_followup.INVENTORY:
+        return shelf_retail_followup.inventory(broker,cookies,args)
+    if name==shelf_retail_followup.TASK:
+        return shelf_retail_followup.task(broker,cookies,args)
     if name==aftersales_operations.LIST:
         return aftersales_operations.listing(broker,cookies,args)
     if name==aftersales_operations.RECORDS:
@@ -843,6 +879,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=operations.plan(broker,cookies,action,args)
         elif action in voucher_actions.ACTIONS:
             path,fields,target=voucher_actions.plan(broker,cookies,action,args)
+        elif action in shelf_retail_followup.ACTIONS:
+            path,fields,target=shelf_retail_followup.plan(broker,cookies,action,args)
         elif action in aftersales_operations.ACTIONS:
             path,fields,target=aftersales_operations.plan(broker,cookies,action,args)
         elif action in marketing_operations.ACTIONS:
@@ -871,8 +909,8 @@ def execute_native(db,broker,user,name,args):
             parameters={k:v for k,v in parameters.items() if k not in ("recipient_name","phone","address","zipcode")}
 
         if target is not None:
-            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in sku_matching.ACTIONS or action in scan_returns.ACTIONS or action in offline_orders.ACTIONS or action in transactions.DRAFT_ACTIONS or action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in other_draft_editor.ACTIONS or action in marketing_operations.ACTIONS or action in aftersales_operations.ACTIONS or action in voucher_actions.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
-        if action in other_draft_editor.ACTIONS:
+            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in sku_matching.ACTIONS or action in scan_returns.ACTIONS or action in offline_orders.ACTIONS or action in transactions.DRAFT_ACTIONS or action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in other_draft_editor.ACTIONS or action in marketing_operations.ACTIONS or action in aftersales_operations.ACTIONS or action in shelf_retail_followup.ACTIONS or action in voucher_actions.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
+        if action in other_draft_editor.ACTIONS or action in shelf_retail_followup.ACTIONS:
             proof={"digest":sha256(json.dumps(proof,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()}
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
@@ -920,6 +958,8 @@ def execute_native(db,broker,user,name,args):
                 transactions.check_draft_response(action,response)
             if action in voucher_actions.ACTIONS:
                 voucher_actions.check_response(response)
+            if action in shelf_retail_followup.ACTIONS:
+                extra.update(shelf_retail_followup.check_response(action,response))
             if action in aftersales_operations.ACTIONS:
                 aftersales_operations.verify(broker,cookies,action,args)
             if action in marketing_operations.ACTIONS:
