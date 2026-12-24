@@ -27,6 +27,7 @@ from seller.models import SyncDataset
 from sqlalchemy import select
 from typing import Literal
 from seller.shipping_contract import ShippingInputError
+from seller.price_move_actions import IMPORT_TOOL,MAX_BASE64
 from seller.native_actions import ACTIONS as NATIVE_ACTIONS, STATUS_TOOLS as NATIVE_STATUS, execute_native
 from seller.order_actions import OrderTarget, ArrangeOrder, OrderNotFound, execute
 from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, ProductDenied, execute_product
@@ -102,6 +103,11 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_price_warning_calculate": (NATIVE_STATUS["easyboss_native_price_warning_calculate"],"Kalkulator Price Warning native tanpa penyimpanan; konfigurasi eksplisit. Field yang tidak dikembalikan ditandai missing."),
+    "easyboss_native_price_warning_initialize": (NATIVE_ACTIONS["easyboss_native_price_warning_initialize"][1],"Baca atau inisialisasi konfigurasi Price Warning. GET dapat mengubah akun; acknowledge_initialization, dry run dan konfirmasi identik wajib. Mengembalikan hash konfigurasi."),
+    "easyboss_native_price_warning_update": (NATIVE_ACTIONS["easyboss_native_price_warning_update"][1],"Ubah konfigurasi Price Warning dengan hash dari initialize; konfigurasi lengkap dan konfirmasi identik wajib. Tidak mengubah harga produk."),
+    "easyboss_native_move_goods_options": (NATIVE_STATUS["easyboss_native_move_goods_options"],"Pilihan ERP/jenis impor dari form resmi dan batas XLSX; tidak mengunggah data."),
+    IMPORT_TOOL: (NATIVE_ACTIONS[IMPORT_TOOL][1],"Impor XLSX dari ERP tertentu ke EasyBoss; dapat membuat barang, pemetaan, rak atau stok nyata. Maks 256 KiB. Dry run memvalidasi struktur lokal dan SHA-256; tidak mengunggah. Konfirmasi identik dan file yang sama wajib."),
     "easyboss_native_shelf_list": (NATIVE_STATUS["easyboss_native_shelf_list"],"Daftar rak beserta slot dalam satu gudang terverifikasi."),
     "easyboss_native_retail_goods": (NATIVE_STATUS["easyboss_native_retail_goods"],"Daftar SKU retail terdaftar atau kandidat belum terdaftar; 20 per halaman."),
     "easyboss_native_add_shelf": (NATIVE_ACTIONS["easyboss_native_add_shelf"][1],"Tambah satu rak gudang terverifikasi, maksimal 100x100 slot; cell_type 1 baik, 2 rusak. Dry run dan konfirmasi identik wajib."),
@@ -370,7 +376,10 @@ async def mcp(request:Request,db:DB=Depends(db_dep)):
     if version not in VERSIONS:
         return Response(status_code=400)
     try:
-        p=json.loads(await bounded_body(request))
+        raw=await bounded_body(request,MAX_BASE64+8192 if request.state.mcp_scope==SCOPE else 16384)
+        p=json.loads(raw)
+        if len(raw)>16384 and (not isinstance(p,dict) or p.get("method")!="tools/call" or not isinstance(p.get("params"),dict) or p["params"].get("name")!=IMPORT_TOOL):
+            raise HTTPException(413,"Permintaan terlalu besar")
     except (ValueError,UnicodeError):
         return JSONResponse({"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}},400)
     if not isinstance(p,dict) or p.get("jsonrpc")!="2.0" or not isinstance(p.get("method"),str):

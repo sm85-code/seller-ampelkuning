@@ -20,6 +20,7 @@ from seller import warehouse_details as warehouse
 from seller import warehouse_transaction_actions as transactions
 from seller import supplier_actions as suppliers
 from seller import retail_shelf_actions as retail_shelf
+from seller import price_move_actions as price_move
 from seller.warehouse_catalog_extra import slot_query
 from seller.order_work_stats import work_query, outbound_options
 import json
@@ -157,7 +158,42 @@ class NativeShelfRename(NativeShelfTarget):
 class NativeShelfDelete(NativeShelfTarget):
     acknowledge_delete: bool = False
 
+class PriceWarningSettings(Args):
+    status: Literal["normal","pause"]
+    warning_way: Literal["popupWindow","banOperate"]
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    default_origin_price: float = Field(ge=0,le=100000000000)
+    more_cost: bool
+    platform_charge_percent: float = Field(ge=0,le=100)
+    wastage_charge_percent: float = Field(ge=0,le=100)
+    withdraw_charge_percent: float = Field(ge=0,le=100)
+    other_charge_amount: float = Field(ge=0,le=100000000000)
+    logistics_fixed_charge: int = Field(ge=0,le=100000000000)
+    profit_percent: float = Field(ge=0,le=100)
+
+class NativePriceCalculate(NativeAccount):
+    settings: PriceWarningSettings
+    sale_price: float = Field(gt=0,le=100000000000)
+    source_origin_price: float = Field(gt=0,le=100000000000)
+
+class NativePriceInitialize(NativeConfirmation):
+    acknowledge_initialization: bool = False
+
+class NativePriceSave(NativeConfirmation):
+    expected_config_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    settings: PriceWarningSettings
+
+class NativeMoveImport(NativeConfirmation):
+    source: Literal["bs","jl","qy","dxm","jst","ms","mbhw"]
+    operation: Literal["goods","match","storage","shelf"]
+    goods_mode: Literal["single","bundle"] | None = None
+    currency: str | None = Field(None,pattern=r"^[A-Z]{3}$")
+    file_base64: str = Field(min_length=1,max_length=price_move.MAX_BASE64)
+
 ACTIONS = {
+    "easyboss_native_price_warning_initialize": ("price_warning_init",NativePriceInitialize),
+    "easyboss_native_price_warning_update": ("price_warning_save",NativePriceSave),
+    price_move.IMPORT_TOOL: ("move_goods_import",NativeMoveImport),
     "easyboss_native_add_shelf": ("shelf_add",NativeShelfCreate),
     "easyboss_native_rename_shelf": ("shelf_rename",NativeShelfRename),
     "easyboss_native_delete_shelf": ("shelf_delete",NativeShelfDelete),
@@ -184,6 +220,8 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    "easyboss_native_price_warning_calculate": NativePriceCalculate,
+    "easyboss_native_move_goods_options": NativeAccount,
     "easyboss_native_shelf_list": NativeWarehouseSlotAccount,
     "easyboss_native_retail_goods": NativeRetailList,
     "easyboss_native_order_work_statistics": NativeWarehouseSlots,
@@ -228,6 +266,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name in price_move.READS:
+        return price_move.status(broker,cookies,name,args)
     if name in retail_shelf.READS:
         return retail_shelf.status(broker,cookies,name,args)
     if name=="easyboss_native_order_work_statistics":
@@ -306,16 +346,18 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=warehouse.plan(broker,cookies,action,args)
         elif action in packaging.PATHS:
             path,fields,target=packaging.plan(broker,cookies,action,args)
+        elif action in price_move.ACTIONS:
+            path,fields,target=price_move.plan(action,args)
         elif action in retail_shelf.ACTIONS:
             path,fields,target=retail_shelf.plan(broker,cookies,action,args)
         elif action=="supplier_delete":
             path,fields,target=suppliers.plan(broker,cookies,args)
         else:
             path,fields=plan(broker,cookies,action,args)
-        parameters=args.model_dump(exclude={"dry_run","confirm","intent_token"})
+        parameters=args.model_dump(exclude={"dry_run","confirm","intent_token","file_base64"})
         proof={"actor":actor_id,"name":name,"args":parameters,"fields":fields,"session":sha256(cipher.encode()).hexdigest()}
         if target is not None:
-            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in transactions.ACTIONS or action in retail_shelf.ACTIONS else target
+            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS else target
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
             # the previous day and current time even when selecting 7 days.
@@ -325,7 +367,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action=="supplier_delete" else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action=="supplier_delete" else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
@@ -346,13 +388,17 @@ def execute_native(db,broker,user,name,args):
             if access(db,actor_id,args.account_id,True)!=(context,cipher):
                 raise Denied("Sesi berubah")
             result_status="unknown"
-            response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
+            extra={}
+            if action in price_move.ACTIONS:
+                response,extra=price_move.dispatch(broker,cookies,action,args,path,fields)
+            else:
+                response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
             ensure_success(response)
             if action=="collect_claim":
                 collect.check_claim_response(response)
             result_status="accepted"
             return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":False,
-                    "parameters":parameters,"upstream_dispatched":True}
+                    "parameters":parameters,"upstream_dispatched":True,**extra}
         finally:
             db.get(NativeDispatch,key).status=result_status
             audit(db,actor_id,name,"ok" if result_status=="accepted" else "unknown" if result_status=="unknown" else "denied",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",getattr(args,"detail_id",getattr(args,"packaging_id",getattr(args,"record_id",None)))),detail={"dispatch_status":result_status})

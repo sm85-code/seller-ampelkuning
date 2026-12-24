@@ -44,11 +44,11 @@ def expired(row):
 def opaque():
     return secrets.token_urlsafe(32)
 
-async def bounded_body(request):
+async def bounded_body(request,limit=16384):
     body=bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
-        if len(body)>16384:
+        if len(body)>limit:
             raise HTTPException(413,"Permintaan terlalu besar")
     return bytes(body)
 
