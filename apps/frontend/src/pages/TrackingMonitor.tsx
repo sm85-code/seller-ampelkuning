@@ -9,7 +9,7 @@ import {useOnline} from '../ui/Feedback'
 import {trackingText,courierText} from '../ui/trackingText'
 type Snapshot={dataset:string;status:string;synced_at:string|null;stale:boolean;error_code:string|null}
 type Result={items:Row[];counts:Record<string,number>;stores:{id:string;name:string;platform?:string}[];couriers:string[];datasets:Snapshot[];total:number;page_size:number;partial:boolean;stale:boolean;can_refresh:boolean}
-const statuses={shipping:'Dalam perjalanan',delivered:'Diterima',failed:'Gagal dikirim',returned:'Retur',exception:'Pengecualian',waiting:'Menunggu pencarian'}
+const statuses={shipping:'Dalam perjalanan',delivered:'Diterima',failed:'Gagal dikirim',returned:'Paket kembali',exception:'Perlu perhatian',waiting:'Menunggu info pelacakan'}
 export function TrackingMonitor({account}:{account:Account}){
  const [platform,setPlatform]=useState(''),[status,setStatus]=useState(''),[store,setStore]=useState(''),[courier,setCourier]=useState(''),[keyword,setKeyword]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1),[version,setVersion]=useState(0),[data,setData]=useState<Result|null>(null),[busy,setBusy]=useState(true),[queuing,setQueuing]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[detail,setDetail]=useState<Row|null>(null)
  const online=useOnline()
@@ -25,13 +25,13 @@ export function TrackingMonitor({account}:{account:Account}){
   setBusy(true);setData(null);void load()
   return()=>{controller.abort();if(timer)clearTimeout(timer)}
  },[q,version])
- async function refresh(){setQueuing(true);setError('');setMessage('');try{await api('/dashboard/tracking-monitor/refresh','POST',{account_id:account.id});setMessage('Sinkronisasi pelacakan masuk antrean. Tidak ada perubahan pesanan.');setVersion(v=>v+1)}catch(e){setError(err(e))}finally{setQueuing(false)}}
+ async function refresh(){setQueuing(true);setError('');setMessage('');try{await api('/dashboard/tracking-monitor/refresh','POST',{account_id:account.id});setMessage('Pembaruan pelacakan dijadwalkan. Tidak ada perubahan pesanan.');setVersion(v=>v+1)}catch(e){setError(err(e))}finally{setQueuing(false)}}
  const update=(setter:(v:string)=>void,value:string)=>{setter(value);setPage(1)}
  const shops=data?.stores??[],couriers=data?.couriers??[]
  return <><Panel title="Pemantauan EasyBoss" action={<button className="quiet" disabled={busy} onClick={()=>setVersion(v=>v+1)}>Muat ulang</button>}>
-  <p className="muted">Status paket asli EasyBoss dari snapshot normal dan terhenti. Keterlambatan terhadap SLA tidak dihitung tanpa estimasi atau SLA terverifikasi.</p>
-  {data?.datasets.map(d=><p key={d.dataset}><strong>{d.dataset==='tracking:normal'?'Normal':'Terhenti'}</strong> · {formatWib(d.synced_at)} · {d.error_code?'Gagal; data terakhir':d.stale?'Data belum segar':d.status==='queued'?'Dalam antrean':d.status==='running'?'Memperbarui':'Tersimpan'}</p>)}
-  {(data?.partial||data?.stale)&&<p className="notice">Snapshot belum lengkap atau belum segar. Angka hanya mencakup data yang tersedia.</p>}
+  <p className="muted">Pantau perjalanan paket dan temukan pengiriman yang perlu perhatian. Informasi diperbarui dari EasyBoss. Paket terlambat tidak dihitung jika batas waktu pengiriman belum diketahui.</p>
+  {data?.datasets.map(d=><p key={d.dataset}><strong>{d.dataset==='tracking:normal'?'Pelacakan aktif':'Pelacakan terhenti'}</strong> · {d.synced_at?'Terakhir diperbarui '+formatWib(d.synced_at):'Belum diperbarui'} · {d.error_code?'Pembaruan gagal; menampilkan data terakhir':d.status==='queued'?'Menunggu pembaruan':d.status==='running'?'Sedang diperbarui':d.stale?'Perlu diperbarui':'Sudah diperbarui'}</p>)}
+  {(data?.partial||data?.stale)&&<p className="notice">Data pelacakan belum lengkap atau belum diperbarui. Jumlah paket mengikuti informasi terakhir yang tersedia.</p>}
   {data?.can_refresh&&<button className="primary" disabled={!online||queuing||data.datasets.some(s=>s.status==='queued'||s.status==='running')} onClick={()=>void refresh()}>Sinkronkan pelacakan</button>}
   {message&&<p role="status">{message}</p>}
  </Panel>
@@ -43,7 +43,7 @@ export function TrackingMonitor({account}:{account:Account}){
   <form className="search-form" onSubmit={e=>{e.preventDefault();update(setSearch,keyword.trim())}}><label>Nomor pesanan / resi / paket<input value={keyword} maxLength={100} onChange={e=>setKeyword(e.target.value)}/></label><button className="quiet">Cari</button></form>
  </div><Alert message={error}/>{error&&<button className="quiet" onClick={()=>setVersion(v=>v+1)}>Coba lagi</button>}{busy&&<p role="status">Memuat pemantauan…</p>}
  {data&&<><div className="metrics">{Object.entries(statuses).map(([k,v])=><div className="metric" key={k}><small>{v}</small><strong>{data.partial&&data.total===0?'—':display(data.counts[k])}</strong></div>)}</div>
- <Panel title="Daftar pelacakan">{data.items.length===0?<p className="muted">Tidak ada data yang tersedia pada hasil ini.</p>:<div className="monitor-grid">{data.items.map((r,i)=><article className="record monitor-card" key={String(r.opOrderPackageLogisticsTraceId??i)}><div><Marketplace platform={r.platform}/><strong>{display(r.platformOrderSn)}</strong></div><div><span>Toko</span><strong>{shops.find(s=>s.id===String(r.shopId))?.name||shopName(r)}</strong></div><div><span>Kurir / resi</span><strong>{courierText(r.logisticsCompany)} · {display(r.logisticsNo)}</strong></div><div><span>Status</span><strong>{trackingLabel(r)}{r.status==='pause'?' · Terhenti':''}</strong></div><p className="tracking-message">{trackingText(r.lastTraceMessage)}</p><small>{formatWib(r.gmtLastTrace)}</small><button className="quiet" onClick={()=>setDetail(r)}>Lihat riwayat</button></article>)}</div>}</Panel>
+ <Panel title="Daftar pelacakan">{data.items.length===0?<p className="muted">Tidak ada data yang tersedia pada hasil ini.</p>:<div className="monitor-grid">{data.items.map((r,i)=><article className="record monitor-card" key={String(r.opOrderPackageLogisticsTraceId??i)}><div><Marketplace platform={r.platform}/><strong>{display(r.platformOrderSn)}</strong></div><div><span>Toko</span><strong>{shops.find(s=>s.id===String(r.shopId))?.name||shopName(r)}</strong></div><div><span>Kurir / resi</span><strong>{courierText(r.logisticsCompany)} · {display(r.logisticsNo)}</strong></div><div><span>Status</span><strong>{trackingLabel(r)}{r.status==='pause'?' · Pelacakan terhenti':''}</strong></div><p className="tracking-message">{trackingText(r.lastTraceMessage)}</p><small>{formatWib(r.gmtLastTrace)}</small><button className="quiet" onClick={()=>setDetail(r)}>Lihat riwayat</button></article>)}</div>}</Panel>
  <div className="pagination"><button className="quiet" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Sebelumnya</button><span>Halaman {page} · {data.total} hasil</span><button className="quiet" disabled={page*data.page_size>=data.total} onClick={()=>setPage(p=>p+1)}>Berikutnya</button></div></>}
  {detail&&<TrackingSheet accountId={account.id} order={detail} onClose={()=>setDetail(null)}/>}</>
 }
