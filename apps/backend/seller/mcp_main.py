@@ -57,6 +57,12 @@ from seller.mcp_catalog import PurchaseOrdersPage, WarehouseGoodsModes, Warehous
 class AccountPurchaseOrdersPage(PurchaseOrdersPage,Account): pass
 class AccountWarehouseGoodsModes(WarehouseGoodsModes,Account): pass
 class AccountWarehouseStocktakesPage(WarehouseStocktakesPage,Account): pass
+from seller.mcp_catalog import CancellationPage, ShopeeVoucherPage, TikTokDiscountPage, TikTokVoucherPage
+class AccountCancellationPage(CancellationPage,Account): pass
+class AccountShopeeVoucherPage(ShopeeVoucherPage,Account): pass
+class AccountTikTokDiscountPage(TikTokDiscountPage,Account): pass
+class AccountTikTokVoucherPage(TikTokVoucherPage,Account): pass
+PRODUCT_ACCOUNT_PAGE_ARGS={"vouchers_shopee":AccountShopeeVoucherPage,"discounts_tiktok":AccountTikTokDiscountPage,"vouchers_tiktok":AccountTikTokVoucherPage}
 class AccountShopCategoryPage(ShopCategoryPage,Account): pass
 class AccountOtherMarketplacePage(OtherMarketplacePage,Account): pass
 class AccountShopGroups(ShopGroups,Account): pass
@@ -141,8 +147,8 @@ TOOLS = {
     "easyboss_native_rename_shelf": (NATIVE_ACTIONS["easyboss_native_rename_shelf"][1],"Ubah nama satu rak; tidak mengubah slot atau stok. Dry run dan konfirmasi."),
     "easyboss_native_delete_shelf": (NATIVE_ACTIONS["easyboss_native_delete_shelf"][1],"Hapus satu rak tanpa stok atau slot terpakai; acknowledge_delete wajib. Dry run dan konfirmasi."),
     "easyboss_native_set_retail_prices": (NATIVE_ACTIONS["easyboss_native_set_retail_prices"][1],"Tambah/ubah rentang harga retail satu SKU terverifikasi. registered=false untuk kandidat baru; max_quantity kosong hanya pada rentang terakhir. tiers kosong menghapus harga, wajib acknowledge_clear. Dry run dan konfirmasi."),
-    **{f"easyboss_native_{key}":(REMAINING_ACCOUNT_ARGS[spec.arg_kind],spec.description+"; baca saja.") for key,spec in REMAINING_READS.items()},
-    **{f"easyboss_native_{key}":(AccountShopCategoryPage if spec.shop_filter=="shopId" else AccountWarehouseGoods if spec.mode=="page" else Account,spec.description+"; baca saja.") for key,spec in PRODUCT_READS.items()},
+    **{f"easyboss_native_{key}":(AccountCancellationPage if key=="cancel_requests" else REMAINING_ACCOUNT_ARGS[spec.arg_kind],spec.description+"; baca saja.") for key,spec in REMAINING_READS.items()},
+    **{f"easyboss_native_{key}":(PRODUCT_ACCOUNT_PAGE_ARGS.get(key,AccountShopCategoryPage if spec.shop_filter=="shopId" else AccountWarehouseGoods if spec.mode=="page" else Account),spec.description+"; baca saja.") for key,spec in PRODUCT_READS.items()},
     **{f"easyboss_native_{key}":(AccountWarehouseGoods if spec[2]=="page" else AccountCommissionSettings if spec[2]=="commission" else Account,spec[-1]+"; baca saja.") for key,spec in CONFIG_READS.items()},
     **{f"easyboss_native_{key}":(AccountPurchaseOrdersPage if key=="purchase_orders" else AccountWarehouseGoods,spec[-1]+"; 20 per halaman, baca saja.") for key,spec in EXTRA_LISTS.items()},
     **{f"easyboss_native_{key}":(Account,spec[-1]+"; baca saja.") for key,spec in EXTRA_READS.items()},
