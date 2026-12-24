@@ -538,7 +538,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_create_purchase_draft","easyboss_native_review_purchase_order","easyboss_native_receive_purchase_order","easyboss_native_change_auto_pack_rule","easyboss_native_delete_price_template","easyboss_native_toggle_shopee_boost",
         "easyboss_native_lifecycle_products","easyboss_native_change_product_lifecycle",
         "easyboss_native_create_shelf_slot","easyboss_native_rename_shelf_slot","easyboss_native_delete_shelf_slot","easyboss_native_recycle_shelf_slot","easyboss_native_create_stocktake","easyboss_native_stocktake_items","easyboss_native_save_stocktake_count","easyboss_native_submit_stocktake","easyboss_native_complete_stocktake","easyboss_native_shelf_list","easyboss_native_retail_goods","easyboss_native_add_shelf","easyboss_native_expand_shelf","easyboss_native_rename_shelf","easyboss_native_delete_shelf","easyboss_native_set_retail_prices",
-        "easyboss_native_warehouse_transaction_detail","easyboss_native_delete_transfer","easyboss_native_transfer_stock_out","easyboss_native_delete_stock_in","easyboss_native_execute_stock_in","easyboss_native_delete_stock_out","easyboss_native_execute_stock_out",
+        "easyboss_native_stock_movement_types","easyboss_native_create_stock_in_draft","easyboss_native_create_stock_out_draft","easyboss_native_create_transfer_draft","easyboss_native_receive_transfer","easyboss_native_warehouse_transaction_detail","easyboss_native_delete_transfer","easyboss_native_transfer_stock_out","easyboss_native_delete_stock_in","easyboss_native_execute_stock_in","easyboss_native_delete_stock_out","easyboss_native_execute_stock_out",
         "easyboss_native_packaging_log","easyboss_native_batch_log","easyboss_native_stocktake_detail","easyboss_native_adjust_batch_stock","easyboss_native_start_stocktake","easyboss_native_delete_stocktake",
         "easyboss_native_add_packaging","easyboss_native_edit_packaging","easyboss_native_set_packaging_stock","easyboss_native_delete_packaging",
         "easyboss_native_collect_item_detail","easyboss_native_delete_collect_item","easyboss_native_claim_collect_item",
@@ -547,7 +547,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_sync_orders","easyboss_native_sync_products","easyboss_native_retry_tracking","easyboss_native_reactivate_tracking","easyboss_native_order_sync_status","easyboss_native_product_sync_status",
     }
     legacy={t["name"] for t in directory(LEGACY_SCOPE)}
-    assert len(legacy) == 177
+    assert len(legacy) == 178
     assert "easyboss_native_system_tax_settings" in legacy
     assert "easyboss_native_delete_supplier" not in legacy
     assert {"easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking"}.issubset(legacy)
