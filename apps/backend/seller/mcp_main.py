@@ -103,6 +103,8 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_promotion_extension_settings": (NATIVE_STATUS["easyboss_native_promotion_extension_settings"],"Baca pengaturan Auto Continue Promotion dan hash konfigurasi; tujuh kombinasi Shopee/TikTok/Lazada."),
+    "easyboss_native_update_promotion_extension": (NATIVE_ACTIONS["easyboss_native_update_promotion_extension"][1],"Ubah Auto Continue Promotion pada jenis promosi dan toko aktif terpilih. Memerlukan hash konfigurasi terbaru, dry run dan konfirmasi identik. enabled=false mempertahankan pilihan toko (shop_ids kosong). Tidak menyetel nominal diskon."),
     "easyboss_native_price_warning_calculate": (NATIVE_STATUS["easyboss_native_price_warning_calculate"],"Kalkulator Price Warning native tanpa penyimpanan; konfigurasi eksplisit. Field yang tidak dikembalikan ditandai missing."),
     "easyboss_native_price_warning_initialize": (NATIVE_ACTIONS["easyboss_native_price_warning_initialize"][1],"Baca atau inisialisasi konfigurasi Price Warning. GET dapat mengubah akun; acknowledge_initialization, dry run dan konfirmasi identik wajib. Mengembalikan hash konfigurasi."),
     "easyboss_native_price_warning_update": (NATIVE_ACTIONS["easyboss_native_price_warning_update"][1],"Ubah konfigurasi Price Warning dengan hash dari initialize; konfigurasi lengkap dan konfirmasi identik wajib. Tidak mengubah harga produk."),
