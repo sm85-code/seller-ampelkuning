@@ -22,6 +22,7 @@ from seller import supplier_actions as suppliers
 from seller import retail_shelf_actions as retail_shelf
 from seller import price_move_actions as price_move
 from seller import promotion_extension as promotion
+from seller import warehouse_followup as followup
 from seller.warehouse_catalog_extra import slot_query
 from seller.order_work_stats import work_query, outbound_options
 import json
@@ -212,7 +213,35 @@ class NativePromotionExtensionUpdate(NativeConfirmation):
     enabled: bool
     shop_ids: list[Annotated[str,Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")]] = Field(default_factory=list,max_length=50)
 
+class NativeSlotCreate(NativeWarehouseSlotAccount,NativeConfirmation):
+    shelf_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    code: str = Field(pattern=r"^[A-Za-z0-9_-]{1,50}$")
+    cell_type: Literal["1","2"] = "1"
+
+class NativeSlotTarget(NativeWarehouseSlotAccount,NativeConfirmation):
+    record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+
+class NativeSlotRename(NativeSlotTarget):
+    code: str = Field(pattern=r"^[A-Za-z0-9_-]{1,50}$")
+
+class NativeSlotRemoval(NativeSlotTarget):
+    acknowledge_removal: bool = False
+
+class NativeStocktakeCreate(NativeWarehouseSlotAccount,NativeConfirmation):
+    name: str = Field(min_length=1,max_length=50,pattern=r"^\S(?:.*\S)?$")
+    acknowledge_full_warehouse: bool = False
+
+class NativeStocktakeFinish(NativeWarehouseAction):
+    acknowledge_stock_adjustment: bool = False
+
 ACTIONS = {
+    "easyboss_native_create_shelf_slot": ("slot_create",NativeSlotCreate),
+    "easyboss_native_rename_shelf_slot": ("slot_rename",NativeSlotRename),
+    "easyboss_native_delete_shelf_slot": ("slot_delete",NativeSlotRemoval),
+    "easyboss_native_recycle_shelf_slot": ("slot_recycle",NativeSlotRemoval),
+    "easyboss_native_create_stocktake": ("stocktake_create",NativeStocktakeCreate),
+    "easyboss_native_submit_stocktake": ("stocktake_submit",NativeStocktakeFinish),
+    "easyboss_native_complete_stocktake": ("stocktake_complete",NativeStocktakeFinish),
     "easyboss_native_update_promotion_extension": (promotion.ACTION,NativePromotionExtensionUpdate),
     "easyboss_native_price_warning_initialize": ("price_warning_init",NativePriceInitialize),
     "easyboss_native_price_warning_update": ("price_warning_save",NativePriceSave),
@@ -379,6 +408,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=promotion.plan(broker,cookies,args,context.upstream_id)
         elif action in price_move.ACTIONS:
             path,fields,target=price_move.plan(action,args)
+        elif action in followup.ACTIONS:
+            path,fields,target=followup.plan(broker,cookies,action,args)
         elif action in retail_shelf.ACTIONS:
             path,fields,target=retail_shelf.plan(broker,cookies,action,args)
         elif action in suppliers.ACTIONS:
@@ -388,7 +419,7 @@ def execute_native(db,broker,user,name,args):
         parameters=args.model_dump(exclude={"dry_run","confirm","intent_token","file_base64"})
         proof={"actor":actor_id,"name":name,"args":parameters,"fields":fields,"session":sha256(cipher.encode()).hexdigest()}
         if target is not None:
-            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action==promotion.ACTION else target
+            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action==promotion.ACTION or action in followup.ACTIONS else target
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
             # the previous day and current time even when selecting 7 days.
@@ -398,7 +429,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"promotion_extension_setting" if action==promotion.ACTION else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
@@ -425,6 +456,8 @@ def execute_native(db,broker,user,name,args):
             else:
                 response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
             ensure_success(response)
+            if action in followup.ACTIONS:
+                followup.check_response(action,response)
             if action=="collect_claim":
                 collect.check_claim_response(response)
             result_status="accepted"
