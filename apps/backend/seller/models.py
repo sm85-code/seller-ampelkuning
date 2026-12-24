@@ -219,6 +219,28 @@ class SyncDataset(Base):
     )
 
 
+class AutoOrderRule(Base):
+    """Opt-in Seller automation; one rule per account and marketplace store."""
+    __tablename__ = "auto_order_rules"
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id",ondelete="CASCADE"),primary_key=True)
+    store_id: Mapped[str] = mapped_column(String(100),primary_key=True)
+    platform: Mapped[str] = mapped_column(String(20))
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    enabled: Mapped[bool] = mapped_column(Boolean,default=False)
+    generation: Mapped[str] = mapped_column(String(36),default=uid)
+    start_hour: Mapped[int] = mapped_column(Integer,default=0)
+    end_hour: Mapped[int] = mapped_column(Integer,default=24)
+    courier: Mapped[str] = mapped_column(String(100),default="")
+    next_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_result: Mapped[dict | None] = mapped_column(JSON)
+    __table_args__ = (
+        CheckConstraint("platform IN ('shopee','tiktok','lazada')",name="auto_order_platform"),
+        CheckConstraint("start_hour BETWEEN 0 AND 23 AND end_hour BETWEEN 1 AND 24 AND start_hour < end_hour",name="auto_order_hours"),
+        Index("ix_auto_order_due","enabled","next_due_at"),
+    )
+
+
 class BillingConfig(Base):
     __tablename__ = "billing_config"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

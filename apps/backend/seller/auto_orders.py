@@ -1,0 +1,133 @@
+"""Local opt-in order automation. No cancellation, dispatch, or native rule mutations."""
+from datetime import timedelta
+from zoneinfo import ZoneInfo
+from sqlalchemy import select
+from seller.easyboss import BrokerError,Denied
+from seller.models import AutoOrderRule,EasyBossAccount,User,OrderWriteIntent,now
+from seller.service import allowed
+from seller.mcp_read import run_account,normalized_status
+
+MAX_PAGES=3
+MAX_PER_SCAN=5
+INTERVAL=timedelta(minutes=5)
+READY={"shopee":"READY_TO_SHIP","tiktok":"AWAITING_SHIPMENT","lazada":"pending"}
+
+def within_hours(rule):
+    return rule.start_hour<=now().astimezone(ZoneInfo("Asia/Jakarta")).hour<rule.end_hour
+
+def managing_actor(db,rule):
+    actor=db.get(User,rule.actor_id,populate_existing=True)
+    account=db.get(EasyBossAccount,rule.account_id,populate_existing=True)
+    if (not actor or not actor.active or not account or account.state!="active"
+            or not account.read_enabled or not account.write_enabled
+            or not (actor.role=="super_admin" or (actor.role=="account_admin" and account.owner_id==actor.id))
+            or not allowed(db,actor,account.owner_id,"orders")):
+        raise Denied("Izin otomasi tidak aktif")
+    return actor
+
+def candidate(row,rule):
+    return (row.get("platform")==rule.platform and str(row.get("shopId"))==rule.store_id
+            and row.get("platformOrderStatus")==READY[rule.platform]
+            and row.get("appPackageOperateStatus")=="wait_audit"
+            and normalized_status(row,"waitProcess")=="to_process"
+            and not any(row.get(k) for k in ("logisticsNo","trackingNo","labelAvailable","isOnHoldOrder","isPendingStatus"))
+            and (rule.platform!="lazada" or row.get("platformPackageStatus") in (None,"","pending"))
+            and (not rule.courier or row.get("logisticsCompany")==rule.courier))
+
+def verify_store(db,broker,rule):
+    data=run_account(db,broker,rule.account_id,"stores",{"platform":rule.platform})
+    matches=[r for r in data["stores"] if str(r.get("shopId"))==rule.store_id]
+    if not data["complete"] or len(matches)!=1 or matches[0].get("status")!="normal" or (
+            rule.platform=="tiktok" and matches[0].get("operational_status")!="active"):
+        raise Denied("Toko belum terverifikasi aktif")
+    return matches[0]
+
+def native_conflict(db,broker,rule):
+    data=run_account(db,broker,rule.account_id,"order_auto_pack_rules",{})
+    if not data["complete"]:
+        return True
+    for row in data["rows"]:
+        if row.get("isEnabled") in (False,0,"0"):
+            continue
+        if row.get("isApplyAllShop") not in (False,0,"0") or not isinstance(row.get("shopIds"),list) or rule.store_id in row["shopIds"]:
+            return True
+    return False
+
+def scan(db,broker,rule):
+    found=[];seen=set();total=None
+    for page in range(1,MAX_PAGES+1):
+        data=run_account(db,broker,rule.account_id,"orders",{"platform":rule.platform,"tab":"waitProcess","page":page,"page_size":50})
+        if total is None:
+            total=data["total"]
+        if data["total"]!=total:
+            raise BrokerError("Antrean berubah selama pemeriksaan")
+        for row in data["orders"]:
+            if not candidate(row,rule):
+                continue
+            order=row.get("platformOrderSn")
+            if not isinstance(order,str) or not order or order in seen:
+                raise BrokerError("Identitas pesanan ambigu")
+            seen.add(order)
+            if not db.get(OrderWriteIntent,(rule.account_id,rule.store_id,order)):
+                found.append(order)
+        if data["complete"]:
+            return found,True
+    return found,False
+
+def guard(db,target,actor_id,generation,row,info):
+    from seller.order_actions import blocked
+    rule=db.get(AutoOrderRule,(target.account_id,target.store_id),populate_existing=True)
+    if not rule or not rule.enabled or rule.generation!=generation or rule.actor_id!=actor_id or not within_hours(rule):
+        raise Denied("Aturan otomasi berubah atau di luar jam operasi")
+    managing_actor(db,rule)
+    if blocked(row,info) or not candidate({**info,**row},rule):
+        raise Denied("Pesanan tidak memenuhi syarat otomasi")
+    db.rollback()
+
+def view(rule):
+    return {"account_id":rule.account_id,"store_id":rule.store_id,"platform":rule.platform,"enabled":rule.enabled,
+            "start_hour":rule.start_hour,"end_hour":rule.end_hour,"courier":rule.courier,
+            "next_due_at":rule.next_due_at,"last_run_at":rule.last_run_at,"last_result":rule.last_result}
+
+def run_one(db,broker):
+    from seller.order_actions import ArrangeOrder,execute
+    rule=db.scalar(select(AutoOrderRule).where(AutoOrderRule.enabled==True,AutoOrderRule.next_due_at<=now())
+                   .order_by(AutoOrderRule.next_due_at).limit(1).with_for_update(skip_locked=True))
+    if rule is None:
+        db.rollback()
+        return False
+    key=(rule.account_id,rule.store_id);generation=rule.generation
+    rule.next_due_at=now()+INTERVAL
+    db.commit()
+    result={"processed":0,"skipped":0,"uncertain":0,"state":"ok"}
+    try:
+        actor=managing_actor(db,rule)
+        if not within_hours(rule):
+            result["state"]="outside_hours"
+        else:
+            verify_store(db,broker,rule)
+            if native_conflict(db,broker,rule):
+                result["state"]="native_rule_conflict"
+            else:
+                orders,complete=scan(db,broker,rule)
+                result.update(eligible=len(orders),scan_complete=complete)
+                for order in orders[:MAX_PER_SCAN]:
+                    target=ArrangeOrder(account_id=key[0],store_id=key[1],order_id=order,method="platform_default")
+                    try:
+                        dry=execute(db,broker,actor,"arrange",target,channel="system",auto_generation=generation)
+                        confirmed=target.model_copy(update={"dry_run":False,"confirm":True,"intent_token":dry["intent_token"]})
+                        execute(db,broker,actor,"arrange",confirmed,channel="system",auto_generation=generation)
+                        result["processed"]+=1
+                    except (Denied,BrokerError):
+                        if db.get(OrderWriteIntent,(*key,order)):
+                            result["uncertain"]+=1
+                            break
+                        result["skipped"]+=1
+    except (Denied,BrokerError):
+        result["state"]="blocked"
+    current=db.get(AutoOrderRule,key,populate_existing=True)
+    if current and current.generation==generation:
+        current.last_result=result
+        current.last_run_at=now()
+    db.commit()
+    return True
