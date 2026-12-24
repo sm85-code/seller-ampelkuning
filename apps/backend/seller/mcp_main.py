@@ -103,6 +103,8 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_lifecycle_products": (NATIVE_STATUS["easyboss_native_lifecycle_products"],"Daftar produk satu toko domestik aktif dengan status native onsale/forsale. 20 per halaman, termasuk kelayakan aksi siklus produk."),
+    "easyboss_native_change_product_lifecycle": (NATIVE_ACTIONS["easyboss_native_change_product_lifecycle"][1],"List ulang, delist, atau hapus satu produk Shopee/TikTok/Lazada dari daftar native. Hapus hanya forsale dan acknowledge_delete wajib; tolak produk promosi/global. Dry run dan konfirmasi identik."),
     "easyboss_native_create_shelf_slot": (NATIVE_ACTIONS["easyboss_native_create_shelf_slot"][1],"Tambah satu slot pada rak terverifikasi; kode unik, tanpa stock opname aktif. Dry run dan konfirmasi identik."),
     "easyboss_native_rename_shelf_slot": (NATIVE_ACTIONS["easyboss_native_rename_shelf_slot"][1],"Ubah kode slot kosong tanpa memindahkan rak atau tipe. Dry run dan konfirmasi identik."),
     "easyboss_native_delete_shelf_slot": (NATIVE_ACTIONS["easyboss_native_delete_shelf_slot"][1],"Hapus satu slot tanpa stok atau barang; konfirmasi dampak wajib. Dry run dan konfirmasi identik."),
