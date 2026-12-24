@@ -45,6 +45,9 @@ class Page(Args):
 class WarehouseGoods(Page):
     page_size: Literal[20] = 20
 
+class PurchaseOrdersPage(WarehouseGoods):
+    tab: Literal["all","hasSend"] = "all"
+
 class ShopCategoryPage(WarehouseGoods):
     shop_id: str = Field(min_length=1,max_length=100)
 
@@ -138,7 +141,7 @@ CATALOG = {
     **{key:Binding(spec.method,spec.path,REMAINING_ARGS[spec.arg_kind],spec.domain,spec.description) for key,spec in REMAINING_READS.items()},
     **{key:Binding(spec.method,spec.path,ShopCategoryPage if spec.shop_filter=="shopId" else WarehouseGoods if spec.mode=="page" else Empty,"products",spec.description) for key,spec in PRODUCT_READS.items()},
     **{key:Binding("GET",spec[0],WarehouseGoods if spec[2]=="page" else CommissionSettings if spec[2]=="commission" else Empty,"orders" if key.startswith("order_") else "system",spec[-1]) for key,spec in CONFIG_READS.items()},
-    **{key:Binding(spec[0],EXTRA_ROOT+spec[1],WarehouseGoods,"purchase" if key.startswith("purchase_") else "warehouse",spec[-1]) for key,spec in EXTRA_LISTS.items()},
+    **{key:Binding(spec[0],EXTRA_ROOT+spec[1],PurchaseOrdersPage if key=="purchase_orders" else WarehouseGoods,"purchase" if key.startswith("purchase_") else "warehouse",spec[-1]) for key,spec in EXTRA_LISTS.items()},
     **{key:Binding(spec[0],EXTRA_ROOT+spec[1],Empty,"purchase" if key.startswith("purchase_") else "warehouse",spec[-1]) for key,spec in EXTRA_READS.items()},
     **{key:Binding(spec[0],spec[1],WarehouseGoods,"warehouse",WAREHOUSE_DESCRIPTIONS[key]) for key,spec in WAREHOUSE_LISTS.items()},
     **{key:Binding("GET",spec[0],Empty,"warehouse",WAREHOUSE_DESCRIPTIONS[key]) for key,spec in WAREHOUSE_COUNTS.items()},
@@ -202,7 +205,7 @@ def payload(key,a,shop_ids=()):
         return config_payload(key,a)
     if key in EXTRA_LISTS:
         spec=EXTRA_LISTS[key]
-        return {spec[-2]:a.page,"pageSize":a.page_size,**spec[3]}
+        return {spec[-2]:a.page,"pageSize":a.page_size,**spec[3],**({"tab":a.tab} if key=="purchase_orders" else {})}
     if key in EXTRA_READS:
         return EXTRA_READS[key][2]
     if key in WAREHOUSE_LISTS:

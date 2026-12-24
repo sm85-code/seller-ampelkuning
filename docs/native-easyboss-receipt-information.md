@@ -1,0 +1,3 @@
+# Receipt filter and information-only pages
+
+Find Pending Receipt UI capture in seller-warehouse-remaining-clicks.log uses the existing goods purchase list POST with tab=hasSend. Reuse the already verified exact PO filters and existing binding, not a duplicate tool. No receipt execution or lookup contract. The information directory is an audit snapshot, not live external browsing; it provides only verified URLs, UI labels, and limits. Distribution activation UI and zero authorized providers reconfirmed 24 Dec 2026. Provider-dependent actions are unavailable in the audited account, not universally disabled. No activation, purchases, language changes or actual store mutations.

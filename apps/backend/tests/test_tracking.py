@@ -132,8 +132,13 @@ def test_capability_inventory_is_super_admin_only(mcp_env):
     assert sum(x["pages"] for x in result["domains"])==result["page_dispositions"]==133
     assert result["observed_xhr"]==351 and not result["erp_integration"] and not result["auto_cancel"]
     assert result["runtime_read_bindings"]==147
-    assert (result["held_pages"],result["partial_pages"],result["package_unavailable_pages"])==(19,111,3)
-    assert result["held_pages"]+result["partial_pages"]+result["package_unavailable_pages"]==133
+    assert (result["held_pages"],result["partial_pages"],result["information_pages"],result["account_unavailable_pages"],result["package_unavailable_pages"])==(7,114,6,3,3)
+    assert sum(result[k] for k in ("held_pages","partial_pages","information_pages","account_unavailable_pages","package_unavailable_pages"))==133
+    info=call(env.client,access,"easyboss_ui_information",{})["structuredContent"]
+    assert {x["page"] for x in info["information_only"]}=={84,116,119,120,122,123}
+    assert {x["page"] for x in info["partial_information"]}=={117,121}
+    assert {x["page"] for x in info["account_unavailable"]}=={75,89,90}
+    assert not info["external_navigation"] and all(x["reason"] for x in result["account_unavailable"])
     from seller.mcp_catalog import metadata,CATALOG
     from seller.warehouse_operations import LISTS
     from seller.warehouse_catalog_extra import LISTS as EXTRA_LISTS
@@ -146,3 +151,4 @@ def test_capability_inventory_is_super_admin_only(mcp_env):
     assert all(x["held"] for x in result["domains"])
     with DB(env.db) as d:
         assert invoke(d,env.broker,d.get(User,"staff"),"easyboss_capability_inventory",{},SCOPE)["isError"]
+        assert invoke(d,env.broker,d.get(User,"staff"),"easyboss_ui_information",{},SCOPE)["isError"]

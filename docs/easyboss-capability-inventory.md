@@ -70,7 +70,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 63 | PURCHASE | /purchase/suggest | empty | list, detail, export, settings_get | generate_po, defer, quantity_update, supplier_update, settings_update | Native out-of-stock suggestions, configuration and running status; other filters/actions held |
 | 64 | PURCHASE | /purchase/goods | empty | list, detail, export, print | create, update, import, submit, approve, reject, cancel | Native PO list and counts; detail, other filters and actions held |
 | 65 | PURCHASE | /purchase/modify_orders | empty | list, detail | create, approve, reject, resubmit | Native modification list and counts; detail and actions held |
-| 66 | PURCHASE | /warehouse/warehousing | verified | pending_list, lookup | receive | Held; no verified runtime contract for this page |
+| 66 | PURCHASE | /warehouse/warehousing | verified | pending_list, lookup | receive | Native purchase_orders tab=hasSend captured via Find Pending Receipt; receive and exact lookup held |
 | 67 | PURCHASE | /warehouse/logs | empty | list, detail | — | Native list (empty live; UI-derived scalar projection); detail and other actions held |
 | 68 | PURCHASE | /purchase/supplier | empty | list, detail, export | create, update, import, delete, sort | Native supplier list excluding contacts and account details; single zero-goods/zero-purchases deletion (blocked UI capture, synthetic tests); other actions/detail and populated live verification held |
 | 69 | WAREHOUSE | /warehouse/goods/index | empty | list, detail, groups_list, export | create, update, group_update, bulk_update, import | Single-mode goods list (empty live, official UI schema) and counts; detail, groups, other modes and mutations held |
@@ -79,7 +79,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 72 | WAREHOUSE | /warehouse/goods_storage_rsync | empty | list, detail, records_list | create, update, delete, sync | Native internal stock-sync rule list and source counts; records and actions held |
 | 73 | WAREHOUSE | /warehouse/move_goods | verified | form_get, preview | import | Held; no verified runtime contract for this page |
 | 74 | WAREHOUSE | /warehouse/retail_goods | empty | list, detail | create, update | Held; no verified runtime contract for this page |
-| 75 | WAREHOUSE | /warehouse/distribution/start_using | locked | get | enable | Held; no verified runtime contract for this page |
+| 75 | WAREHOUSE | /warehouse/distribution/start_using | locked | get | enable | Account unavailable: distribution not enabled; confirmed 24 Dec 2026; activation not attempted |
 | 76 | WAREHOUSE | /warehouse/checklist | empty | list, detail, print | stock_in, import, bulk_update | Native inventory list, totals and safety warning; detail and actions held |
 | 77 | WAREHOUSE | /warehouse/batch_storage | empty | list, detail, export | — | Native list, change log and unlocked non-defective batch stock adjustment (UI capture; synthetic only); bin relocation/export held |
 | 78 | WAREHOUSE | /warehouse/outbound | empty | list, detail, export | stock_out, stock_in | Held; no verified runtime contract for this page |
@@ -88,13 +88,13 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 81 | WAREHOUSE | /warehouse/print_template/index | empty | list, detail, preview | create, update | Native goods barcode template list; preview, other types and actions held |
 | 82 | WAREHOUSE | /warehouse/transfer | empty | list, detail | create, update, submit, approve | Native list/detail projection and confirmed pending delete/execute (UI capture; synthetic only); creation/edit/import/export and other actions held |
 | 83 | WAREHOUSE | /warehouse/warehouse_take_stock | empty | list, detail, print | create, update, submit, approve | Native waiting list, counts, detail/start/delete (UI capture; synthetic only); creation/edit/count/confirm/other actions held |
-| 84 | WAREHOUSE | /warehouse/pda_work | verified | app_info, equipment_info | buy_equipment | Held; no verified runtime contract for this page |
+| 84 | WAREHOUSE | /warehouse/pda_work | verified | app_info, equipment_info | buy_equipment | Information-only: audited PDA/Android and WeChat Mini Program, equipment info; no purchase |
 | 85 | WAREHOUSE | /warehouse/in_out_management/in | empty | list, detail, export, print | create, import, submit | Native list/detail projection and confirmed pending delete/execute (UI capture; synthetic only); creation/edit/import/export and other actions held |
 | 86 | WAREHOUSE | /warehouse/return_goods/index | empty | list, detail, lookup | bulk_receive, scan_receive, sync | Native list (empty live; UI-derived scalar projection); detail and other actions held |
 | 87 | WAREHOUSE | /warehouse/in_out_management/out | empty | list, detail, export, print | create, submit | Native list/detail projection and confirmed pending delete/execute (UI capture; synthetic only); creation/edit/import/export and other actions held |
 | 88 | WAREHOUSE | /warehouse/third_warehouse/goods | empty | list, detail | map, unmap | Native third-party price configuration; inventory/map/unmap held |
-| 89 | WAREHOUSE | /warehouse/push_products | empty | list, detail | push | Held; no verified runtime contract for this page |
-| 90 | WAREHOUSE | /warehouse/third_warehouse/bundle_goods | empty | list, detail | create, map | Held; no verified runtime contract for this page |
+| 89 | WAREHOUSE | /warehouse/push_products | empty | list, detail | push | Account unavailable for push: no authorized third-party provider on 24 Dec; list/detail contract not verified |
+| 90 | WAREHOUSE | /warehouse/third_warehouse/bundle_goods | empty | list, detail | create, map | Account unavailable for mapping: no authorized third-party provider on 24 Dec; list/detail contract not verified |
 | 91 | WAREHOUSE | /warehouse/third_warehouse/stock_order | empty | list, detail | create, update, submit, approve | Native third-party replenishment order list; detail and actions held |
 | 92 | WAREHOUSE | /warehouse/third_warehouse/auth_list | verified | providers_list, authorized_list | authorize | Native authorized provider list (no credentials/contact), unauthorized count and provider directory; authorization held |
 | 93 | WAREHOUSE | /warehouse/third_warehouse/stock_up_suggest | empty | list, detail, export, settings_get | generate_order, quantity_update, safety_stock_update, settings_update, merchant_update | Native third-party stocking suggestions, config and running status; other filters/actions held |
@@ -120,14 +120,14 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 113 | SYSTEM | /account/buy_history | empty | list, detail | — | Native valid service history total; list rows and detail held |
 | 114 | PRODUCTS | /common_collect_box/claim_setting?platform=shopee (Upload Settings Shopee) | verified | get, keywords_list, groups_list | update, keywords_update, groups_update | Native Shopee upload template list; details/settings and updates held |
 | 115 | SYSTEM | /auth_shop/index?platform=shopee (Stores Authorization Shopee) | verified | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Store list and local sync only |
-| 116 | HEADER | unknown (APP) | verified | info | — | Held; no verified runtime contract for this page |
-| 117 | HEADER | unknown (Language) | verified | options_list | update | Held; no verified runtime contract for this page |
+| 116 | HEADER | unknown (APP) | verified | info | — | Information-only: audited APP/Android and WeChat Mini Program popover; no QR scan |
+| 117 | HEADER | unknown (Language) | verified | options_list | update | Audited language options exposed as information; update held |
 | 118 | HEADER | unknown (Sync) | partial | status | sync | Local Seller sync status only; native global sync held |
-| 119 | HEADER | /en-us/help_center/index.html (Help Center) | verified | directory, search, article_get | — | Held; no verified runtime contract for this page |
-| 120 | HEADER | /id/help_center/index.html (Help Center Indonesia) | verified | directory, search, article_get | — | Held; no verified runtime contract for this page |
-| 121 | HEADER | unknown (User icon/account settings) | verified | profile_get, preferences_get | profile_update, preferences_update, password_change | Held; no verified runtime contract for this page |
-| 122 | SYSTEM | https://www.askchat.com/ (Customer Service) | verified | link_get | — | Held; no verified runtime contract for this page |
-| 123 | HOME | https://www.topwms.com/ (TopWMS) | verified | link_get | — | Held; no verified runtime contract for this page |
+| 119 | HEADER | /en-us/help_center/index.html (Help Center) | verified | directory, search, article_get | — | Information-only: official English help link and observed categories |
+| 120 | HEADER | /id/help_center/index.html (Help Center Indonesia) | verified | directory, search, article_get | — | Information-only: official Indonesian help link and observed categories |
+| 121 | HEADER | unknown (User icon/account settings) | verified | profile_get, preferences_get | profile_update, preferences_update, password_change | Audited menu information exposed; account detail and mutations held |
+| 122 | SYSTEM | https://www.askchat.com/ (Customer Service) | verified | link_get | — | Information-only: audited external AskChat link; no external navigation |
+| 123 | HOME | https://www.topwms.com/ (TopWMS) | verified | link_get | — | Information-only: audited external TopWMS link; no external navigation |
 | 124 | SYSTEM | /account/setting/exchange_rate (Account settings) | empty | list | create, update, delete | Native account exchange rate list and currency codes; actions held |
 | 125 | WAREHOUSE | /warehouse/third_warehouse/warehouse_list (Third-party warehouse) | empty | list | — | Native authorized provider list with warehouse projection; other detail held |
 | 126 | SYSTEM | /account/setting (Account settings) | verified | get | preferences_update, password_reset | Native account settings options/defaults; preference/password actions held |
