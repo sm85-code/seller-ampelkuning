@@ -15,7 +15,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 8 | PRODUCTS | /common_collect_box/product_template (General Functions) | empty | list, detail | create, update, delete | Native Shopee template list; other platforms/detail/actions held |
 | 9 | PRODUCTS | /common_collect_box/product_move (General Functions) | verified | list, preview | copy, copy_store, sync | Native Shopee copy groups and task counts; product selection/detail/copy/actions held |
 | 10 | PRODUCTS | /common_collect_box/price_template/index (General Functions) | empty | list, detail, calculate_preview | create, update, delete | Native Shopee price template list; detail/calculation/actions held |
-| 11 | PRODUCTS | /common_collect_box/watermark/index (General Functions) | empty | list, detail, groups_list | create, update, delete, groups_update | Held; no verified runtime contract for this page |
+| 11 | PRODUCTS | /common_collect_box/watermark/index (General Functions) | empty | list, detail, groups_list | create, update, delete, groups_update | Native watermark groups; templates and mutations held |
 | 12 | PRODUCTS | /picture/index (General Functions) | empty | list, detail, download, recycle_bin_list, groups_list, capacity_get | upload, bulk_delete, groups_update, restore, purge, upgrade | Native picture system list and categories; other types/download/capacity/actions held |
 | 13 | PRODUCTS | /common_collect_box/price_warning/index (General Functions) | verified | get | update | Held; no verified runtime contract for this page |
 | 14 | PRODUCTS | /common_collect_box/item_info_united/index (General Functions) | empty | list, detail | create, update, delete | Native linkage platform/shop choice counts; group list/detail/actions held |
@@ -32,30 +32,30 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 25 | PRODUCTS | /shopee/marketing/voucher (Shopee (Products)) | empty | list, detail, analysis | create, update, auto_continue, sync | Native voucher list and auto-extension status; detail/analytics/actions held |
 | 26 | PRODUCTS | /shopee/marketing/add_on_deal (Shopee (Products)) | empty | list, detail, analysis | create, update, auto_continue, sync | Native add-on deal list/count and auto-extension status; detail/analytics/actions held |
 | 27 | PRODUCTS | /shopee/marketing/bundle_deal (Shopee (Products)) | empty | list, detail, analysis | create, update, auto_continue, sync | Native bundle deal list/count and auto-extension status; detail/analytics/actions held |
-| 28 | PRODUCTS | /shopee/marketing/advertisement_activity (Shopee (Products)) | verified | list, detail, entitlement_get | — | Held; no verified runtime contract for this page |
-| 29 | PRODUCTS | /shopee/marketing/advertisement (Shopee (Products)) | verified | list, detail, entitlement_get | — | Held; no verified runtime contract for this page |
-| 30 | PRODUCTS | /shopee/marketing/flash_sale (Shopee (Products)) | empty | list, detail | create, update, auto_continue, sync | Held; no verified runtime contract for this page |
+| 28 | PRODUCTS | /shopee/marketing/advertisement_activity (Shopee (Products)) | verified | list, detail, entitlement_get | — | Native campaign list and status counts; detail and other filters held |
+| 29 | PRODUCTS | /shopee/marketing/advertisement (Shopee (Products)) | verified | list, detail, entitlement_get | — | Native eight-day daily advertising performance (CNY); other analytics held |
+| 30 | PRODUCTS | /shopee/marketing/flash_sale (Shopee (Products)) | empty | list, detail | create, update, auto_continue, sync | Native flash sale list/count and extension state; details/actions held |
 | 31 | PRODUCTS | /tiktok/collect_box/items (TikTok (Products)) | empty | list, detail | create, update, delete, publish, unlist, bulk_update, sync | Native five-tab draft/publication list and counts; detail, creation, update, delete, publish and other actions held |
 | 32 | PRODUCTS | /tiktok/item/item (TikTok (Products)) | verified | list, detail | create, update, delete, publish, unlist, bulk_update, sync | List/detail/price/stock/title/typed attributes/local sync; native per-store full sync/status; lifecycle and creation held |
 | 33 | PRODUCTS | /tiktok/marketing/discount (TikTok (Products)) | empty | list, detail | create, update, auto_continue, sync | Native discount page promotion list and auto-extension status; detail/actions held |
 | 34 | PRODUCTS | /tiktok/marketing/flashSale (TikTok (Products)) | empty | list, detail | create, update, auto_continue, sync | Native flash sale list/count and auto-extension status; detail/actions held |
 | 35 | PRODUCTS | /tiktok/marketing/voucher (TikTok (Products)) | verified | list, detail | create, update, auto_continue, sync | Native voucher list/count and sync status; detail/actions held |
-| 36 | PRODUCTS | /auth_shop/index?platform=daraz (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Held; no verified runtime contract for this page |
-| 37 | PRODUCTS | /auth_shop/index?platform=akulaku (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Held; no verified runtime contract for this page |
-| 38 | PRODUCTS | /auth_shop/index?platform=tokopediaTk (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Held; no verified runtime contract for this page |
-| 39 | PRODUCTS | /auth_shop/index?platform=tokopedia (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Held; no verified runtime contract for this page |
+| 36 | PRODUCTS | /auth_shop/index?platform=daraz (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Native platform store/group reads; authorization/actions held |
+| 37 | PRODUCTS | /auth_shop/index?platform=akulaku (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Native platform store/group reads; authorization/actions held |
+| 38 | PRODUCTS | /auth_shop/index?platform=tokopediaTk (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Native platform store/group reads; authorization/actions held |
+| 39 | PRODUCTS | /auth_shop/index?platform=tokopedia (Other platform shop auth (reached from Products menu "Other platforms"):) | empty | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Native platform store/group reads; authorization/actions held |
 | 40 | ORDERS | /order/package/index | verified | list, detail, count, filter_get, export, print_subproduct | filter_update, collection_update, refresh_rule, import_logistics, sync, accept, ship, bulk_accept, bulk_ship | List/count/detail/options/confirmed arrange/label/local sync; native account-wide fixed-day sync/status; other actions held |
 | 41 | ORDERS | /order/package/all | verified | list, detail, count, filter_get, export, print_subproduct | filter_update, sync | List/count/detail/options/confirmed arrange/label/local sync; native account-wide fixed-day sync/status; other actions held |
-| 42 | ORDERS | /order/scan_inspection | empty | lookup, settings_get | inspect, settings_update | Held; no verified runtime contract for this page |
-| 43 | ORDERS | /order/scanShipment | empty | lookup, records_list, settings_get, print_receipt | ship, settings_update | Held; no verified runtime contract for this page |
-| 44 | ORDERS | /order/cancel_order_list | empty | list, detail, export, print_label | approve, reject | Held; no verified runtime contract for this page |
-| 45 | ORDERS | /order/manual_order | verified | form_get, detail | create, update, ship | Held; no verified runtime contract for this page |
-| 46 | ORDERS | /order/retail_order | verified | form_get, sku_lookup, print_receipt | create, upload_voucher | Held; no verified runtime contract for this page |
+| 42 | ORDERS | /order/scan_inspection | empty | lookup, settings_get | inspect, settings_update | Native configuration presence; inspection and settings updates held |
+| 43 | ORDERS | /order/scanShipment | empty | lookup, records_list, settings_get, print_receipt | ship, settings_update | Native configuration presence; scan/ship/records and settings updates held |
+| 44 | ORDERS | /order/cancel_order_list | empty | list, detail, export, print_label | approve, reject | Native pending cancellation requests and counts; no approval/rejection/automatic cancellation |
+| 45 | ORDERS | /order/manual_order | verified | form_get, detail | create, update, ship | Native manual store/currency options; form detail and creation held |
+| 46 | ORDERS | /order/retail_order | verified | form_get, sku_lookup, print_receipt | create, upload_voucher | Native retail store options; SKU lookup and creation held |
 | 47 | ORDERS | /stat/profit_statistics/detail | verified | list, detail | — | Profit summary only; detailed list/export held |
 | 48 | ORDERS | /order/commission_rate_setting | verified | get | update | Native commission settings list for Lazada, TikTok and Tokopedia Shop; category detail and updates held |
-| 49 | ORDERS | /purchase/after_sale_order | verified | list, detail, export | return_stock_in, notes_update, tag_update, sync | Held; no verified runtime contract for this page |
-| 50 | ORDERS | /order/setting/logistics_agent | verified | get, templates_list | update, template_update | Held; no verified runtime contract for this page |
-| 51 | ORDERS | /order/setting/pickup_address | verified | get | update | Held; no verified runtime contract for this page |
+| 49 | ORDERS | /purchase/after_sale_order | verified | list, detail, export | return_stock_in, notes_update, tag_update, sync | Native Shopee refunding list and counts; other platforms/actions held |
+| 50 | ORDERS | /order/setting/logistics_agent | verified | get, templates_list | update, template_update | Native logistics agent list without credentials; templates/actions held |
+| 51 | ORDERS | /order/setting/pickup_address | verified | get | update | Native pickup configuration presence; address detail/actions held |
 | 52 | ORDERS | /order/logistics_tracking | verified | list, detail, export | start_tracking, stop_tracking | List/detail/local sync; native normal trace retry and paused trace Activate Again; manual stop not exposed in current UI, export held |
 | 53 | ORDERS | /order/customer_management/customer_list | empty | list, detail | create, update | Held; no verified runtime contract for this page |
 | 54 | ORDERS | /order/setting/package_auto_arrange | verified | list, detail | create, update, delete | Native auto pack rule list with bounded rule content; full detail and actions held |
@@ -74,7 +74,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 67 | PURCHASE | /warehouse/logs | empty | list, detail | — | Native list (empty live; UI-derived scalar projection); detail and other actions held |
 | 68 | PURCHASE | /purchase/supplier | empty | list, detail, export | create, update, import, delete, sort | Native supplier list excluding contacts and account details; detail and actions held |
 | 69 | WAREHOUSE | /warehouse/goods/index | empty | list, detail, groups_list, export | create, update, group_update, bulk_update, import | Single-mode goods list (empty live, official UI schema) and counts; detail, groups, other modes and mutations held |
-| 70 | WAREHOUSE | /warehouse/goods/match | verified | list, detail | auto_map, import, sync, map, unmap | Held; no verified runtime contract for this page |
+| 70 | WAREHOUSE | /warehouse/goods/match | verified | list, detail | auto_map, import, sync, map, unmap | Native TikTok SKU mapping list scoped to one store; other platforms/details/actions held |
 | 71 | WAREHOUSE | /warehouse/packaging | empty | list, detail | create, update | Native list, log and single packaging add/edit/fixed stock/delete (UI capture; synthetic only); other detail held |
 | 72 | WAREHOUSE | /warehouse/goods_storage_rsync | empty | list, detail, records_list | create, update, delete, sync | Native internal stock-sync rule list and source counts; records and actions held |
 | 73 | WAREHOUSE | /warehouse/move_goods | verified | form_get, preview | import | Held; no verified runtime contract for this page |
@@ -92,14 +92,14 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 85 | WAREHOUSE | /warehouse/in_out_management/in | empty | list, detail, export, print | create, import, submit | Native list/detail projection and confirmed pending delete/execute (UI capture; synthetic only); creation/edit/import/export and other actions held |
 | 86 | WAREHOUSE | /warehouse/return_goods/index | empty | list, detail, lookup | bulk_receive, scan_receive, sync | Native list (empty live; UI-derived scalar projection); detail and other actions held |
 | 87 | WAREHOUSE | /warehouse/in_out_management/out | empty | list, detail, export, print | create, submit | Native list/detail projection and confirmed pending delete/execute (UI capture; synthetic only); creation/edit/import/export and other actions held |
-| 88 | WAREHOUSE | /warehouse/third_warehouse/goods | empty | list, detail | map, unmap | Held; no verified runtime contract for this page |
+| 88 | WAREHOUSE | /warehouse/third_warehouse/goods | empty | list, detail | map, unmap | Native third-party price configuration; inventory/map/unmap held |
 | 89 | WAREHOUSE | /warehouse/push_products | empty | list, detail | push | Held; no verified runtime contract for this page |
 | 90 | WAREHOUSE | /warehouse/third_warehouse/bundle_goods | empty | list, detail | create, map | Held; no verified runtime contract for this page |
 | 91 | WAREHOUSE | /warehouse/third_warehouse/stock_order | empty | list, detail | create, update, submit, approve | Native third-party replenishment order list; detail and actions held |
 | 92 | WAREHOUSE | /warehouse/third_warehouse/auth_list | verified | providers_list, authorized_list | authorize | Native authorized provider list (no credentials/contact), unauthorized count and provider directory; authorization held |
 | 93 | WAREHOUSE | /warehouse/third_warehouse/stock_up_suggest | empty | list, detail, export, settings_get | generate_order, quantity_update, safety_stock_update, settings_update, merchant_update | Native third-party stocking suggestions, config and running status; other filters/actions held |
 | 94 | DATA | /stat/summary | verified | summary, ranking | — | Native today/yesterday order metrics, today hourly trend, daily platform ranking/trend; SKU ranking and additional filters held |
-| 95 | DATA | /stat/data_large_screen | empty | summary, ranking, trend | — | Held; no verified runtime contract for this page |
+| 95 | DATA | /stat/data_large_screen | empty | summary, ranking, trend | — | Native country totals and screen access setting; other rankings/trends held |
 | 96 | DATA | /stat/profit_statistics/overview | verified | summary | — | Profit summary only |
 | 97 | DATA | /stat/profit_statistics/detail | verified | list, detail | — | Profit summary only; detailed list/export held |
 | 98 | DATA | /stat/item/summary | verified | list, export | — | Native seven-day product indicators/trend; export and additional filters held |
@@ -112,11 +112,11 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 105 | DATA | /stat/platform/settlement | verified | list, detail, export | — | Settlement summary only; detailed list/export held |
 | 106 | DATA | /stat/order_work/statistics | verified | list | — | Held; no verified runtime contract for this page |
 | 107 | SYSTEM | /auth_shop/index | verified | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sync, sort | Store list and local sync only |
-| 108 | SYSTEM | /auth_detail/index | verified | summary | — | Held; no verified runtime contract for this page |
-| 109 | SYSTEM | /stat/shop-health | verified | list, detail | — | Held; no verified runtime contract for this page |
+| 108 | SYSTEM | /auth_detail/index | verified | summary | — | Native all marketplace store status; other details held |
+| 109 | SYSTEM | /stat/shop-health | verified | list, detail | — | Native Shopee shop health summary/list and sync state; other platforms/detail held |
 | 110 | SYSTEM | /account/users | verified | list, detail | create, update, disable | Native members list; excludes login identifiers/IP, nested roles, detail and actions held |
 | 111 | SYSTEM | /account/roles | verified | list, detail | create, update, delete | Native roles list; permissions detail and actions held |
-| 112 | SYSTEM | /account/resource_package | verified | list, detail, entitlement_get | buy | Held; no verified runtime contract for this page |
+| 112 | SYSTEM | /account/resource_package | verified | list, detail, entitlement_get | buy | Native service catalog; buying excluded |
 | 113 | SYSTEM | /account/buy_history | empty | list, detail | — | Held; no verified runtime contract for this page |
 | 114 | PRODUCTS | /common_collect_box/claim_setting?platform=shopee (Upload Settings Shopee) | verified | get, keywords_list, groups_list | update, keywords_update, groups_update | Native Shopee upload template list; details/settings and updates held |
 | 115 | SYSTEM | /auth_shop/index?platform=shopee (Stores Authorization Shopee) | verified | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Store list and local sync only |
@@ -130,7 +130,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 123 | HOME | https://www.topwms.com/ (TopWMS) | verified | link_get | — | Held; no verified runtime contract for this page |
 | 124 | SYSTEM | /account/setting/exchange_rate (Account settings) | empty | list | create, update, delete | Native account exchange rate list and currency codes; actions held |
 | 125 | WAREHOUSE | /warehouse/third_warehouse/warehouse_list (Third-party warehouse) | empty | list | — | Native authorized provider list with warehouse projection; other detail held |
-| 126 | SYSTEM | /account/setting (Account settings) | verified | get | preferences_update, password_reset | Held; no verified runtime contract for this page |
+| 126 | SYSTEM | /account/setting (Account settings) | verified | get | preferences_update, password_reset | Native account settings options/defaults; preference/password actions held |
 | 127 | SYSTEM | /account/setting/tax_setting (Account settings) | verified | list | update | Held; no verified runtime contract for this page |
 | 128 | WAREHOUSE | /warehouse/shelf_management/shelf_list (Private warehouse) | empty | list | create, update, delete | Held; no verified runtime contract for this page |
 | 129 | SYSTEM | /auth_shop/index (Store authorization variant) | verified | list | — | Store list and local sync only |
