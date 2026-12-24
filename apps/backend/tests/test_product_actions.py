@@ -530,6 +530,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_list_drafts","easyboss_native_draft_counts",
         "easyboss_native_create_supplier","easyboss_native_rename_supplier","easyboss_native_delete_supplier",
         "easyboss_native_promotion_extension_settings","easyboss_native_update_promotion_extension","easyboss_native_price_warning_calculate","easyboss_native_price_warning_initialize","easyboss_native_price_warning_update","easyboss_native_move_goods_options","easyboss_native_move_goods_import",
+        "easyboss_native_copy_shopee_draft",
         "easyboss_native_create_purchase_draft","easyboss_native_review_purchase_order","easyboss_native_receive_purchase_order","easyboss_native_change_auto_pack_rule","easyboss_native_delete_price_template","easyboss_native_toggle_shopee_boost",
         "easyboss_native_lifecycle_products","easyboss_native_change_product_lifecycle",
         "easyboss_native_create_shelf_slot","easyboss_native_rename_shelf_slot","easyboss_native_delete_shelf_slot","easyboss_native_recycle_shelf_slot","easyboss_native_create_stocktake","easyboss_native_submit_stocktake","easyboss_native_complete_stocktake","easyboss_native_shelf_list","easyboss_native_retail_goods","easyboss_native_add_shelf","easyboss_native_expand_shelf","easyboss_native_rename_shelf","easyboss_native_delete_shelf","easyboss_native_set_retail_prices",

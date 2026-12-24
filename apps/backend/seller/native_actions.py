@@ -281,11 +281,17 @@ class NativePackRule(NativeWarehouseAction):
 class NativePriceTemplateDelete(NativeWarehouseAction):
     acknowledge_template_delete: bool = False
 
+class NativeDraftCopy(NativeWarehouseAction):
+    source_store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    target_store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    acknowledge_draft_copy: bool = False
+
 class NativeBoostToggle(NativeConfirmation):
     enabled: bool
     acknowledge_account_scope: bool = False
 
 ACTIONS = {
+    "easyboss_native_copy_shopee_draft": ("draft_copy",NativeDraftCopy),
     "easyboss_native_create_purchase_draft": ("po_create_draft",NativePurchaseDraft),
     "easyboss_native_review_purchase_order": ("po_review",NativePurchaseReview),
     "easyboss_native_receive_purchase_order": ("po_receive",NativePurchaseReceive),
