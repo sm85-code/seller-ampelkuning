@@ -20,8 +20,8 @@ body{font-size:var(--type-body);line-height:1.5}
 .content .metric strong,.content .home-marketplace dd,.content .summary-total strong,
 .content .order-stat strong,.content .product-metrics strong,.content .appearance-preview-metric strong,
 .sheet .product-metrics strong{font-size:var(--type-kpi);font-weight:750;line-height:1.2}
-.content .compact-order-summary .summary-total strong{font-size:var(--type-section)}
-.content .order-status-strip .chip strong{font-size:var(--type-body)}
+.content .compact-order-summary .summary-total strong{font-size:var(--type-kpi)}
+.content .order-status-strip .chip strong{font-size:var(--type-kpi);line-height:1.15}
 .content .record strong,.content .order-item strong,.sheet .order-item strong,
 .content .order-facts dd,.sheet .order-facts dd,.content .order-money strong,.sheet .order-money strong,
 .content .detail dd,.sheet .detail dd,.content .data-fields dd,.sheet .data-fields dd,
@@ -62,7 +62,7 @@ body{font-size:var(--type-body);line-height:1.5}
  :root{--type-page:1.4375rem;--type-section:1.0625rem;--type-kpi:1.1875rem;--type-body:.8125rem;--type-meta:.6875rem;--type-identifier:.8125rem}
  .content[data-page="orders"] .page-title h1{font-size:var(--type-page)}
  .content .order-identities .copy-number strong,.sheet .order-identities .copy-number strong{
-  font-size:clamp(var(--type-identifier-min),calc((100cqi - 26px) / var(--identifier-chars) * 1.42),var(--type-identifier));
+  font-size:var(--type-identifier);
   white-space:nowrap;overflow-x:auto;min-width:0
  }
  .topbar .theme select,:root[data-text-size="comfortable"] .topbar .theme select{font-size:var(--type-body);width:164px}
@@ -97,7 +97,7 @@ body{font-size:var(--type-body);line-height:1.5}
 @media(min-width:641px){
  .content .order-identities .order-number-row{flex-wrap:nowrap;align-self:start}
  .content .order-identities .copy-number{container-type:inline-size;width:100%}
- .content .order-identities .copy-number strong,.sheet .order-identities .copy-number strong{white-space:nowrap;overflow-wrap:normal;word-break:normal;overflow-x:auto;font-size:clamp(var(--type-identifier-min),calc((100cqi - 34px) / var(--identifier-chars) * 1.42),var(--type-identifier))}
+ .content .order-identities .copy-number strong,.sheet .order-identities .copy-number strong{white-space:nowrap;overflow-wrap:normal;word-break:normal;overflow-x:auto;font-size:var(--type-identifier)}
  .content .monitor-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr))}
  .content .monitor-card .monitor-identifier,.content .monitor-card .monitor-store{white-space:nowrap;overflow-wrap:normal;word-break:normal;min-width:0;overflow-x:auto}
  .content .monitor-card .monitor-store{max-width:100%}
@@ -105,13 +105,14 @@ body{font-size:var(--type-body);line-height:1.5}
 }
 @media(max-width:640px){
  .content .mobile-filter-row .search-form button,.content .filter-trigger{padding-inline:10px}
- .content .primary-choice-strip .chip{min-height:40px;padding:8px 12px}
- .content .compact-order-summary .order-status-strip .chip{min-height:40px;padding:8px 12px;gap:6px}
+ .content .primary-choice-strip .chip{min-height:var(--filter-control-height);padding:8px 12px}
+ .content .compact-order-summary .order-status-strip .chip{min-height:var(--filter-control-height);padding:8px 12px;gap:6px}
  .content .compact-order-summary .order-status-strip{padding:3px 1px 6px}
  .content .compact-order-summary{padding:7px 8px}
- .content .mobile-filter-bar{gap:7px}
+ .content .mobile-filter-bar{gap:var(--filter-control-gap)}
+ .content .mobile-filter-row.filter-row-no-search{justify-content:flex-end}
  .content .tabs{max-width:100%;overflow-x:auto;scrollbar-width:none}
- .content .tabs button{min-height:40px;flex:0 0 auto;white-space:nowrap}
+ .content .tabs button{min-height:var(--filter-control-height);flex:0 0 auto;white-space:nowrap}
  .order-card-detail .order-identities{grid-template-columns:minmax(0,1fr);grid-template-areas:"number" "meta" "tracking" "courier";gap:3px}
  .order-card-detail .labeled-tracking .copy-number{container-type:inline-size}
  .order-card-detail .order-courier{padding-left:0}
@@ -138,3 +139,9 @@ body{font-size:var(--type-body);line-height:1.5}
 .sheet .timeline-title{font-size:var(--type-body);font-weight:700;line-height:1.4;white-space:pre-line;overflow-wrap:break-word;word-break:normal}
 .sheet .timeline-content .tracking-message{margin:0;font-size:var(--type-body);line-height:1.5;white-space:pre-line;overflow-wrap:break-word;word-break:normal}
 @media(max-width:359px){.sheet .tracking-package-dates{grid-template-columns:1fr}}
+
+/* Semantic sizes override legacy page-specific font rules. */
+.content[data-page="reports"] .metric strong{font-size:var(--type-kpi)}
+.content .monitor-card .monitor-identifier,.content .monitor-card .monitor-carrier .monitor-identifier{font-size:var(--type-identifier);font-variant-numeric:tabular-nums;line-height:1.4}
+.content .order-identities .order-number .copy-number strong,.content .order-identities .order-tracking .copy-number strong,.sheet .order-identities .order-number .copy-number strong,.sheet .order-identities .order-tracking .copy-number strong{font-size:var(--type-identifier);white-space:nowrap;overflow-x:auto;min-width:0;max-width:100%}
+.content .mobile-filter-row .filter-trigger,.content .mobile-filter-row .search-form input,.content .mobile-filter-row .search-form button,.content .primary-choice-strip .chip,.content .compact-order-summary .order-status-strip .chip,.content .tabs button,.content .primary-only-bar .refresh-icon,.content .filters.refresh-only .refresh-icon{min-height:var(--filter-control-height);height:var(--filter-control-height);box-sizing:border-box}
