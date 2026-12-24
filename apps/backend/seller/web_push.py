@@ -17,7 +17,7 @@ from seller.crypto import SecretError
 from seller.models import PushDevice, PushDelivery, PushSeenOrder, SyncDataset, User, now, uid
 
 COOKIE = "__Host-seller_push_device"
-PROVIDERS = {"fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"}
+PROVIDERS = {"fcm.googleapis.com", "jmt17.google.com", "updates.push.services.mozilla.com", "web.push.apple.com"}
 PLATFORMS = {"shopee":"Shopee", "tiktok":"TikTok", "lazada":"Lazada"}
 
 
@@ -47,6 +47,9 @@ def valid_subscription(sub):
         url = urlsplit(sub["endpoint"])
         if (url.scheme != "https" or url.netloc not in PROVIDERS or not url.path.startswith("/")
                 or len(url.path)<10 or url.fragment or url.query):
+            return False
+        # Chromium non-stable channels can use the official legacy FCM staging host.
+        if url.netloc=="jmt17.google.com" and not re.fullmatch(r"/fcm/send/[A-Za-z0-9_:-]{10,2000}",url.path):
             return False
         public = decode(sub["keys"]["p256dh"])
         auth = decode(sub["keys"]["auth"])
