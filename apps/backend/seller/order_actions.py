@@ -187,25 +187,25 @@ def pdf_label(result, package_id):
         raise BrokerError("PDF resi tidak valid") from None
     return {"available": True, "pdf_base64": value}
 
-def execute(db, broker, user, action: Action, target, *, channel="dashboard"):
+def execute(db, broker, user, action: Action, target, *, channel="dashboard", auto_generation=None):
     if action == "arrange" and not target.dry_run:
         # Confirmed mutations and uncertain sends must never be replayed.
-        return _execute_once(db, broker, user, action, target, channel=channel)
+        return _execute_once(db, broker, user, action, target, channel=channel, auto_generation=auto_generation)
     recovery = {}
     try:
-        return _execute_once(db, broker, user, action, target, channel=channel, recovery=recovery)
+        return _execute_once(db, broker, user, action, target, channel=channel, recovery=recovery, auto_generation=auto_generation)
     except SessionExpired:
         run_account(db, broker, target.account_id, "status", {},
                     rejected_cookie=recovery.get("ciphertext"))
         recovery = {}
         try:
-            return _execute_once(db, broker, user, action, target, channel=channel, recovery=recovery)
+            return _execute_once(db, broker, user, action, target, channel=channel, recovery=recovery, auto_generation=auto_generation)
         except SessionExpired:
             invalidate_rejected_read_session(db, target.account_id, recovery.get("ciphertext"))
             raise
 
 
-def _execute_once(db, broker, user, action: Action, target, *, channel, recovery=None):
+def _execute_once(db, broker, user, action: Action, target, *, channel, recovery=None, auto_generation=None):
     actor_id = user.id
     account_id = target.account_id if db.get(EasyBossAccount, target.account_id) else None
     outcome = "denied"
@@ -258,6 +258,9 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                 else:
                     details["default_method"] = "platform_default"
             if action == "arrange":
+                if auto_generation is not None:
+                    from seller.auto_orders import guard
+                    guard(db,target,actor_id,auto_generation,row,info)
                 if raw_shopee_booked(row, info):
                     raise ShippingInputError("Pengiriman sudah diatur di Shopee. Periksa status dan cetak resi; jangan proses ulang.")
                 if not details["supported_methods"]:
@@ -291,12 +294,16 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                     if check_access(db, actor_id, target, True) != (context, ciphertext):
                         raise Denied("Sesi berubah")
                     require_tiktok_active(broker,cookies,info.get("platform"),target.store_id)
+                    if auto_generation is not None:
+                        guard(db,target,actor_id,auto_generation,row,info)
                     outcome = "unknown"
                     sent = True
                     if save is not None:
                         xhr(broker, cookies, "save", target.order_id, pid, params=save)
                         if check_access(db, actor_id, target, True) != (context, ciphertext):
                             raise Denied("Sesi berubah setelah penyimpanan metode")
+                        if auto_generation is not None:
+                            guard(db,target,actor_id,auto_generation,row,info)
                     result = xhr(broker, cookies, "arrange", target.order_id, pid, params=arrange)
                     validate_arranged(result, pid)
                     outcome = "ok"
