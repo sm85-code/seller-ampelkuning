@@ -63,7 +63,7 @@ def test_native_remaining_reads(mcp_env,monkeypatch):
     access=auth["access_token"]
     original=env.broker._transport
     seen=[]
-    state={"shops":"normal","wrong_shop":False,"missing_row_shop":False}
+    state={"shops":"normal","warehouses":"normal","wrong_shop":False,"missing_row_shop":False}
     def handler(req):
         account=req.headers["cookie"][-1]
         params=parse_qs(req.url.query.decode() if req.method=="GET" else req.content.decode(),keep_blank_values=True)
@@ -73,7 +73,9 @@ def test_native_remaining_reads(mcp_env,monkeypatch):
             return original.handle_request(req)
         if req.url.path=="/api/warehouse/setting/getWarehouseList":
             assert req.method=="GET" and not req.content
-            return httpx.Response(200,json={"result":"success","warehouseList":[{"warehouseId":"W"+account}]})
+            warehouse={"warehouseId":"W"+account}
+            data=[] if state["warehouses"]=="empty" else [warehouse,warehouse] if state["warehouses"]=="duplicate" else [warehouse]
+            return httpx.Response(200,json={"result":"success","warehouseList":data})
         candidates=[(k,s) for k,s in REMAINING_READS.items() if s.path==req.url.path]
         if not candidates:
             return original.handle_request(req)
@@ -112,6 +114,11 @@ def test_native_remaining_reads(mcp_env,monkeypatch):
     before=len(seen)
     for key in ("warehouse_goods_sales_summary","warehouse_stock_movement_count"):
         assert call(env.client,access,"easyboss_native_"+key,{"account_id":"A","warehouse_id":"WB"})["isError"]
+    for mode in ("empty","duplicate"):
+        state["warehouses"]=mode
+        for key in ("warehouse_goods_sales_summary","warehouse_stock_movement_count"):
+            assert call(env.client,access,"easyboss_native_"+key,{"account_id":"A","warehouse_id":"WA"})["isError"]
+    state["warehouses"]="normal"
     assert len(seen)==before
     name="easyboss_native_tiktok_sku_mapping"
     args={"account_id":"A","shop_id":"A"}
