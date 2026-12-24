@@ -1,4 +1,5 @@
 """Local opt-in order automation. No cancellation, dispatch, or native rule mutations."""
+import re
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
@@ -31,8 +32,8 @@ def candidate(row,rule):
             and row.get("appPackageOperateStatus")=="wait_audit"
             and normalized_status(row,"waitProcess")=="to_process"
             and not any(row.get(k) for k in ("logisticsNo","trackingNo","labelAvailable","isOnHoldOrder","isPendingStatus"))
-            and (rule.platform!="lazada" or row.get("platformPackageStatus") in (None,"","pending"))
-            and (not rule.courier or row.get("logisticsCompany")==rule.courier))
+            and row.get("platformPackageStatus") in (None,"",READY[rule.platform])
+            and (not rule.courier or (row.get("logisticsCompany") or row.get("logisticsName"))==rule.courier))
 
 def verify_store(db,broker,rule):
     data=run_account(db,broker,rule.account_id,"stores",{"platform":rule.platform})
@@ -65,7 +66,7 @@ def scan(db,broker,rule):
             if not candidate(row,rule):
                 continue
             order=row.get("platformOrderSn")
-            if not isinstance(order,str) or not order or order in seen:
+            if not isinstance(order,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",order) or order in seen:
                 raise BrokerError("Identitas pesanan ambigu")
             seen.add(order)
             if not db.get(OrderWriteIntent,(rule.account_id,rule.store_id,order)):

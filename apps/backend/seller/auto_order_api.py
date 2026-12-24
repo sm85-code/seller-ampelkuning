@@ -60,8 +60,6 @@ def save(payload:RuleInput,request:Request,user:User=Depends(current),db:DB=Depe
         fail(403,"Aktivasi memerlukan konfirmasi eksplisit.")
     key=(payload.account_id,payload.store_id)
     old=db.get(AutoOrderRule,key)
-    if old and old.platform!=payload.platform:
-        fail(409,"Platform aturan tidak sesuai toko.")
     if payload.enabled or old is None:
         try:
             verify_store(db,request.app.state.broker,payload)
