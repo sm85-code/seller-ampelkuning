@@ -71,7 +71,7 @@ const eventLabels:Record<string,string>={
  'shipped':'Dikirim','order created':'Pesanan Dibuat','pending':'Menunggu'
 }
 function cleanEvent(value:unknown){return typeof value==='string'?value.replace(/\r\n?/g,'\n').replace(/[\t ]+/g,' ').replace(/ *\n */g,'\n').replace(/\n{3,}/g,'\n\n').trim():value==null?'':String(value)}
-function translatedEvent(value:unknown){const text=cleanEvent(value);return text?eventLabels[text.toLowerCase()]??trackingText(text):''}
+function translatedEvent(value:unknown){const text=cleanEvent(value);return text?eventLabels[text.toLowerCase().replace(/[_-]+/g,' ')]??trackingText(text):''}
 function comparable(value:string){return value.toLocaleLowerCase('id-ID').replace(/[\s.!?;:]+/g,' ').trim()}
 export function timelineEvent(event:Record<string,unknown>){
  const heading=translatedEvent(event.title),description=translatedEvent(event.description),status=translatedEvent(event.platformLogisticsStatus)
