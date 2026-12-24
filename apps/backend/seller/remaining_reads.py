@@ -35,6 +35,10 @@ RETURN_PARAMS=(("tab","refunding"),("subTab","all"),("platform","shopee"),("appR
 DAILY="date currency impression clicks broadOrder broadOrderAmount broadGmvCurrency expenseCurrency ctr broadRoi"
 HEALTH="excellentShopCnt positiveShopCnt needToBeImprovedShopCnt negitiveShopCnt onPunishingShopCnt punishWarningShopCnt"
 REMAINING_READS={
+    "customer_count":spec("POST","/api/account/customer/searchCustomerList","customerList","count_page","","Jumlah pelanggan pada filter default; tidak membuka kontak atau detail","orders",(("pageSize",20),("page",1),("sortField","gmtModified"),("sortType","asc"))),
+    "logistics_print_templates_count":spec("GET","/api/logistics/agent/searchAccountLogisticsAgentPrintTemplateList","logisticsTemplateList","list_count","","Jumlah template cetak yang dikembalikan halaman pertama; bukan total seluruh halaman","orders",(("pageSize",20),("page",1))),
+    "resource_purchase_count":spec("GET","/api/user/app_resource/searchAppResourceOrderList","appResourceOrderList","count_page","","Jumlah riwayat paket berstatus valid; tidak membeli paket","system",(("pageNo",1),("pageSize",20),("appResourceOrderUseStatus","valid"))),
+    "order_report_distribution":spec("POST","/api/stat/order/getOrderCountRateList","rateList","rates","label rate","Distribusi jumlah pesanan per toko, tujuh hari hingga kemarin","reports",(("filterDays","7"),("dateType","day"),("shopFilterType","shopId"),("itemSplitType","shop")),scope="all"),
     "watermark_groups":spec("POST","/api/watermark/watermark/getWatermarkGroupList","group","list","watermarkGroupId name parentId level watermarkTotal","Grup watermark; template dan perubahan belum terverifikasi","products"),
     "shopee_ad_campaigns":spec("POST",ADS+"/searchProductCampaignList","promotionList","page","shopeeAdsProductCampaignId shopId platformCampaignId adType region biddingMethod campaignPlacement adName campaignStatus startTime endTime gmtStartTime gmtEndTime gmtLocalStartTime gmtLocalEndTime campaignBudget impression clicks ctr expense broadGmv broadOrder broadOrderAmount broadRoi broadCir cr cpc directOrder directOrderAmount directGmv directRoi directCir directCr cpdc gmtLastRsyncDailyPerformance showCampaignStatus currency","Kampanye iklan Shopee, data tersimpan; tidak memicu sinkron","products",(("campaignStatus",""),),"pageNo","shopee","page"),
     "shopee_ad_counts":spec("POST",ADS+"/getProductCampaignStatusCntMap","productCampaignStateCntMap","counts","paused scheduled ongoing ended","Jumlah status kampanye iklan Shopee","products",(("campaignStatus",""),),scope="shopee"),
@@ -66,7 +70,7 @@ REMAINING_READS={
     "picture_space_quota":spec("GET",AUTH+"/account/getCurrentPictureSpaceInfo","","settings","giveNum paidNum usedNum pictureCount gmtPaidExpire","Kuota penyimpanan gambar akun","products"),
     "account_setting_options":spec("POST",AUTH+"/account/getAppAccountExtConfigOptions","","account_options","","Opsi negara, mata uang, zona waktu dan default akun; tanpa perubahan preferensi","system",(("isNeedDefaultOptions","false"),)),
 }
-EMPTY_LIVE={"other_marketplace_stores","cancel_requests"}
+EMPTY_LIVE={"other_marketplace_stores","cancel_requests","customer_count","logistics_print_templates_count","resource_purchase_count"}
 
 def remaining_payload(key,args,shop_ids=()):
     spec=REMAINING_READS[key]
@@ -86,6 +90,9 @@ def remaining_payload(key,args,shop_ids=()):
             data["filter"]={"shopIds":list(shop_ids),"runStatus":"","keywordType":"title","keywordContentRp":"ss"}
         elif spec.mode!="addresses":
             data["shopIds"]=list(shop_ids)
+    if key=="order_report_distribution":
+        end=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
+        data.update(gmtDateFrom=(end-timedelta(days=6)).isoformat(),gmtDateTo=end.isoformat())
     if key=="shopee_ad_daily":
         end=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
         data.update(startDate=(end-timedelta(days=7)).isoformat(),endDate=end.isoformat(),currency="CNY",performanceField="broadOrderAmount")
@@ -109,6 +116,21 @@ def remaining_output(key,result,args,secrets):
             values.append(item)
         return values
     value=result.get(spec.group) if spec.group else result
+    if spec.mode in ("count_page","list_count"):
+        data=rows(result,spec.group)
+        if len(data)>20:
+            raise BrokerError("Skema pagination berubah")
+        if spec.mode=="list_count":
+            return {**base,"returned_count":len(data),"page":1,"page_size":20,"total_known":False,"details_available":False}
+        total=result.get("appResourceOrderTotal" if key=="resource_purchase_count" else "total")
+        if type(total) is not int or total<0 or len(data)!=min(20,total):
+            raise BrokerError("Skema jumlah halaman berubah")
+        return {**base,"total":total,"details_available":False}
+    if spec.mode=="rates":
+        data=[projection(r,spec.fields,spec.fields) for r in rows(result,spec.group)]
+        if any(type(r["label"]) is not str or not r["label"] or type(r["rate"]) not in (int,float) for r in data):
+            raise BrokerError("Skema distribusi pesanan berubah")
+        return {**base,"rows":data,"total":len(data),"complete":True,"period":"native_last_7_days"}
     if spec.mode=="configured":
         if spec.group not in result or (value is not None and not isinstance(value,dict)):
             raise BrokerError("Skema konfigurasi berubah")
@@ -172,8 +194,13 @@ def remaining_output(key,result,args,secrets):
 def verified_remaining_read(broker,cookies,key,args,arguments):
     from seller.mcp_read import xhr
     spec=REMAINING_READS[key]
-    platform="tiktok" if spec.scope=="tiktok_one" else "shopee"
-    shops=xhr(broker,cookies,"stores",{"platform":platform})
+    if spec.scope=="all":
+        listings=[xhr(broker,cookies,"all_marketplace_status",{})]
+        listings.extend(xhr(broker,cookies,"offline_order_shops",{"platform":p}) for p in ("manual","retail"))
+        shops={"complete":all(x["complete"] for x in listings),"stores":[r for x in listings for r in x["rows"]]}
+    else:
+        platform="tiktok" if spec.scope=="tiktok_one" else "shopee"
+        shops=xhr(broker,cookies,"stores",{"platform":platform})
     if not shops["complete"] or any(not row.get("shopId") for row in shops["stores"]):
         raise BrokerError("Daftar toko belum lengkap")
     ids={str(row["shopId"]) for row in shops["stores"]}

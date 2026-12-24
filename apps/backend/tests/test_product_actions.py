@@ -527,6 +527,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_list_warehouse_goods","easyboss_native_warehouse_goods_counts",
         "easyboss_native_product_report","easyboss_native_sales_distribution","easyboss_native_product_sales","easyboss_native_store_report",
         "easyboss_native_list_drafts","easyboss_native_draft_counts",
+        "easyboss_native_delete_supplier",
         "easyboss_native_warehouse_transaction_detail","easyboss_native_delete_transfer","easyboss_native_transfer_stock_out","easyboss_native_delete_stock_in","easyboss_native_execute_stock_in","easyboss_native_delete_stock_out","easyboss_native_execute_stock_out",
         "easyboss_native_packaging_log","easyboss_native_batch_log","easyboss_native_stocktake_detail","easyboss_native_adjust_batch_stock","easyboss_native_start_stocktake","easyboss_native_delete_stocktake",
         "easyboss_native_add_packaging","easyboss_native_edit_packaging","easyboss_native_set_packaging_stock","easyboss_native_delete_packaging",
@@ -536,7 +537,8 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_sync_orders","easyboss_native_sync_products","easyboss_native_retry_tracking","easyboss_native_reactivate_tracking","easyboss_native_order_sync_status","easyboss_native_product_sync_status",
     }
     legacy={t["name"] for t in directory(LEGACY_SCOPE)}
-    assert len(legacy) == 151
+    assert len(legacy) == 155
+    assert "easyboss_native_delete_supplier" not in legacy
     assert {"easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking"}.issubset(legacy)
     assert not {"easyboss_sync_orders","easyboss_sync_products","easyboss_sync_stores","easyboss_sync_tracking"}.intersection(legacy)
 

@@ -14,9 +14,15 @@ def arguments(key,account="A",page=1):
     kind=REMAINING_READS[key].arg_kind
     return {"page":page,"shop_id":account} if kind=="shop_page" else {"platform":"daraz","page":page} if kind=="other_page" else {"platform":"shopee"} if kind=="groups" else {"platform":"manual"} if kind=="offline" else {"page":page} if kind=="page" else {}
 
-def fixture(key,account="A",page=1):
+def fixture(key,account="A",page=1,platform=None):
     spec=REMAINING_READS[key]
     mode=spec.mode
+    if mode=="count_page":
+        return {spec.group:[{}],("appResourceOrderTotal" if key=="resource_purchase_count" else "total"):1}
+    if mode=="list_count":
+        return {spec.group:[{}]}
+    if mode=="rates":
+        return {spec.group:[{"label":"Store","rate":0.5,"private":"hidden"}]}
     if mode=="configured":
         return {spec.group:None}
     if mode=="strings":
@@ -36,7 +42,7 @@ def fixture(key,account="A",page=1):
     if "shopId" in spec.fields:
         row["shopId"]=account
     if spec.arg_kind in ("other_page","groups","offline"):
-        row["platform"]=arguments(key)["platform"]
+        row["platform"]=platform or arguments(key)["platform"]
     elif key=="shopee_returns":
         row["platform"]="shopee"
     elif spec.scope=="tiktok_one":
@@ -66,10 +72,13 @@ def test_native_remaining_reads(mcp_env,monkeypatch):
         key,spec=candidates[0]
         assert req.method==spec.method and req.url.host=="www.easyboss.com"
         page=int(params.get(spec.page_key,["1"])[0])
-        args=REMAINING_ARGS[spec.arg_kind].model_validate(arguments(key,account,page))
+        provided=arguments(key,account,page)
+        if spec.arg_kind in ("offline","groups","other_page"):
+            provided["platform"]=params["platform"][0]
+        args=REMAINING_ARGS[spec.arg_kind].model_validate(provided)
         expected=remaining_payload(key,args,[account]) or {}
         assert params=={k:[str(v)] for k,v in form_fields(expected).items()}
-        data=fixture(key,account,page)
+        data=fixture(key,account,page,provided.get("platform"))
         if state["wrong_shop"]:
             data[spec.group][0]["shopId"]="FOREIGN"
         if state["missing_row_shop"]:
@@ -146,7 +155,24 @@ def test_remaining_shapes(key):
     if spec.mode in ("page","list","addresses"):
         with pytest.raises(BrokerError):
             output(key,{spec.group:[{}],"total":1},args,[])
-    if spec.mode=="configured":
+    if spec.mode in ("count_page","list_count"):
+        assert not value["details_available"]
+        with pytest.raises(BrokerError):
+            output(key,{spec.group:[{}]*21},args,[])
+        if spec.mode=="count_page":
+            total_key="appResourceOrderTotal" if key=="resource_purchase_count" else "total"
+            assert value["total"]==1
+            for bad in (False,-1,2):
+                with pytest.raises(BrokerError):
+                    output(key,{spec.group:[{}],total_key:bad},args,[])
+        else:
+            assert value["returned_count"]==1 and not value["total_known"]
+    elif spec.mode=="rates":
+        assert value["rows"]==[{"label":"Store","rate":0.5}]
+        for invalid in ({"label":"","rate":0.5},{"label":"Store","rate":"bad"},{"label":"Store","rate":True}):
+            with pytest.raises(BrokerError):
+                output(key,{spec.group:[invalid]},args,[])
+    elif spec.mode=="configured":
         assert not value["configured"]
         assert output(key,{spec.group:{}},args,[])["configured"]
         with pytest.raises(BrokerError):
