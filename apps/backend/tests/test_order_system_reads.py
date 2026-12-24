@@ -11,6 +11,10 @@ from test_foundation import db
 
 def fixture(key,account="A",platform="tiktok"):
     _,group,mode,fields,identity,_=CONFIG_READS[key]
+    if mode=="tax":
+        return {group:[{"key":"other","name":"Other VAT","shopSettingMap":[]}],
+                "countryOptions":[{"value":"ID","label":"Indonesia"}],
+                "taxTypeOptions":[{"value":"VAT","label":"VAT"}]}
     if mode in ("settings","counts"):
         return {group:{f:0 if mode=="counts" else "0" for f in fields}}
     if mode=="codes":
@@ -71,7 +75,7 @@ def test_native_configuration_reads(mcp_env,monkeypatch):
             if key=="order_auto_pack_rules":
                 assert result["rows"][0]["ruleContent"]=={"autoType":"safe"}
                 assert result["rows"][0]["shopIds"]==["9007199254740993","shop"]
-    assert len(seen)==26
+    assert len(seen)==28
     for platform in ("lazada","tokopediaTk"):
         assert call(env.client,access,"easyboss_native_order_commission_settings",{"account_id":"A","platform":platform})["structuredContent"]["rows"][0]["platform"]==platform
     for key in ("system_roles","system_members"):
@@ -87,7 +91,17 @@ def test_configuration_shapes(key):
     _,group,mode,fields,identity,_=CONFIG_READS[key]
     args=args_for(key)
     assert output(key,fixture(key),args,[])["operation"]==key
-    if mode=="settings":
+    if mode=="tax":
+        sample=fixture(key)
+        assert output(key,sample,args,[])["groups"]==[{"key":"other","name":"Other VAT","setting_entry_count":0}]
+        sample[group][0]["shopSettingMap"]={"private-shop":{"taxNumber":"hidden"}}
+        result=output(key,sample,args,[])
+        assert result["groups"][0]["setting_entry_count"]==1 and "hidden" not in str(result) and "private-shop" not in str(result)
+        for row in ({"key":"other","name":"","shopSettingMap":[]},{"key":"other","name":"Other","shopSettingMap":None}):
+            with pytest.raises(BrokerError):output(key,{**sample,group:[row]},args,[])
+        for options in ([{"value":"ID"}],[{"value":"ID","label":""}]):
+            with pytest.raises(BrokerError):output(key,{**sample,"countryOptions":options},args,[])
+    elif mode=="settings":
         for data in ({group:{}},{group:{**fixture(key)[group],fields[0]:None}}):
             with pytest.raises(BrokerError):output(key,data,args,[])
     elif mode=="counts":

@@ -131,10 +131,12 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 124 | SYSTEM | /account/setting/exchange_rate (Account settings) | empty | list | create, update, delete | Native account exchange rate list and currency codes; actions held |
 | 125 | WAREHOUSE | /warehouse/third_warehouse/warehouse_list (Third-party warehouse) | empty | list | — | Native authorized provider list with warehouse projection; other detail held |
 | 126 | SYSTEM | /account/setting (Account settings) | verified | get | preferences_update, password_reset | Native account settings options/defaults; preference/password actions held |
-| 127 | SYSTEM | /account/setting/tax_setting (Account settings) | verified | list | update | Held; no verified runtime contract for this page |
+| 127 | SYSTEM | /account/setting/tax_setting (Account settings) | verified | list | update | Native tax configuration groups, entry counts and country/tax-type options; HTTP 200 live, empty setting map; identifiers, populated setting detail and update held |
 | 128 | WAREHOUSE | /warehouse/shelf_management/shelf_list (Private warehouse) | empty | list | create, update, delete | Held; no verified runtime contract for this page |
 | 129 | SYSTEM | /auth_shop/index (Store authorization variant) | verified | list | — | Store list and local sync only |
 | 130 | SYSTEM | /auth_shop/index (Store authorization variant) | verified | list | — | Store list and local sync only |
 | 131 | SYSTEM | /auth_shop/index (Store authorization variant) | empty | list | — | Store list and local sync only |
 | 132 | SYSTEM | /auth_shop/index (Store authorization variant) | verified | list | — | Store list and local sync only |
 | 133 | SYSTEM | /auth_shop/index (Store authorization variant) | verified | list | — | Store list and local sync only |
+
+Stage 7 (24 Dec 2026 WIB), tax settings batch: authenticated UI captured GET /api/logistics/tax_setting/getShopTaxSetting (no query/body), HTTP 200, result success, one setting group with empty shopSettingMap, 221 country options, three tax type options. MCP exposes only group key/name, entry counts and allowlisted option value/label. No tax identifiers or raw shopSettingMap; no save request or tax mutation performed. Populated setting-map details and updates remain held. The other four Held pages remain unchanged.
