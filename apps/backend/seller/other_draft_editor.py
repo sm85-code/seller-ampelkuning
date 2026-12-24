@@ -1,0 +1,167 @@
+"""Domestic TikTok and Lazada native draft editors, no automatic publication."""
+import json
+from itertools import product
+from urllib.parse import urlencode,urlsplit
+from seller import draft_editor as d, product_categories as pc, product_media, product_lifecycle
+from seller.display_data import media_url
+from seller.mcp_read import xhr,rows,safe_value
+from seller.store_operations import require_tiktok_active
+from seller.retail_shelf_actions import one,fingerprint
+
+OPTIONS="easyboss_native_other_draft_options"
+ACTIONS={"other_draft_create","other_draft_publish"}
+require=d.require
+
+def root(a): return "/api/platform/"+a.platform+"/move/collect_box/"
+def move(a): return "/api/platform/"+a.platform+"/move/move_collect/"
+
+def category_tree(b,c,a):
+    result=d.checked(b,c,"POST",root(a)+"getCategoryTreeBySite",{"site":"ID",**({"version":"2"} if a.platform=="tiktok" else {})})
+    out={}
+    def visit(nodes,parents=(),depth=0):
+        require(isinstance(nodes,dict) and depth<=8,"Struktur kategori berubah")
+        for key,r in nodes.items():
+            require(isinstance(r,dict) and str(r.get("cid"))==key and r.get("isLastLevel") in ("0","1"),"Identitas kategori berubah")
+            name=pc.label(r.get("name"),[x["value"] for x in c])
+            if r.get("disabled") is True:continue
+            path=(*parents,name)
+            if r["isLastLevel"]=="1":out[key]=" > ".join(path)
+            else:visit(r.get("children"),path,depth+1)
+    visit(result.get("cateTree"))
+    require(a.category_id in out,"Pilih kategori daun aktif")
+    return out[a.category_id]
+
+def metadata(b,c,a):
+    store=product_lifecycle.shop(b,c,a)
+    require(store.get("site")=="ID","Hanya toko Indonesia")
+    name=category_tree(b,c,a)
+    if a.platform=="tiktok":
+        raw=d.checked(b,c,"GET",root(a)+"getCategoryMetadata?"+urlencode({"cid":a.category_id,"site":"ID","shopIds[0]":a.store_id,"categoryVersion":"2"}),None).get("categoryMetadata")
+        require(isinstance(raw,dict) and isinstance(raw.get("categoryConfig"),dict),"Metadata TikTok berubah")
+        wh=d.checked(b,c,"POST",root(a)+"getShopWarehouseListMap",{"shopIds":[a.store_id]}).get("shopIdWarehouseListMap")
+        require(isinstance(wh,dict) and isinstance(wh.get(a.store_id),list),"Gudang TikTok belum terverifikasi")
+        warehouses=[{"id":str(w["warehouseId"]),"name":safe_value(w.get("warehouseName"),[x["value"] for x in c])} for w in wh[a.store_id] if str(w.get("shopId"))==a.store_id and w.get("status")=="enable" and w.get("warehouseEffectStatus")=="1"]
+        brands=require_tiktok_active(b,c,a.platform,a.store_id)
+        return name,raw,warehouses,brands
+    raw=d.checked(b,c,"POST",root(a)+"getAttributeRuleList",{"site":"ID","cid":a.category_id})
+    return name,{"rules":rows(raw,"attributeRuleList")},[],[]
+
+def options(b,c,a):
+    category,raw,warehouses,brands=metadata(b,c,a)
+    if a.platform=="tiktok":
+        attributes=[{"id":str(r["attrId"]),"name":r["name"],"required":r["isMandatory"],"multiple":r.get("isMultipleSelected"),"options":[{"id":str(v["id"]),"name":v["name"]} for v in r.get("values",[])[:100]]} for r in rows(raw,"categoryProductAttrList")]
+        variants=[{"name":r["name"],"custom":r.get("isCustomized")} for r in rows(raw,"categorySaleAttrList")]
+        return {"category":category,"currency":"IDR","attributes":attributes,"variant_options":variants,"brands":brands,"warehouses":warehouses,"category_config":{k:v for k,v in raw["categoryConfig"].items() if k in ("isSizeChartMandatory","isSuppCod","isSuppSizechart")}}
+    rules=raw["rules"]
+    return {"category":category,"currency":"IDR","attributes":[{"id":r["name"],"name":r.get("label"),"required":bool(r["isMandatory"] or r.get("isKeyProp")),"input_type":r["inputType"],"group":r["group"],"options":[{"name":v["name"],**({"id":str(v["brandId"])} if "brandId" in v else {})} for v in r["options"][:100]]} for r in rules],"warehouses":[]}
+
+def image_urls(a,c):
+    if a.platform=="tiktok":return product_media.gallery_urls("tiktok",a.image_urls,[],[x["value"] for x in c])
+    require(len(set(a.image_urls))==len(a.image_urls),"Foto duplikat")
+    for v in a.image_urls:
+        u=urlsplit(v)
+        require(media_url(v,[x["value"] for x in c]) and u.hostname in ("id-test-11.slatic.net","sg-test-11.slatic.net") and u.netloc==u.hostname and not u.fragment,"Gunakan CDN gambar Lazada terverifikasi")
+    return a.image_urls
+
+def tiktok_item(a,raw,warehouses,brands,item):
+    cfg=raw["categoryConfig"]
+    require(cfg.get("isSizeChartMandatory")=="0" and cfg.get("productCertifications")==[],"Kategori memerlukan sertifikasi atau size chart")
+    brand=one(brands,"brandId",a.brand_id)
+    require(any(w["id"]==a.warehouse_id for w in warehouses),"Pilih gudang TikTok aktif")
+    attrs={str(x["attrId"]):x for x in rows(raw,"categoryProductAttrList")}
+    require(set(a.attribute_values)<=set(attrs),"Atribut kategori tidak cocok")
+    selected=[]
+    for k,r in attrs.items():
+        values=a.attribute_values.get(k,[])
+        require(not r["isMandatory"] or values,"Atribut wajib belum diisi")
+        if not values:continue
+        opts={str(v["id"]):v["name"] for v in r["values"]}
+        require(r.get("attributeType")==3 and len(set(values))==len(values) and set(values)<=set(opts) and (r.get("isMultipleSelected") or len(values)==1),"Pilihan atribut tidak valid")
+        selected.append({"attributeId":k,"attributeName":r["name"],"attributeValues":[{"valueId":v,"valueName":opts[v]} for v in values]})
+    axes=a.variant_axes
+    require(bool(axes)==bool(a.variants),"Varian harus lengkap")
+    skus={}
+    props=[]
+    def sku(code,price,stock):
+        return {"itemNum":code,"originPrice":"","price":price,"stock":stock,"systemPrice":price,"identifierCodeType":"1","identifierCode":""}
+    if axes:
+        allowed={r["name"]:r for r in rows(raw,"categorySaleAttrList")}
+        require(len({x.name for x in axes})==len(axes) and all(x.name in allowed and allowed[x.name].get("isCustomized") is True and len(set(x.options))==len(x.options) for x in axes),"Gunakan variasi kategori yang mendukung opsi kustom")
+        combos=set(product(*(x.options for x in axes)))
+        require(len(combos)==len(a.variants) and combos=={tuple(v.options) for v in a.variants} and len({v.sku for v in a.variants})==len(a.variants),"Kombinasi SKU belum lengkap atau duplikat")
+        ids={}
+        for i,x in enumerate(axes):
+            vals=[]
+            for j,v in enumerate(x.options):
+                key=str(1700000000000+i*100+j)
+                ids[i,v]=key
+                vals.append({"attrValue":v,"attrValueId":key,"imgUrl":"","isNew":True})
+            props.append({"attrId":allowed[x.name]["attrId"],"attrName":x.name,"attrValueList":vals})
+        for v in a.variants:
+            key=";"+";".join(ids[i,val] for i,val in enumerate(v.options))+";"
+            skus[key]=sku(v.sku,v.price,v.stock)
+    else:skus[";;"]=sku(a.sku,a.price,a.stock)
+    item.update(brand,skuMap=skus,skuPropertyList=props,salePropType="multiple" if axes else "singleItem",productAttributes=selected,warehouseId=a.warehouse_id,isCodOpen="0",weightUnit="KG",deliveryOptionSetType="default",deliveryOptionIds=[],originCurrency="IDR",sizeChart="",packageHeight=a.height_cm,packageLength=a.length_cm,packageWidth=a.width_cm,weight=a.weight_kg)
+    return item
+
+def lazada_item(a,raw,item):
+    require(not a.variant_axes and not a.variants,"Pembuatan varian Lazada masih memerlukan editor native")
+    rules={r["name"]:r for r in raw["rules"]}
+    require("brand" in rules,"Pilihan merek belum terverifikasi")
+    brand=one(rules["brand"]["options"],"brandId",a.brand_id)
+    supplied={"brand":[brand["name"]],**a.attribute_values}
+    require(supplied["brand"]==[brand["name"]],"Merek tidak sesuai")
+    sub={}
+    known_base={"title","notes","shortNotes","packageHeight","packageLength","packageWidth","weight"}
+    known_sku={"price","stock","itemNum"}
+    require(set(supplied)<=set(rules),"Atribut Lazada tidak tersedia")
+    for k,r in rules.items():
+        if r["group"]=="subProp":
+            values=supplied.get(k,[])
+            require(not (r["isMandatory"] or (r.get("isKeyProp") and r["options"])) or values,"Isi atribut wajib/key prop")
+            if not values:continue
+            opts={x["name"] for x in r["options"]}
+            require(set(values)<=opts and len(set(values))==len(values),"Nilai atribut Lazada tidak tersedia")
+            multi=r["inputType"] in ("multiEnumInput","multiSelect")
+            require(multi or (r["inputType"] in ("enumInput","singleSelect") and len(values)==1),"Tipe atribut Lazada belum didukung")
+            sub[k]=values if multi else values[0]
+        else:require(k not in supplied and (not r["isMandatory"] or k in known_base|known_sku),"Kategori memerlukan isian tambahan")
+    sku={"itemNum":a.sku,"originPrice":"","price":a.price,"stock":a.stock,"systemPrice":a.price,"specialFromDate":"","specialToDate":"","specialPrice":"","weight":a.weight_kg,"packageHeight":a.height_cm,"packageLength":a.length_cm,"packageWidth":a.width_cm}
+    item.update(notes=a.description,shortNotes=a.description,skuMap={";;;":sku},singleSkuMap={";;;":sku},salePropType="singleItem",saleAttributeConfigList=[],saleAttributeValueMap={},subAttributeValueMap=sub,dangers=[],originPrice="",originSalePrice="",packageContent="",preorderDays="",preorderEnable="No",thumbnail="",video="",warranty="",warrantyProduct="",warrantyType="",sizeChart="",sourceItemMetaInfo={},packageHeight=a.height_cm,packageLength=a.length_cm,packageWidth=a.width_cm,weight=a.weight_kg)
+    return item
+
+def create_plan(b,c,a):
+    require(a.acknowledge_draft,"Pembuatan draft memerlukan persetujuan")
+    category,raw,warehouses,brands=metadata(b,c,a)
+    item={"cid":a.category_id,"shopId":a.store_id,"collectBoxDetailId":"","site":"ID","title":a.title,"notes":a.description,"imgUrls":image_urls(a,c)}
+    item=tiktok_item(a,raw,warehouses,brands,item) if a.platform=="tiktok" else lazada_item(a,raw,item)
+    fields={"collectItemInfo":json.dumps(item,separators=(",",":"),ensure_ascii=False)}
+    if a.platform=="lazada":fields["collectBoxDetailId"]=""
+    return root(a)+"createCollectBoxItem",fields,{"draft_only":True,"platform":a.platform,"store_id":a.store_id,"title":a.title,"category":category,"sku_count":len(item["skuMap"]),"currency":"IDR","snapshot_sha256":fingerprint(item)}
+
+def publish_plan(b,c,a):
+    require(a.acknowledge_publish,"Publikasi memerlukan persetujuan eksplisit")
+    require(product_lifecycle.shop(b,c,a).get("site")=="ID","Hanya toko Indonesia")
+    data=xhr(b,c,"drafts_"+a.platform,{"platform":a.platform,"status":"unpublished","page":a.page,"page_size":20},[a.store_id])
+    r=one(data["drafts"],"collectBoxDetailId",a.record_id)
+    require(r["shopId"]==a.store_id and r["title"]==a.expected_title,"Identitas draft berubah")
+    detail=d.checked(b,c,"GET",root(a)+"getCollectItemInfo?"+urlencode({"detailId":a.record_id}),None).get("collectItemInfo")
+    require(isinstance(detail,dict) and str(detail.get("collectBoxDetailId"))==a.record_id and str(detail.get("shopId"))==a.store_id and detail.get("title")==a.expected_title and detail.get("site")=="ID","Detail draft berubah")
+    settings=d.checked(b,c,"GET",move(a)+"getMoveCollectSetting",None).get("moveCollectSetting")
+    require(isinstance(settings,dict) and settings.get("isTiming")=="0" and str(settings.get("intervalMinute"))=="0","Pengaturan publikasi tidak langsung")
+    quota=d.checked(b,c,"GET","/api/auth/account/getCurrMonthPublishInfo",None)
+    require(type(quota.get("totalNum")) is int and type(quota.get("usedNum")) is int and 0<=quota["usedNum"]<quota["totalNum"],"Kuota publikasi tidak cukup")
+    repeat=d.checked(b,c,"POST",move(a)+"checkRepeatMoveCollectBoxDetail",{"detailIds":[a.record_id]})
+    require(repeat.get("repeatMoveCollectBoxDetailList")==[],"Draft duplikat atau hasil pemeriksaan tidak diketahui")
+    warn=d.checked(b,c,"POST",move(a)+"checkMoveCollectBoxDetailByPriceWarning",{"detailIds":[a.record_id]})
+    require(warn.get("priceWarningMoveCollectBoxDetailList")==[],"Peringatan harga belum diselesaikan")
+    return move(a)+"saveMoveCollectTask",{"detailIds":[a.record_id],"isCheckPriceWarning":"1","isPublishRemainNum":0},{"draft_id":a.record_id,"platform":a.platform,"store_id":a.store_id,"title":a.expected_title,"snapshot_sha256":fingerprint(detail),"settings_sha256":fingerprint(settings),"publishes_to_marketplace":True}
+
+def plan(b,c,action,a):
+    return create_plan(b,c,a) if action=="other_draft_create" else publish_plan(b,c,a)
+
+def check_response(action,result):
+    if action=="other_draft_create":
+        require(bool(result.get("collectBoxDetailId")),"ID draft tidak dikembalikan; periksa daftar sebelum mengulang")
+        return {"draft_id":str(result["collectBoxDetailId"])}
+    return {}

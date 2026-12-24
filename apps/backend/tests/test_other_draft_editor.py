@@ -1,0 +1,68 @@
+import json
+from urllib.parse import parse_qs
+import httpx
+from seller import other_draft_editor as e
+from test_mcp import mcp_env,login,call
+from test_foundation import db
+
+def test_other_draft_editor(mcp_env,monkeypatch):
+    env=mcp_env;_,auth=login(env.client);original=env.broker._transport
+    shop={"site":"ID"};monkeypatch.setattr(e.product_lifecycle,"shop",lambda *a:shop)
+    brands=[{"brandId":"0","brandName":"No Brand"}]
+    monkeypatch.setattr(e,"require_tiktok_active",lambda *a:brands)
+    tree={"1":{"cid":"1","name":"Parent","isLastLevel":"0","children":{"2":{"cid":"2","name":"Category","isLastLevel":"1"},"3":{"cid":"3","name":"Disabled","isLastLevel":"1","disabled":True}}}}
+    config={"isSizeChartMandatory":"0","productCertifications":[],"isSuppCod":True}
+    attrs=[{"attrId":"1","name":"Material","isMandatory":True,"attributeType":3,"isMultipleSelected":False,"values":[{"id":"V","name":"Wood"}]}]
+    sale=[{"name":"Color","attrId":"1","isCustomized":True}]
+    rules=[{"name":"brand","group":"subProp","inputType":"singleSelect","isMandatory":1,"isKeyProp":0,"options":[{"brandId":"0","name":"No Brand"}]},
+           {"name":"color","group":"subProp","inputType":"multiSelect","isMandatory":1,"isKeyProp":0,"options":[{"name":"Red"}]},
+           {"name":"price","group":"skuProp","inputType":"numeric","isMandatory":1,"options":[]},
+           {"name":"weight","group":"baseProp","inputType":"numeric","isMandatory":1,"options":[]}]
+    wh=[{"shopId":"S","warehouseId":"W","warehouseName":"ID","status":"enable","warehouseEffectStatus":"1"}]
+    state={"repeat":[],"warning":[],"timing":"0","quota":10}
+    monkeypatch.setattr(e,"xhr",lambda *a,**k:{"drafts":[{"collectBoxDetailId":"D","shopId":"S","title":"Example product"}]})
+    sent=[]
+    def handler(req):
+        n=req.url.path.rsplit("/",1)[-1]
+        if n=="getCategoryTreeBySite":return httpx.Response(200,json={"result":"success","cateTree":tree})
+        if n=="getCategoryMetadata":return httpx.Response(200,json={"result":"success","categoryMetadata":{"categoryConfig":config,"categoryProductAttrList":attrs,"categorySaleAttrList":sale}})
+        if n=="getShopWarehouseListMap":return httpx.Response(200,json={"result":"success","shopIdWarehouseListMap":{"S":wh}})
+        if n=="getAttributeRuleList":return httpx.Response(200,json={"result":"success","attributeRuleList":rules})
+        if n=="getCollectItemInfo":return httpx.Response(200,json={"result":"success","collectItemInfo":{"collectBoxDetailId":"D","shopId":"S","title":"Example product","site":"ID"}})
+        if n=="getMoveCollectSetting":return httpx.Response(200,json={"result":"success","moveCollectSetting":{"isTiming":state["timing"],"intervalMinute":"0"}})
+        if n=="getCurrMonthPublishInfo":return httpx.Response(200,json={"result":"success","totalNum":state["quota"],"usedNum":0})
+        if n=="checkRepeatMoveCollectBoxDetail":return httpx.Response(200,json={"result":"success","repeatMoveCollectBoxDetailList":state["repeat"]})
+        if n=="checkMoveCollectBoxDetailByPriceWarning":return httpx.Response(200,json={"result":"success","priceWarningMoveCollectBoxDetailList":state["warning"]})
+        if n in ("createCollectBoxItem","saveMoveCollectTask"):
+            sent.append((n,parse_qs(req.content.decode())))
+            return httpx.Response(200,json={"result":"success","collectBoxDetailId":"D"})
+        return original.handle_request(req)
+    monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
+    def run(name,a):return call(env.client,auth["access_token"],"easyboss_native_"+name,{"account_id":"A","store_id":"S",**a})
+    base={"platform":"tiktok","category_id":"2","title":"Example product","description":"A sample description for mock contract","sku":"M","brand_id":"0","attribute_values":{"1":["V"]},"price":10000,"stock":2,"weight_kg":1,"length_cm":10,"width_cm":10,"height_cm":10,"warehouse_id":"W","image_urls":["https://p16-oec-sg.ibyteimg.com/tos-abc"],"acknowledge_draft":True}
+    assert run("other_draft_options",{"platform":"tiktok","category_id":"2"})["structuredContent"]["warehouses"][0]["id"]=="W"
+    assert run("other_draft_options",{"platform":"lazada","category_id":"2"})["structuredContent"]["attributes"][0]["id"]=="brand"
+    name="create_other_product_draft"
+    for bad in ({"acknowledge_draft":False},{"category_id":"3"},{"attribute_values":{}},{"warehouse_id":"X"},{"variant_axes":[{"name":"Color","options":["A","B"]}]},{"image_urls":["https://example.com/a"]}):
+        assert run(name,{**base,**bad})["isError"]
+    def execute(n,a):
+        p=run(n,a)["structuredContent"];assert not p["upstream_dispatched"]
+        r=run(n,{**a,"dry_run":False,"confirm":True,"intent_token":p["intent_token"]})
+        assert r["structuredContent"]["dispatch_status"]=="accepted"
+    execute(name,base)
+    axes=[{"name":"Color","options":["A","B"]}]
+    variants=[{"options":[x],"sku":x,"price":10000,"stock":1} for x in ["A","B"]]
+    assert run(name,{**base,"variant_axes":axes,"variants":variants[:1]})["isError"]
+    execute(name,{**base,"variant_axes":axes,"variants":variants})
+    assert len(json.loads(sent[-1][1]["collectItemInfo"][0])["skuMap"])==2
+    laz={**base,"platform":"lazada","attribute_values":{"color":["Red"]},"image_urls":["https://id-test-11.slatic.net/a.png"],"warehouse_id":""}
+    assert run(name,{**laz,"image_urls":["https://example.com/a"]})["isError"]
+    assert run(name,{**laz,"variant_axes":axes,"variants":variants})["isError"]
+    assert run(name,{**laz,"attribute_values":{}})["isError"]
+    execute(name,laz)
+    pub={"platform":"lazada","record_id":"D","expected_title":"Example product","acknowledge_publish":True}
+    for field,value,restore in (("repeat",[{}],[]),("warning",[{}],[]),("timing","1","0"),("quota",0,10)):
+        state[field]=value;assert run("publish_other_product_draft",pub)["isError"];state[field]=restore
+    assert run("publish_other_product_draft",{**pub,"expected_title":"Other"})["isError"]
+    execute("publish_other_product_draft",pub)
+    assert sent[-1][0]=="saveMoveCollectTask"

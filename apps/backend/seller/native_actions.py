@@ -25,7 +25,7 @@ from seller import promotion_extension as promotion
 from seller import promotion_details as promo_details
 from seller import warehouse_followup as followup
 from seller import product_lifecycle as lifecycle
-from seller import draft_editor,voucher_actions,offline_orders,scan_returns,sku_matching
+from seller import draft_editor,voucher_actions,offline_orders,scan_returns,sku_matching,other_draft_editor
 from seller import operational_followup as operations
 from seller import shopee_price_template as shopee_template
 from seller.warehouse_catalog_extra import slot_query
@@ -415,6 +415,19 @@ class NativeShopeeDraftPublish(NativeStore,NativeConfirmation):
     expected_title: str = Field(min_length=1,max_length=100)
     acknowledge_publish: bool = False
 
+class NativeOtherDraftOptions(NativeStore):
+    platform: Literal["tiktok","lazada"]
+    category_id: str = Field(pattern=r"^[0-9]{1,30}$")
+
+class NativeOtherDraftCreate(NativeShopeeDraftCreate):
+    platform: Literal["tiktok","lazada"]
+    service_ids: list[str] = Field(default_factory=list,max_length=0)
+    warehouse_id: str = Field("",max_length=100)
+    attribute_values: dict[str,list[str]] = Field(default_factory=dict,max_length=100)
+
+class NativeOtherDraftPublish(NativeShopeeDraftPublish):
+    platform: Literal["tiktok","lazada"]
+
 class NativeCrossPlatformDraftCopy(NativeLifecycleList,NativeConfirmation):
     target_platform: Platform
     target_store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
@@ -522,6 +535,8 @@ class NativeBoostToggle(NativeConfirmation):
     acknowledge_account_scope: bool = False
 
 ACTIONS = {
+    "easyboss_native_create_other_product_draft": ("other_draft_create",NativeOtherDraftCreate),
+    "easyboss_native_publish_other_product_draft": ("other_draft_publish",NativeOtherDraftPublish),
     "easyboss_native_match_sku": ("sku_match",NativeSkuMatch),
     "easyboss_native_unmatch_sku": ("sku_unmatch",NativeSkuUnmatch),
     "easyboss_native_receive_return": ("return_receive",NativeReturnReceive),
@@ -593,6 +608,7 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    other_draft_editor.OPTIONS: NativeOtherDraftOptions,
     sku_matching.READ: NativeSkuMatchList,
     scan_returns.SCAN: NativeScan,
     scan_returns.RETURN: NativeWarehouseRecord,
@@ -655,6 +671,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name==other_draft_editor.OPTIONS:
+        return other_draft_editor.options(broker,cookies,args)
     if name==sku_matching.READ:
         return sku_matching.listing(broker,cookies,args)
     if name==scan_returns.SCAN:
@@ -787,6 +805,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=operations.plan(broker,cookies,action,args)
         elif action in voucher_actions.ACTIONS:
             path,fields,target=voucher_actions.plan(broker,cookies,action,args)
+        elif action in other_draft_editor.ACTIONS:
+            path,fields,target=other_draft_editor.plan(broker,cookies,action,args)
         elif action in draft_editor.ACTIONS:
             path,fields,target=draft_editor.plan(broker,cookies,action,args)
         elif action==lifecycle.COPY_ACTION:
@@ -809,7 +829,9 @@ def execute_native(db,broker,user,name,args):
             parameters={k:v for k,v in parameters.items() if k not in ("recipient_name","phone","address","zipcode")}
 
         if target is not None:
-            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in sku_matching.ACTIONS or action in scan_returns.ACTIONS or action in offline_orders.ACTIONS or action in transactions.DRAFT_ACTIONS or action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in voucher_actions.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
+            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in sku_matching.ACTIONS or action in scan_returns.ACTIONS or action in offline_orders.ACTIONS or action in transactions.DRAFT_ACTIONS or action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in other_draft_editor.ACTIONS or action in voucher_actions.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
+        if action in other_draft_editor.ACTIONS:
+            proof={"digest":sha256(json.dumps(proof,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()}
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
             # the previous day and current time even when selecting 7 days.
@@ -856,6 +878,8 @@ def execute_native(db,broker,user,name,args):
                 transactions.check_draft_response(action,response)
             if action in voucher_actions.ACTIONS:
                 voucher_actions.check_response(response)
+            if action in other_draft_editor.ACTIONS:
+                extra.update(other_draft_editor.check_response(action,response))
             if action in draft_editor.ACTIONS:
                 extra.update(draft_editor.check_response(action,response))
             if action in operations.ACTIONS:
