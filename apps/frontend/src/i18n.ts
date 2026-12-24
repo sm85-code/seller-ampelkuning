@@ -19,4 +19,5 @@ Object.assign(translations,{notes:'Deskripsi',weight:'Berat paket',dims:'Dimensi
 Object.assign(columns,{operational_status:'Status operasional'})
 Object.assign(translations,{inactive:'Nonaktif',active:'Aktif',unknown:'Belum terverifikasi',sku_code:'Kode SKU varian',gallery:'Urutan foto galeri',brand:'Merek'})
 
-Object.assign(translations,{logistics:'Layanan logistik'})
+Object.assign(translations,{logistics:'Layanan logistik',PROCESSED:'Pengiriman sudah diatur',LOGISTICS_REQUEST_CREATED:'Permintaan pengiriman dibuat',READY_TO_SHIP:'Siap diproses',AWAITING_SHIPMENT:'Menunggu pengaturan pengiriman',AWAITING_COLLECTION:'Menunggu penyerahan ke kurir',AWAITING_PICKUP:'Menunggu penjemputan',DELIVERED:'Diterima pembeli',CANCELLED:'Dibatalkan',UNPAID:'Menunggu pembayaran',IN_TRANSIT:'Dalam perjalanan',fulfilled_by_local_seller:'Dikirim oleh penjual lokal',fulfilled_by_platform:'Dipenuhi marketplace',dropOff:'Antar ke titik serah',dropoff:'Antar ke titik serah',pickUp:'Dijemput kurir',pickup:'Dijemput kurir',platform_default:'Metode bawaan marketplace',KILOGRAM:'kg',GRAM:'g',POUND:'lb'})
+Object.assign(columns,{logisticsChannel:'Kode kanal logistik',platformOrderStatus:'Status marketplace',platformPackageStatus:'Status paket marketplace'})

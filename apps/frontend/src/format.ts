@@ -40,6 +40,11 @@ export function display(input:unknown):string{
  return '—'
 }
 export function formatField(key:string,input:unknown,currency?:unknown){
+ if(/(?:Id|ID|SkuId|Channel)$/.test(key)&&input!=null&&(typeof input==='number'||typeof input==='string'))return String(input)
+ if(/^(weight|packageWeight)$/.test(key)&&input!=null&&input!==''){
+  const n=Number(input)
+  return Number.isFinite(n)?n.toLocaleString('id-ID',{maximumFractionDigits:4})+' (satuan sumber belum tersedia)':display(input)
+ }
  if(/^(gmt|created_at|last_login_at|reviewed_at|generated_at|createTime|updateTime)/.test(key))return formatWib(input)
  if(/^(price|salePrice|originalPrice|discountedPrice|currentPrice|orderAmount|productAmount|payAmount|escrowAmount|refundAmount|discountAmount|commissionFee|actualShippingCost|estimatedShippingFee|buyerPaidShippingFee|settlementAmount|totalAmount|buyerTotalAmount|sellerDiscount|platformDiscount|affiliateCommission|platformCommission|paymentFee|salesFee|flatFee|serviceFee|sellerTransactionFee|exchanged.*(?:Amount|Profit).*)$/i.test(key)&&(!currency||currency==='IDR'))return formatRupiah(input)
  return display(input)

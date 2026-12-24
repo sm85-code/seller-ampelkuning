@@ -12,7 +12,7 @@ export function shopName(row:Row):string{
 const fieldLabel=(key:string)=>columns[key]||key.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ').replace(/^./,s=>s.toUpperCase())
 export const plainDescription=(v:unknown)=>typeof v==='string'?v.replace(/<\s*br\s*\/?>|<\s*\/\s*(?:p|div|li|h[1-6])\s*>/gi,'\n').replace(/<[^>]*>/g,'').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>'):display(v)
 export function DataFields({row,keys,currency}:{row:Row;keys?:string[];currency?:unknown}){
- const fields=(keys??Object.keys(row)).filter(k=>row[k]!=null&&row[k]!==''&&(!Array.isArray(row[k])||(row[k] as unknown[]).length>0))
+ const fields=(keys??Object.keys(row)).filter(k=>row[k]!=null&&String(row[k]).trim()!==''&&(!Array.isArray(row[k])||(row[k] as unknown[]).length>0)&&!(k==='platformSkuId'&&String(row[k])==='0'))
  if(!fields.length)return <p className="muted">Data tidak tersedia.</p>
  return <dl className="data-fields">{fields.map(k=><div key={k}><dt>{fieldLabel(k)}</dt><dd><DataValue field={k} v={row[k]} currency={currency??row.currency}/></dd></div>)}</dl>
 }

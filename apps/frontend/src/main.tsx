@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client'
 import App from './App'
 import '@fontsource-variable/inter'
 import './style.css'
+import './commercial.css'
 createRoot(document.getElementById('root')!).render(<App/>)
 if(import.meta.env.PROD && 'serviceWorker' in navigator){
  let previous=navigator.serviceWorker.controller
