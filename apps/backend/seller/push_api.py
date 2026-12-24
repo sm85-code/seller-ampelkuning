@@ -74,10 +74,11 @@ def test_notification(request: Request,user: User=Depends(current),db: Session=D
     if device.last_test_at and device.last_test_at.replace(tzinfo=timezone.utc)>now()-timedelta(seconds=15):
         fail(429,"Tunggu 15 detik sebelum mencoba kembali.")
     device.last_test_at=now()
-    status=push.send(request.app.state.box,device,{"title":"Tes Notifikasi Seller","body":"Web Push dari server Seller berfungsi.","tag":uid()},cfg)
+    tag=uid()
+    status=push.send(request.app.state.box,device,{"title":"Tes Notifikasi Seller","body":"Web Push dari server Seller berfungsi.","tag":tag},cfg)
     if status in (404,410):
         db.delete(device)
     db.commit()
     if not 200<=status<300:
         fail(502,"Push belum diterima penyedia. Aktifkan ulang notifikasi bila diperlukan.")
-    return {"accepted":True}
+    return {"accepted":True,"tag":tag}

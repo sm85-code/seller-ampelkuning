@@ -58,7 +58,8 @@ def test_push_api_and_provider(dashboard,monkeypatch):
         assert b"Tes Notifikasi" not in kw["data"]
         r=requests.Response();r.status_code=201;r._content=b"";return r
     monkeypatch.setattr(requests.Session,"post",post)
-    assert a.post(test).json()=={"accepted":True}
+    result=a.post(test).json()
+    assert result["accepted"] is True and isinstance(result["tag"],str) and result["tag"]
     assert calls[0][0]==sub["endpoint"]
     assert a.post(test).status_code==429
     assert b.post(test).status_code==409
@@ -146,6 +147,8 @@ def test_push_invalid_config_and_transport(monkeypatch):
     assert push.config() is None
     configure_push(monkeypatch)
     assert not push.valid_subscription({"endpoint":"https://fcm.googleapis.com/fcm/send/test","keys":{}})
+    assert push.valid_subscription({**subscription(),"endpoint":"https://jmt17.google.com/fcm/send/official-staging-test"})
+    assert not push.valid_subscription({**subscription(),"endpoint":"https://jmt17.google.com/log/unrelated"})
     assert not push.valid_subscription({**subscription(),"keys":{"p256dh":"a"*87,"auth":"a"*22}})
     device=SimpleNamespace(id="dev",subscription_ciphertext="bad")
     box=Mock();box.open.return_value={}
