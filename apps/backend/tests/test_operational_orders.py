@@ -19,6 +19,8 @@ def test_displaced_shopee_orders(dashboard):
     moved=[package(i,"A" if i<=3 else "OTHER","PROCESSED",True) for i in range(1,7)]
     arranged=package(7,"A","PROCESSED",True)
     arranged["appPackageOperateStatus"]="wait_ship"
+    moved[0]["gmtLastDelivery"]="2026-12-24 09:00:00"
+    moved[1]["gmtLastDelivery"]="2026-12-25 09:00:00"
     env.mode["active_queues"]={"waitProcess":moved,"waitShip":[arranged],"submitPlatform":[arranged]}
     c=session("admin")
     query=dict(platform="shopee",prefer_snapshot=True)
@@ -27,6 +29,7 @@ def test_displaced_shopee_orders(dashboard):
     ready=get(c,"orders",tab="waitShip",page_size=3,**query).json()
     assert ready["total"]==7 and ready["status_counts"]=={"to_process":0,"to_ship":7}
     assert ready["next_page"]==2 and not ready["complete"]
+    assert [r["platformOrderSn"] for r in ready["orders"][:2]]==["ORDER-1","ORDER-2"]
     pages=[ready]+[get(c,"orders",tab="waitShip",page_size=3,page=i,**query).json() for i in (2,3)]
     items=[row for page in pages for row in page["orders"]]
     assert {row["platformOrderSn"] for row in items}=={f"ORDER-{i}" for i in range(1,8)}
