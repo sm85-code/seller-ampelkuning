@@ -23,7 +23,7 @@ class SecretBox:
 
     @staticmethod
     def _aad(purpose, account_id):
-        if purpose not in {"credential", "cookie", "request"} or not account_id:
+        if purpose not in {"credential", "cookie", "request", "push"} or not account_id:
             raise SecretError("invalid secret context")
         return json.dumps(["v1", purpose, account_id], separators=(",", ":")).encode()
 

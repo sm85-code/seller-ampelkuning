@@ -291,3 +291,33 @@ class NativeDispatch(Base):
     status: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (CheckConstraint("status IN ('reserved','accepted','unknown','not_sent')",name="native_dispatch_state"),)
+
+
+class PushDevice(Base):
+    __tablename__ = "push_devices"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    subscription_ciphertext: Mapped[str] = mapped_column(Text, deferred=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PushSeenOrder(Base):
+    __tablename__ = "push_seen_orders"
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id", ondelete="CASCADE"), primary_key=True)
+    platform: Mapped[str] = mapped_column(String(20), primary_key=True)
+    order_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+class PushDelivery(Base):
+    __tablename__ = "push_deliveries"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    device_id: Mapped[str] = mapped_column(ForeignKey("push_devices.id", ondelete="CASCADE"), index=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id", ondelete="CASCADE"))
+    store_id: Mapped[str] = mapped_column(String(100))
+    payload: Mapped[dict] = mapped_column(JSON)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (Index("ix_push_delivery_due", "due_at"),)

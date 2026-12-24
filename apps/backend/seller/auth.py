@@ -357,6 +357,8 @@ def login(payload: Login, request: Request, response: Response, db: DB = Depends
         persist_session(db, a, cookie)
     elif not password_matches(pw, u.password_hash):
         fail(401, "Email/password salah atau akun belum aktif.")
+    from seller.web_push import forget_device
+    forget_device(db,request,u.id)
     old = request.cookies.get(COOKIE)
     if old:
         db.execute(delete(DashboardSession).where(DashboardSession.token_hash == token_digest(old)))
@@ -373,7 +375,10 @@ def logout(request: Request, response: Response, db: DB = Depends(db_dep)):
     token = request.cookies.get(COOKIE)
     if token:
         db.execute(delete(DashboardSession).where(DashboardSession.token_hash == token_digest(token)))
-        db.commit()
+    from seller.web_push import forget_device, COOKIE as PUSH_COOKIE
+    forget_device(db,request)
+    db.commit()
+    response.delete_cookie(PUSH_COOKIE,path="/",secure=True,httponly=True,samesite="strict")
     response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
     return {"ok": True}
 

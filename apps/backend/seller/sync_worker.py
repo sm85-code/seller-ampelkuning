@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from sqlalchemy.orm import Session
 from seller.auth import configure
 from seller.sync_engine import refresh_one, seed_schedules
+from seller.web_push import deliver_one
 
 
 def main():
@@ -22,6 +23,9 @@ def main():
                 seed_schedules(db)
                 next_seed = time.monotonic() + 60
             worked = refresh_one(db, app.state.broker)
+            for _ in range(5):
+                if not deliver_one(db, app.state.box):
+                    break
         if args.once:
             return
         # Rate limit across jobs; each paginated read is also paced in the engine.

@@ -28,6 +28,9 @@ app.include_router(billing_router)
 from seller.auto_order_api import router as auto_order_router
 app.include_router(auto_order_router)
 
+from seller.push_api import router as push_router
+app.include_router(push_router)
+
 @app.get("/health")
 def health():
     return {"status": "ok"}

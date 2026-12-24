@@ -15,6 +15,8 @@ x-app: &app
     SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?required}
     SELLER_BASE_URL: https://seller.ampelkuning.com
     MCP_BASE_URL: https://easyboss-mcp.ampelkuning.com
+    SELLER_VAPID_PRIVATE_KEY: ${SELLER_VAPID_PRIVATE_KEY:-}
+    SELLER_VAPID_SUBJECT: ${SELLER_VAPID_SUBJECT:-https://seller.ampelkuning.com}
     SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:?required}
     SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:?required}
   depends_on:
