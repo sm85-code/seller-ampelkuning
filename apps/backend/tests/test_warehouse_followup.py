@@ -53,6 +53,7 @@ def test_slot_and_stocktake_followup(mcp_env,monkeypatch):
     assert run("create_shelf_slot",{**create,"code":"code"})["isError"]
     assert run("create_shelf_slot",{**create,"shelf_id":"missing"})["isError"]
     assert run("rename_shelf_slot",{**rename,"record_id":"missing"})["isError"]
+    slot["warehouseShelfId"]="0";assert run("delete_shelf_slot",remove)["isError"];slot["warehouseShelfId"]="S"
     for k,v in (("stockNum",1),("stuffCount",1),("useStatus","stock_used")):
         old=slot[k];slot[k]=v;assert run("delete_shelf_slot",remove)["isError"];slot[k]=old
     slot["cellType"]="other";assert run("rename_shelf_slot",rename)["isError"];slot["cellType"]="1"

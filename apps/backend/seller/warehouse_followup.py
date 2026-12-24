@@ -83,6 +83,8 @@ def plan(broker,cookies,action,args):
             raise Denied("Kode slot sudah dipakai")
         return ROOT+"saveWarehouseShelfCell",{"warehouseShelfId":args.shelf_id,"warehouseShelfCellCode":args.code,"warehouseShelfCellId":"","cellType":args.cell_type},proof
     row=one(records,"warehouseShelfCellId",args.record_id)
+    if row.get("warehouseShelfId") in (None,"","0"):
+        raise Denied("Slot bawaan/tanpa rak tidak boleh diubah atau dihapus")
     empty_slot(row)
     proof["slot"]=row
     if action=="slot_rename":
