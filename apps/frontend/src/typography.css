@@ -1,0 +1,70 @@
+/* Seller semantic type scale. All levels inherit the selected root rem scale.
+   Only identifiers may adapt to their available inline width (never truncate). */
+:root{
+ --type-page:1.75rem;
+ --type-section:1.125rem;
+ --type-kpi:1.375rem;
+ --type-body:.875rem;
+ --type-meta:.75rem;
+ --type-identifier:.8125rem;
+ --type-identifier-min:.625rem;
+}
+body{font-size:var(--type-body);line-height:1.5}
+.content .page-title h1{font-size:var(--type-page);line-height:1.2;font-weight:750;letter-spacing:-.035em}
+.content h2,.content h3,.content h4,.sheet h2,.sheet h3,.sheet h4,
+.content .panel-head h2,.content .home-section-title,.content .product-workspace h3,
+.sheet .product-workspace h3,.content .summary-heading strong,.sheet .data-section summary,
+.content .data-section summary,.content legend,.sheet legend,.content .compact-source-details>summary{
+ font-size:var(--type-section);font-weight:700;line-height:1.35;letter-spacing:-.015em
+}
+.content .metric strong,.content .home-marketplace dd,.content .summary-total strong,
+.content .order-stat strong,.content .product-metrics strong,.content .appearance-preview-metric strong,
+.sheet .product-metrics strong{font-size:var(--type-kpi);font-weight:750;line-height:1.2}
+.content .compact-order-summary .summary-total strong{font-size:var(--type-section)}
+.content .order-status-strip .chip strong{font-size:var(--type-body)}
+.content .record strong,.content .order-item strong,.sheet .order-item strong,
+.content .order-facts dd,.sheet .order-facts dd,.content .order-money strong,.sheet .order-money strong,
+.content .detail dd,.sheet .detail dd,.content .data-fields dd,.sheet .data-fields dd,
+.content .desktop-table td,.content .product-list-main strong,.content .variant-metrics,
+.content .connection-access strong,.content .appearance-option strong,.content .invoice-card .summary-heading strong,
+.content .order-item span,.sheet .order-item span{
+ font-size:var(--type-body);line-height:1.4
+}
+.content .order-money .net-income strong,.sheet .order-money .net-income strong{font-size:var(--type-section)}
+.content button,.sheet button,.content input,.content select,.content textarea,.sheet input,.sheet select,.sheet textarea,
+.content .primary-choice-strip .chip,.content .order-footer button,.sheet .order-footer button,
+.content .bulk-resi button,.content .mobile-filter-row .search-form button,.content .filter-trigger,
+.content .panel-head>button,.content .panel-head>.actions>button,.topbar .account-switch select,.topbar button,.topbar .theme select{
+ font-size:var(--type-body);line-height:1.3
+}
+.content label,.sheet label,.content small,.sheet small,.content dt,.sheet dt,
+.content .record>div:not(.actions)>span:first-child,.content .desktop-table th,
+.content .page-title .muted,.content .summary-heading small,.content .summary-total span,
+.content .filter-summary>span,.content .filter-count,.content .read-tag,.content .status-badge,.sheet .status-badge,
+.content .platform-pill,.sheet .platform-pill,.content .order-identities .order-marketplace .platform-pill,
+.content .order-identities .order-buyer,.sheet .order-identities .order-buyer,
+.content .order-identities .order-courier,.sheet .order-identities .order-courier,
+.content .metric small,.content .order-stat small,.content .order-facts dt,.sheet .order-facts dt,
+.content .data-fields dt,.sheet .data-fields dt,.content .appearance-option small,.topbar .account-switch label{
+ font-size:var(--type-meta);line-height:1.35
+}
+.content dt,.sheet dt,.content .record>div:not(.actions)>span:first-child,
+.content .page-title .muted,.content .metric small,.content .summary-heading small,
+.content .summary-total span,.content .order-buyer,.content .order-courier,.sheet .order-buyer,.sheet .order-courier{
+ color:var(--muted)
+}
+.sidebar .nav,.more-menu .nav{font-size:var(--type-body)}
+.sidebar .nav-group-label,.sidebar-end small,.bottom-nav .nav-label{font-size:var(--type-meta)}
+.content .order-identities .copy-number strong,.sheet .order-identities .copy-number strong{
+ font-size:var(--type-identifier);font-variant-numeric:tabular-nums;line-height:1.25
+}
+@media(max-width:640px){
+ :root{--type-page:1.4375rem;--type-section:1.0625rem;--type-kpi:1.1875rem;--type-body:.8125rem;--type-meta:.6875rem;--type-identifier:.8125rem}
+ .content[data-page="orders"] .page-title h1{font-size:var(--type-page)}
+ .content .order-identities .copy-number strong,.sheet .order-identities .copy-number strong{
+  font-size:clamp(var(--type-identifier-min),calc((100cqi - 26px) / var(--identifier-chars) * 1.42),var(--type-identifier));
+  white-space:nowrap;overflow-x:auto;min-width:0
+ }
+ .topbar .theme select,:root[data-text-size="comfortable"] .topbar .theme select{font-size:var(--type-body);width:164px}
+ .content .bottom-nav .nav-label{font-size:var(--type-meta)}
+}

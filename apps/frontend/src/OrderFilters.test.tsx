@@ -6,7 +6,7 @@ const account:Account={id:'A',account_label:'Uji',state:'active',session_status:
 const booked={platformOrderSn:'BOOKED',shopId:'A',platform:'shopee',order_status:'to_ship',order_phase:'awaiting_collection',labelAvailable:true,logisticsNo:'SYN-TRACK'}
 const pending={...booked,order_status:'to_process',order_phase:'to_process_easyboss',labelAvailable:false,logisticsNo:null}
 const json=(data:unknown)=>new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}})
-function count(label:string){return within(screen.getByLabelText('Ringkasan pesanan')).getByText(label,{exact:true}).parentElement?.querySelector('strong')?.textContent}
+function count(label:string){return within(screen.getByLabelText('Ringkasan Pesanan')).getByText(label,{exact:true}).parentElement?.querySelector('strong')?.textContent}
 it('uses totals from the exact reconciled list, even if an earlier count differs',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
   const u=new URL(input,'https://seller.example.invalid'),tab=u.searchParams.get('tab')
@@ -16,17 +16,17 @@ it('uses totals from the exact reconciled list, even if an earlier count differs
  }))
  render(<Dashboard account={account} menu="orders"/>)
  fireEvent.change(screen.getByLabelText('Status'),{target:{value:'waitProcess'}})
- await waitFor(()=>expect(count('Perlu diproses')).toBe('0'))
- expect(count('Menunggu kirim')).toBe('7')
+ await waitFor(()=>expect(count('Perlu Diproses')).toBe('0'))
+ expect(count('Menunggu Kirim')).toBe('7')
  expect(screen.queryByText('BOOKED')).not.toBeInTheDocument()
  expect(screen.getByText('Tidak ada pesanan yang perlu diproses.')).toBeInTheDocument()
  expect(screen.getByRole('checkbox',{name:/Pilih semua resi tersedia/})).toBeDisabled()
- fireEvent.click(screen.getByRole('button',{name:'Filter pesanan: Menunggu kirim'}))
+ fireEvent.click(screen.getByRole('button',{name:'Filter pesanan: Menunggu Kirim'}))
  await screen.findByText('BOOKED')
  expect(screen.getByLabelText('Status')).toHaveValue('waitShip')
- expect(screen.getByRole('button',{name:'Filter pesanan: Menunggu kirim'})).toHaveAttribute('aria-pressed','true')
+ expect(screen.getByRole('button',{name:'Filter pesanan: Menunggu Kirim'})).toHaveAttribute('aria-pressed','true')
  expect(screen.getByRole('checkbox',{name:'Pilih resi BOOKED'})).toBeEnabled()
- expect(count('Menunggu kirim')).toBe('7')
+ expect(count('Menunggu Kirim')).toBe('7')
 })
 it('refreshes the active filter when detail reveals the package moved',async()=>{
  let changed=false
@@ -43,7 +43,7 @@ it('refreshes the active filter when detail reveals the package moved',async()=>
  const dialog=await screen.findByRole('dialog',{name:'Detail Pesanan'})
  expect(within(dialog).getByText('Menunggu penyerahan ke kurir')).toBeInTheDocument()
  fireEvent.click(within(dialog).getByRole('button',{name:'Tutup'}))
- await waitFor(()=>expect(count('Perlu diproses')).toBe('0'))
- expect(count('Menunggu kirim')).toBe('1')
+ await waitFor(()=>expect(count('Perlu Diproses')).toBe('0'))
+ expect(count('Menunggu Kirim')).toBe('1')
  expect(screen.queryByText('BOOKED')).not.toBeInTheDocument()
 })

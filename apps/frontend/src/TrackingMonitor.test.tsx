@@ -19,7 +19,7 @@ it('shows scoped monitoring, stale notice, filters and pagination without exposi
  fireEvent.change(screen.getByLabelText('Toko'),{target:{value:'S'}})
  await waitFor(()=>expect(paths.at(-1)).toContain('store_id=S'))
  await screen.findByText('ORDER-A')
- fireEvent.change(screen.getByLabelText('Nomor pesanan / resi / paket'),{target:{value:'RESI-A'}})
+ fireEvent.change(screen.getByLabelText('Nomor Pesanan / Resi / Paket'),{target:{value:'RESI-A'}})
  fireEvent.click(screen.getByRole('button',{name:'Cari'}))
  await waitFor(()=>expect(paths.at(-1)).toContain('keyword=RESI-A'))
  await screen.findByText('ORDER-A')
