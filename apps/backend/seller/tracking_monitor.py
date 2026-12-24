@@ -7,6 +7,7 @@ from seller.auth import current, db_dep, Input, fail, audit
 from seller.dashboard import scope_for
 from seller.models import SyncDataset, User, now
 from seller.sync_engine import eligible, enqueue
+from seller.store_display import display_names, store_key
 from pydantic import Field
 
 router=APIRouter(prefix="/api/dashboard")
@@ -48,8 +49,12 @@ def snapshot_view(db, account_id, scope, platform, status, store, courier, keywo
                 by_id[ident]=(stamp,row)
     rows=[{**row,"tracking_status_label":STATUSES.get(row.get("logisticsStatus"),"Status asli belum dipetakan")}
           for _,row in by_id.values()]
-    # Store names are from the same already scoped tracking rows, not account-wide metadata.
-    stores={r["shopId"]:" ".join(str(r.get("platformShopName") or r.get("shopName") or r["shopId"]).split()) for r in rows}
+    # Match exact scoped store identities to the same directory as the other
+    # Seller pages. Keep every store ID separate even when names are shared.
+    names=display_names(db,account_id,scope,rows)
+    rows=[{**r,"shopDisplay":names[store_key(r)]} for r in rows]
+    store_rows={r["shopId"]:r for r in rows if not platform or r.get("platform")==platform}
+    stores=[{"id":str(key),"name":row["shopDisplay"],"platform":row.get("platform")} for key,row in sorted(store_rows.items(),key=lambda item:(item[1]["shopDisplay"].casefold(),str(item[1].get("platform")),str(item[0])))]
     couriers=sorted({str(r["logisticsCompany"]) for r in rows if r.get("logisticsCompany")})
     q=keyword.strip().casefold()
     rows=[r for r in rows if (not platform or r.get("platform")==platform)
@@ -66,7 +71,7 @@ def snapshot_view(db, account_id, scope, platform, status, store, courier, keywo
             "partial":any(x["synced_at"] is None for x in datasets),
             "stale":any(x["stale"] for x in datasets),"counts":counts,"total":len(rows),
             "page":page,"page_size":page_size,"items":rows[start:start+page_size],
-            "stores":[{"id":k,"name":v} for k,v in sorted(stores.items())],"couriers":couriers,
+            "stores":stores,"couriers":couriers,
             "late_sla_available":False}
 
 

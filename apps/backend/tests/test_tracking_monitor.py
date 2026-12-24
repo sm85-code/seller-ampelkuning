@@ -52,7 +52,7 @@ def test_monitor_scope_filters_refresh_and_freshness(dashboard):
     assert get(a,page_size=51).status_code==422
     restricted=get(st).json()
     assert restricted["total"]==6 and not restricted["can_refresh"]
-    assert restricted["stores"]==[{"id":"A","name":"Toko A"}]
+    assert [(s["id"],s["name"]) for s in restricted["stores"]]==[("A","Toko A")]
     assert restricted["counts"]["failed"]==0
     assert all(x["shopId"]=="A" for x in restricted["items"])
     assert get(st,keyword="RESI-3").json()["total"]==0
