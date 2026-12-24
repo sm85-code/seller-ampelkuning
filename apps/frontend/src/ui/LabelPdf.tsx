@@ -49,7 +49,7 @@ export function LabelPdf({targets,onClose}:{targets:LabelTarget[];onClose:()=>vo
   }).catch(e=>{if(!c.signal.aborted)setError(err(e))}).finally(()=>{if(!c.signal.aborted)setBusy(false)})
   return()=>{c.abort();if(objectUrl)URL.revokeObjectURL(objectUrl)}
  },[retry])
- return <Sheet title="Pratinjau PDF resi" wide onClose={onClose}>
+ return <Sheet title="Pratinjau PDF Resi" wide onClose={onClose}>
  {busy&&<p role="status">Mengambil PDF resmi dari EasyBoss…</p>}
  {error&&<p role="alert" className="alert">{error}</p>}
  {failed.length>0&&<p role="alert" className="alert">Resi gagal / tidak tersedia: {failed.join(', ')}. Tidak disertakan dalam PDF.</p>}

@@ -59,24 +59,24 @@ export function ProductDetail({product,detail,canWrite}:{product:Row;detail:Row;
  const otherKeys=Object.keys(detail).filter(k=>![...info,...descriptions,...attributes,...logistics,...variants,'imageUrls','imgUrls','images','itemName','productName','title','shopId'].includes(k))
  const numeric=(x:unknown)=>typeof x==='number'||typeof x==='string'&&/^\d+(\.\d+)?$/.test(x)?Number(x).toLocaleString('id-ID',{maximumFractionDigits:4}):display(x)
  return <section className="product-detail product-workspace"><ProductGallery product={product} detail={detail}/><h3>{title}</h3><p className="muted">{shopName(product)} · {display(product.platform)} · {display(product.status)}</p>
- <div className="product-metrics"><div><small>Harga jual</small><strong>{formatField('salePrice',product.salePrice??product.originalPrice??product.price,product.currency)}</strong></div><div><small>Total stok</small><strong>{display(product.stock)}</strong></div></div>
+ <div className="product-metrics"><div><small>Harga Jual</small><strong>{formatField('salePrice',product.salePrice??product.originalPrice??product.price,product.currency)}</strong></div><div><small>Total Stok</small><strong>{display(product.stock)}</strong></div></div>
  {canWrite&&<button type="button" className="primary" onClick={()=>document.getElementById('edit-price-stock')?.scrollIntoView({block:'start',behavior:'smooth'})}>Edit harga & stok</button>}
- <DataSection title="Identitas & kategori" open>
+ <DataSection title="Identitas dan Kategori" open>
  <DataFields row={{brandName:product.brandName??detail.brandName??brand.brandName,condition:detail.condition,site:detail.site,currency:detail.currency??product.currency,skuCount:product.skuCount??skuRows.length,status:product.status}}/>
- {category.length>0&&<div className="category-path" aria-label="Kategori produk">{category.map((s,i)=><span key={i}>{s}</span>)}</div>}
+ {category.length>0&&<div className="category-path" aria-label="Kategori Produk">{category.map((s,i)=><span key={i}>{s}</span>)}</div>}
  <DataFields row={detail} keys={info.filter(k=>!['condition','site','currency','status'].includes(k))}/>
  </DataSection>
- <DataSection title="Varian, SKU, harga & stok" open>{skuRows.length?<div className="variant-list">{skuRows.map((s,i)=><div className="variant-row" key={String(s.itemSkuId??s.platformSkuId??i)}><ProductPhoto src={s.picUrl} title={String(s.skuSubName??'Varian')}/><div><strong>{display(s.skuSubName??s.outerSkuId)}</strong><small>SKU: {display(s.outerSkuId??s.platformSkuId)}</small><div className="variant-metrics"><span>{formatField('salePrice',s.salePrice??s.originalPrice,product.currency)}{s.originalPrice!=null&&s.salePrice!=null&&Number(s.originalPrice)!==Number(s.salePrice)&&<small>Normal: {formatField('originalPrice',s.originalPrice,product.currency)}</small>}</span><span>Stok: {display(s.stock)}</span></div></div></div>)}</div>:<p className="muted">Data varian belum tersedia.</p>}</DataSection>
- <DataSection title="Deskripsi produk"><DataFields row={detail} keys={descriptions}/></DataSection>
- <DataSection title="Kategori, atribut & variasi"><DataFields row={detail} keys={attributes}/></DataSection>
- <DataSection title="Berat, dimensi & pengiriman">
- <div className="logistics-summary"><div><small>Berat</small><strong>{numeric(weight)}{weight!=null&&weightUnit?' '+weightUnit:''}</strong>{weight!=null&&!weightUnit&&<small>Satuan belum terverifikasi</small>}</div><div><small>Panjang × lebar × tinggi</small><strong>{[length,width,height].map(numeric).join(' × ')}{unit?' '+unit:''}</strong>{!unit&&<small>Satuan belum terverifikasi</small>}</div></div>
+ <DataSection title="Varian, SKU, Harga dan Stok" open>{skuRows.length?<div className="variant-list">{skuRows.map((s,i)=><div className="variant-row" key={String(s.itemSkuId??s.platformSkuId??i)}><ProductPhoto src={s.picUrl} title={String(s.skuSubName??'Varian')}/><div><strong>{display(s.skuSubName??s.outerSkuId)}</strong><small>SKU: {display(s.outerSkuId??s.platformSkuId)}</small><div className="variant-metrics"><span>{formatField('salePrice',s.salePrice??s.originalPrice,product.currency)}{s.originalPrice!=null&&s.salePrice!=null&&Number(s.originalPrice)!==Number(s.salePrice)&&<small>Normal: {formatField('originalPrice',s.originalPrice,product.currency)}</small>}</span><span>Stok: {display(s.stock)}</span></div></div></div>)}</div>:<p className="muted">Data varian belum tersedia.</p>}</DataSection>
+ <DataSection title="Deskripsi Produk"><DataFields row={detail} keys={descriptions}/></DataSection>
+ <DataSection title="Kategori, Atribut dan Variasi"><DataFields row={detail} keys={attributes}/></DataSection>
+ <DataSection title="Berat, Dimensi dan Pengiriman">
+ <div className="logistics-summary"><div><small>Berat</small><strong>{numeric(weight)}{weight!=null&&weightUnit?' '+weightUnit:''}</strong>{weight!=null&&!weightUnit&&<small>Satuan Belum Terverifikasi</small>}</div><div><small>Panjang × Lebar × Tinggi</small><strong>{[length,width,height].map(numeric).join(' × ')}{unit?' '+unit:''}</strong>{!unit&&<small>Satuan Belum Terverifikasi</small>}</div></div>
  {channels.length>0&&<div className="shipping-channel-list">{channels.map((c,i)=><div key={String(c.logisticId??i)}><div><strong>{display(c.logisticName)}</strong>{c.estimatedShippingFee!=null&&<small>{formatField('estimatedShippingFee',c.estimatedShippingFee,product.currency)}</small>}</div><span className={'status-badge '+(c.enabled===true||String(c.enabled)==='1'?'status-completed':'')}>{c.enabled===true||String(c.enabled)==='1'?'Aktif':c.enabled===false||String(c.enabled)==='0'?'Nonaktif':'Tidak diketahui'}</span></div>)}</div>}
  <DataFields row={{isPreOrder:pre,daysToShip:days,itemDangerous:detail.itemDangerous,isCodOpen:detail.isCodOpen}}/>
- <DataSection title="Data logistik teknis"><DataFields row={detail} keys={logistics}/></DataSection>
+ <DataSection title="Data Logistik Teknis"><DataFields row={detail} keys={logistics}/></DataSection>
  </DataSection>
- <DataSection title="Rincian SKU & inventaris marketplace"><DataFields row={detail} keys={variants}/></DataSection>
- <DataSection title="Informasi teknis & tambahan marketplace"><DataFields row={product} keys={['platformItemId','itemId','itemNum','shopId','cid']}/><DataFields row={detail} keys={otherKeys}/></DataSection>
+ <DataSection title="Rincian SKU dan Inventaris Marketplace"><DataFields row={detail} keys={variants}/></DataSection>
+ <DataSection title="Informasi Teknis dan Tambahan Marketplace"><DataFields row={product} keys={['platformItemId','itemId','itemNum','shopId','cid']}/><DataFields row={detail} keys={otherKeys}/></DataSection>
  <p className="muted">Nama produk, harga, stok, deskripsi, berat dan dimensi dapat diedit sesuai kontrak marketplace. Pengaturan tambahan tersedia menurut platform dan izin akun.</p>
  </section>
 }

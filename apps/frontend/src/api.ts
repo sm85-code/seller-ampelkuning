@@ -1,4 +1,4 @@
-export const MENUS={home:'Beranda',orders:'Pesanan & Kirim',products:'Produk, Harga & Stok',stores:'Toko',reports:'Laporan',collect_box:'Collect Box'} as const
+export const MENUS={home:'Beranda',orders:'Pesanan',products:'Produk',stores:'Toko',reports:'Laporan',collect_box:'Koleksi Produk'} as const
 export type Menu=keyof typeof MENUS
 export type Role='super_admin'|'account_admin'|'staff'
 export type Row=Record<string,unknown>

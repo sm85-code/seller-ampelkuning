@@ -15,7 +15,7 @@ it('keeps existing values and requires category migration consent before submitt
  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true)
  const refresh=vi.fn()
  render(<CategoryEditor account={account} product={{itemId:'ITEM',shopId:'A',title:'Produk'}} platform="shopee" status="onsale" refresh={refresh}/>)
- fireEvent.click(screen.getByText('Edit kategori, atribut & merek'))
+ fireEvent.click(screen.getByText('Edit Kategori, Atribut dan Merek'))
  fireEvent.click(screen.getByText('Muat kategori marketplace'))
  await screen.findByLabelText('Kategori')
  fireEvent.change(screen.getByLabelText('Kategori'),{target:{value:'12'}})

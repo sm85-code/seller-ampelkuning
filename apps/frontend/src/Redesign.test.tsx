@@ -54,15 +54,15 @@ it('shows genuine product images, item variants and distinct Lazada phases',()=>
  expect(screen.getByRole('img',{name:'Produk A'})).toHaveAttribute('src','https://example.invalid/product.jpg')
  expect(screen.getByRole('button',{name:'Salin nomor resi TRACK'})).toBeInTheDocument()
  fireEvent.click(screen.getByRole('button',{name:'Perbesar foto Produk A'}))
- expect(screen.getByRole('dialog',{name:'Foto produk'})).toBeInTheDocument()
+ expect(screen.getByRole('dialog',{name:'Foto Produk'})).toBeInTheDocument()
 })
 
 it('distinguishes full scoped counts from page-only amount and hides empty notes',()=>{
  render(<><OrderSummary rows={[{order_status:'to_process',orderAmount:'1000'}]} counts={{to_process:43,to_ship:17,shipping:208}}/><OrderCard row={{platformOrderSn:'ONE',platform:'shopee',shopName:'Store',buyerMessage:''}}/></>)
  expect(screen.getByText('43')).toBeInTheDocument();expect(screen.getByText('17')).toBeInTheDocument();expect(screen.getByText('208')).toBeInTheDocument()
  expect(screen.getByText('Semua halaman · platform & toko')).toBeInTheDocument()
- expect(screen.getByText('Nilai pesanan halaman ini')).toBeInTheDocument()
- expect(screen.queryByText('Catatan pembeli')).not.toBeInTheDocument()
+ expect(screen.getByText('Nilai Pesanan Halaman Ini')).toBeInTheDocument()
+ expect(screen.queryByText('Catatan Pembeli')).not.toBeInTheDocument()
 })
 
 it('hides shipping actions, print warning and zero green income on cancelled orders',()=>{
