@@ -7,7 +7,7 @@ from datetime import datetime
 from types import SimpleNamespace
 from seller import product_lifecycle
 from seller.easyboss import BrokerError, Denied
-from seller.mcp_read import request_json, xhr, rows, project
+from seller.mcp_read import request_json, xhr, rows, project, string_ids
 from seller.retail_shelf_actions import fingerprint, one
 from seller.warehouse_followup import no_active_stocktake, all_slots
 
@@ -15,7 +15,7 @@ PO="/api/warehouse/goods_purchase/"
 PACK="/api/order/package_auto_arrange_rule/"
 BOOST="/api/platform/shopee/marketing/boost_item/"
 TEMPLATE="/api/platform/shopee/move/price_template/"
-ACTIONS={"draft_copy","po_create_draft","po_submit","po_approve","po_receive","pack_disable","pack_delete","price_template_delete","boost_toggle"}
+ACTIONS={"draft_copy","po_create_draft","po_edit_draft","po_submit","po_approve","po_receive","pack_disable","pack_delete","price_template_delete","boost_toggle"}
 
 def checked(result):
     if result.get("result") not in (True,"success") or result.get("errors"):
@@ -31,6 +31,97 @@ def quantity(v):
     if isinstance(v,str) and v.isascii() and v.isdigit() and len(v)<=10:
         return int(v)
     raise Denied("Jumlah barang tidak terverifikasi")
+
+PO_DETAIL="easyboss_native_purchase_order_detail"
+
+def purchase_lookup(broker,cookies,args,tab):
+    from seller.warehouse_catalog_extra import PO_FILTERS
+    raw=checked(request_json(broker,cookies,"POST",PO+"searchGoodsPurchaseOrderList",{**PO_FILTERS,"tab":tab,"page":args.page,"pageSize":20}))
+    data=rows(raw,"list")
+    total=raw.get("total")
+    if type(total) is not int or len(data)!=min(20,max(0,total-(args.page-1)*20)):
+        raise BrokerError("Pagination PO tidak konsisten")
+    matches=[r for r in data if isinstance(r,dict) and str(r.get("goodsPurchaseOrderId") or "")==args.record_id]
+    if len(matches)!=1:
+        raise Denied("PO tidak ditemukan atau ambigu pada halaman akun ini")
+    return matches[0]
+
+def purchase_detail(broker,cookies,args):
+    row=purchase_lookup(broker,cookies,args,args.tab)
+    secrets=[c["value"] for c in cookies]
+    values=string_ids(project(row,("goodsPurchaseOrderId","goodsPurchaseOrderInternalSn","status","createType","customCurrency","gmtCustomCreate","gmtPredictArrival","accountNote","goodsPurchaseOrderAmount","shippingFee","otherFee","goodsPurchaseTotalNum","receiveNum"),secrets),("goodsPurchaseOrderId",))
+    for key,fields in (("warehouse",("warehouseId","warehouseName")),("goodsPurchaseOrderSupplier",("goodsSupplierId","shopName"))):
+        if isinstance(row.get(key),dict):
+            values[key]=string_ids(project(row[key],fields,secrets),(fields[0],))
+    lines=[string_ids(project(v,("goodsPurchaseOrderSkuId","goodsSkuId","goodsSkuOuterId","goodsName","purchaseNum","receiveNum","returnNum","purchasePrice","customPurchasePrice","totalPurchasePrice","boxSn"),secrets),("goodsPurchaseOrderSkuId","goodsSkuId")) for v in rows(row,"goodsPurchaseOrderSkuList")]
+    return {"record_id":args.record_id,"detail":values,"lines":lines,"line_count":len(lines),"evidence":"official_ui_schema_no_populated_live_response"}
+
+def edit_draft(broker,cookies,args):
+    row=purchase_lookup(broker,cookies,args,"inDraft")
+    if (row.get("status")!="inDraft" or row.get("createType")!="sku"
+        or any(row.get(k)!="IDR" for k in ("customCurrency","customShippingFeeCurrency","customOtherFeeCurrency"))
+        or str(row.get("goodsShareFeeType"))!="1" or row.get("shippingList")!=[]
+        or quantity(row.get("confirmPaymentAmount",0))!=0 or not args.acknowledge_draft):
+        raise Denied("Hanya draft PO SKU IDR tanpa pengiriman/pembayaran, dengan persetujuan eksplisit")
+    supplier=row.get("goodsPurchaseOrderSupplier")
+    wh=row.get("warehouse")
+    if not isinstance(supplier,dict) or not isinstance(wh,dict):
+        raise Denied("Supplier atau gudang PO belum terverifikasi")
+    sid=str(supplier.get("goodsSupplierId") or "")
+    wid=str(wh.get("warehouseId") or "")
+    one(xhr(broker,cookies,"purchase_suppliers",{"page":args.supplier_page})["rows"],"goodsSupplierId",sid)
+    warehouse(broker,cookies,wid)
+    account=checked(request_json(broker,cookies,"GET","/api/auth/account/getAccountInfo",None))
+    if not isinstance(account.get("extConfig"),dict) or account["extConfig"].get("currency")!="IDR":
+        raise Denied("Mata uang akun bukan IDR")
+    lines=rows(row,"goodsPurchaseOrderSkuList")
+    changes={v.goods_sku_id:v for v in args.lines}
+    ids=[str(v.get("goodsSkuId") or "") for v in lines]
+    if (not 1<=len(lines)<=10 or len(set(ids))!=len(ids) or len(changes)!=len(args.lines)
+        or not set(changes)<=set(ids)):
+        raise Denied("Hanya SKU unik yang sudah ada dalam satu draft PO")
+    payload=[]
+    pages={}
+    for item,sku_id in zip(lines,ids):
+        line_id=str(item.get("goodsPurchaseOrderSkuId") or "")
+        if not sku_id or not line_id or item.get("boxSn") not in (None,"") or quantity(item.get("receiveNum"))!=0 or quantity(item.get("returnNum"))!=0:
+            raise Denied("Baris PO tidak terverifikasi atau sudah diterima/diretur")
+        qty=quantity(item.get("purchaseNum"))
+        price=quantity(item.get("customPurchasePrice"))
+        if sku_id in changes:
+            change=changes[sku_id]
+            if change.sku_page not in pages:
+                pages[change.sku_page]=xhr(broker,cookies,"warehouse_goods_single",{"page":change.sku_page})["goods"]
+            sku=one(pages[change.sku_page],"goodsSkuId",sku_id)
+            if sku.get("goodsMode")!="single" or sku.get("goodsStatus") not in ("normal","1"):
+                raise Denied("SKU perubahan bukan SKU tunggal aktif")
+            qty,price=change.quantity,change.unit_price
+        if not 1<=qty<=100000 or price>1000000000:
+            raise Denied("Jumlah/harga baris PO di luar batas")
+        payload.append({"goodsSkuId":sku_id,"goodsPurchaseOrderSkuId":line_id,"purchaseNum":qty,"purchasePrice":price,"customPurchasePrice":price,"boxSn":""})
+    shipping=quantity(row.get("customShippingFeeCurrencyPrice",row.get("shippingFee")))
+    other=quantity(row.get("customOtherFeeCurrencyPrice",row.get("otherFee")))
+    note=row.get("accountNote")
+    created=row.get("gmtCustomCreate")
+    arrival=row.get("gmtPredictArrival")
+    if not all(type(v) is str for v in (note,created,arrival)) or len(note)>200 or not created or not arrival or max(len(created),len(arrival))>40 or max(shipping,other)>1000000000:
+        raise Denied("Metadata draft PO tidak lengkap; gunakan editor native")
+    total=sum(v["purchaseNum"]*v["purchasePrice"] for v in payload)+shipping+other
+    fields={"goodsPurchaseOrderId":args.record_id,"supplierId":sid,"warehouseId":wid,
+            "shippingFee":shipping,"otherFee":other,"gmtPredictArrival":arrival,"accountNote":note if args.note is None else args.note,
+            "modifyNote":"","customCurrency":"IDR","customShippingFeeCurrency":"IDR","customOtherFeeCurrency":"IDR",
+            "goodsShareFeeType":"1","updateShippingInformationType":"0","shippingInfoList":[{"platformOrderSn":"","waybillCode":"","logisticsName":""}],
+            "createType":"sku","gmtCustomCreate":created,"isFromGoodsSuggest":0,"saveOption":"save","goodsSkuList":payload,
+            "customOtherFeeCurrencyPrice":other,"customShippingFeeCurrencyPrice":shipping,"customCurrencyPrice":total}
+    return PO+"updateGoodsPurchaseOrder",fields,{"record_id":args.record_id,"draft_only":True,"po_sha256":fingerprint(row),"total":total,"currency":"IDR","lines":payload}
+
+def verify_draft_edit(broker,cookies,args,fields):
+    row=purchase_lookup(broker,cookies,args,"inDraft")
+    expected={v["goodsSkuId"]:(v["goodsPurchaseOrderSkuId"],v["purchaseNum"],v["customPurchasePrice"]) for v in fields["goodsSkuList"]}
+    actual={str(v.get("goodsSkuId") or ""):(str(v.get("goodsPurchaseOrderSkuId") or ""),quantity(v.get("purchaseNum")),quantity(v.get("customPurchasePrice"))) for v in rows(row,"goodsPurchaseOrderSkuList")}
+    if row.get("status")!="inDraft" or row.get("accountNote")!=fields["accountNote"] or actual!=expected:
+        raise BrokerError("Perubahan draft belum terverifikasi; jangan ulangi sebelum memeriksa PO")
+    return True
 
 def po_row(broker,cookies,args):
     from seller.warehouse_catalog_extra import PO_FILTERS
@@ -60,6 +151,8 @@ def plan(broker,cookies,action,args):
             raise Denied("Toko asal draft tidak terverifikasi")
         row=one(data["drafts"],"collectBoxDetailId",args.record_id)
         return "/api/platform/shopee/move/collect_box/copyCollectBoxDetail",{"targetShopIds":[args.target_store_id],"collectBoxDetailIds":[args.record_id]},{"source":row,"target_store_id":args.target_store_id,"draft_only":True}
+    if action=="po_edit_draft":
+        return edit_draft(broker,cookies,args)
     if action=="po_create_draft":
         if not args.acknowledge_draft:
             raise Denied("Konfirmasi pembuatan draft PO diperlukan")

@@ -47,6 +47,49 @@ def test_operational_contract(monkeypatch):
     with pytest.raises(Denied):plan("po_create_draft",**{**create,"lines":[line1,line1]})
     line2.sku_page=2
     assert plan("po_create_draft",**{**create,"lines":[line1,line2]})[1]["customCurrencyPrice"]==86
+    # Required coverage of the bounded draft editor; no upstream writes.
+    from copy import deepcopy
+    draft=deepcopy(order)
+    draft.update(customCurrency="IDR",customShippingFeeCurrency="IDR",customOtherFeeCurrency="IDR",goodsShareFeeType="1",
+                 shippingList=[],confirmPaymentAmount=0,goodsPurchaseOrderSupplier={"goodsSupplierId":"S","shopName":"Supplier"},shippingFee=5,otherFee=1,
+                 accountNote="Original",gmtCustomCreate="2026-12-25 08:00:00",gmtPredictArrival="2026-12-26 08:00:00")
+    draft["goodsPurchaseOrderSkuList"]=[{"goodsSkuId":"I","goodsPurchaseOrderSkuId":"L1","purchaseNum":2,"customPurchasePrice":10,"receiveNum":0,"returnNum":0,"boxSn":""},
+                                       {"goodsSkuId":"J","goodsPurchaseOrderSkuId":"L2","purchaseNum":3,"customPurchasePrice":20,"receiveNum":0,"returnNum":0,"boxSn":""}]
+    req["list"]=[draft]
+    edit=dict(record_id="P",page=1,supplier_page=1,lines=[line1],note=None,acknowledge_draft=True)
+    path,fields,target=plan("po_edit_draft",**edit)
+    assert path.endswith("updateGoodsPurchaseOrder") and fields["saveOption"]=="save" and fields["customCurrencyPrice"]==86
+    assert fields["goodsSkuList"][1]["goodsPurchaseOrderSkuId"]=="L2" and fields["accountNote"]=="Original" and target["draft_only"]
+    assert op.verify_draft_edit(None,[],SimpleNamespace(**edit),fields)
+    changed=plan("po_edit_draft",**{**edit,"note":"New"})[1]
+    with pytest.raises(BrokerError):op.verify_draft_edit(None,[],SimpleNamespace(**edit),changed)
+    detail=op.purchase_detail(None,[],SimpleNamespace(record_id="P",page=1,tab="inDraft"))
+    assert detail["line_count"]==2 and detail["detail"]["warehouse"]["warehouseId"]=="W"
+    for k,v in (("status","hasSend"),("shippingList",[{}]),("confirmPaymentAmount",1),("goodsPurchaseOrderSupplier",None),("accountNote",None)):
+        old=draft[k];draft[k]=v
+        with pytest.raises(Denied):plan("po_edit_draft",**edit)
+        draft[k]=old
+    account["extConfig"]["currency"]="USD"
+    with pytest.raises(Denied):plan("po_edit_draft",**edit)
+    account["extConfig"]["currency"]="IDR"
+    for bad in ({"record_id":"bad"},{"lines":[line1,line1]},{"acknowledge_draft":False}):
+        with pytest.raises(Denied):plan("po_edit_draft",**{**edit,**bad})
+    entry=draft["goodsPurchaseOrderSkuList"][0]
+    for k,v in (("receiveNum",1),("purchaseNum",0),("goodsPurchaseOrderSkuId","")):
+        old=entry[k];entry[k]=v
+        # Zero original quantity may be replaced by the explicit new quantity.
+        if k!="purchaseNum":
+            with pytest.raises(Denied):plan("po_edit_draft",**edit)
+        entry[k]=old
+    draft["goodsPurchaseOrderSkuList"][1]["purchaseNum"]=0
+    with pytest.raises(Denied):plan("po_edit_draft",**edit)
+    draft["goodsPurchaseOrderSkuList"][1]["purchaseNum"]=3
+    sku["goodsStatus"]="disabled"
+    with pytest.raises(Denied):plan("po_edit_draft",**edit)
+    sku["goodsStatus"]="normal"
+    req["total"]=2
+    with pytest.raises(BrokerError):op.purchase_detail(None,[],SimpleNamespace(record_id="P",page=1,tab="all"))
+    req["total"]=1;req["list"]=[order]
     review=dict(operation="submit",page=1,record_id="P",acknowledge_purchase=True)
     assert plan("po_submit",**review)[0].endswith("batchSubmitAuditGoodsPurchaseOrder")
     for bad in ({"acknowledge_purchase":False},{"operation":"approve"}):
@@ -107,12 +150,14 @@ def test_operational_confirmation(mcp_env,monkeypatch):
     original=env.broker._transport
     writes=[]
     def handler(req):
-        if req.url.path in (op.PO+"batchSubmitAuditGoodsPurchaseOrder",op.PACK+"setRuleIsEnabled","/api/platform/shopee/move/collect_box/copyCollectBoxDetail"):
+        if req.url.path in (op.PO+"updateGoodsPurchaseOrder",op.PO+"batchSubmitAuditGoodsPurchaseOrder",op.PACK+"setRuleIsEnabled","/api/platform/shopee/move/collect_box/copyCollectBoxDetail"):
             writes.append((req.url.path,parse_qs(req.content.decode())))
             return httpx.Response(200,json={"result":"success","collectBoxCopyTaskId":"C","failCount":0,"totalCount":1})
         return original.handle_request(req)
     monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
     def plan(b,c,action,args):
+        if action=="po_edit_draft":
+            return op.PO+"updateGoodsPurchaseOrder",{"goodsPurchaseOrderId":"P"},{"id":"P"}
         if action=="po_submit":
             return op.PO+"batchSubmitAuditGoodsPurchaseOrder",{"goodsPurchaseOrderIds":["P"]},{"id":"P"}
         if action=="draft_copy":
@@ -120,9 +165,13 @@ def test_operational_confirmation(mcp_env,monkeypatch):
         assert action=="pack_disable"
         return op.PACK+"setRuleIsEnabled",{"opOrderPackageAutoArrangeRuleId":"R","isEnabled":"0"},{"id":"R"}
     monkeypatch.setattr(op,"plan",plan)
+    monkeypatch.setattr(op,"verify_draft_edit",lambda *args: True)
+    monkeypatch.setattr(op,"purchase_detail",lambda b,c,a:{"record_id":a.record_id})
+    assert call(env.client,access,"easyboss_native_purchase_order_detail",{"account_id":"A","record_id":"P"})["structuredContent"]["record_id"]=="P"
     for name,params in (("review_purchase_order",{"record_id":"P","operation":"submit","acknowledge_purchase":True}),
                         ("change_auto_pack_rule",{"record_id":"R","operation":"disable","acknowledge_rule_change":True}),
-                        ("copy_shopee_draft",{"record_id":"D","source_store_id":"S","target_store_id":"T","acknowledge_draft_copy":True})):
+                        ("copy_shopee_draft",{"record_id":"D","source_store_id":"S","target_store_id":"T","acknowledge_draft_copy":True}),
+                        ("edit_purchase_draft",{"record_id":"P","lines":[{"goods_sku_id":"I","quantity":2,"unit_price":10}],"acknowledge_draft":True})):
         tool="easyboss_native_"+name
         args={"account_id":"A",**params}
         preview=call(env.client,access,tool,args)["structuredContent"]
