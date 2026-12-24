@@ -60,3 +60,23 @@ export function trackingText(value:unknown):string{
  if(typeof value!=='string'||!value.trim())return '—'
  return phrases.reduce((text,[pattern,replacement])=>text.replace(pattern,replacement),value)
 }
+
+// Normalize presentation only; preserve unknown carrier wording and unique
+// source fields. The event's own status is independent of current package status.
+const eventLabels:Record<string,string>={
+ 'in transit':'Dalam Perjalanan','intransit':'Dalam Perjalanan','delivered':'Diterima',
+ 'out for delivery':'Dalam Pengantaran','picked up':'Paket Dijemput','pickup':'Paket Dijemput',
+ 'arrived at sorting center':'Tiba di Pusat Sortir','arrived at delivery hub':'Tiba di Pusat Pengantaran',
+ 'delivery failed':'Pengantaran Gagal','returned':'Paket Kembali','waiting for pickup':'Menunggu Penjemputan',
+ 'shipped':'Dikirim','order created':'Pesanan Dibuat','pending':'Menunggu'
+}
+function cleanEvent(value:unknown){return typeof value==='string'?value.replace(/\r\n?/g,'\n').replace(/[\t ]+/g,' ').replace(/ *\n */g,'\n').replace(/\n{3,}/g,'\n\n').trim():value==null?'':String(value)}
+function translatedEvent(value:unknown){const text=cleanEvent(value);return text?eventLabels[text.toLowerCase().replace(/[_-]+/g,' ')]??trackingText(text):''}
+function comparable(value:string){return value.toLocaleLowerCase('id-ID').replace(/[\s.!?;:]+/g,' ').trim()}
+export function timelineEvent(event:Record<string,unknown>){
+ const heading=translatedEvent(event.title),description=translatedEvent(event.description),status=translatedEvent(event.platformLogisticsStatus)
+ const title=heading||status||description||'Pembaruan Pengiriman'
+ const detail=description&&comparable(description)!==comparable(title)?description:''
+ const sourceStatus=status&&![title,detail].some(value=>comparable(value)===comparable(status))?status:''
+ return {title,description:detail,sourceStatus}
+}

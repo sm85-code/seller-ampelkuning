@@ -43,7 +43,7 @@ export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;
  return <article className={'order-card '+(detail?'order-card-detail':'')}>
  <header className={'order-identities '+(selection?'has-selection':'')}>
  <div className="order-number-row">{selection&&<div className="order-selection">{selection}</div>}<div className="order-number"><CopyNumber value={row.platformOrderSn} label="Nomor pesanan"/></div></div>
- <div className="order-tracking">{detail&&<small className="identity-label">No. Resi</small>}<CopyNumber value={tracking} label="Nomor resi"/></div>
+ <div className={'order-tracking'+(detail?' labeled-tracking':'')}>{detail&&<small className="identity-label">No. Resi</small>}<CopyNumber value={tracking} label="Nomor resi"/></div>
  <div className="order-meta-row"><div className="order-marketplace"><Marketplace platform={row.platform}/></div><span aria-hidden="true">·</span><small className="order-buyer">{display(row.buyerDisplay)}</small></div>
  <small className="order-courier" title={courierText(row.logisticsCompany??row.shippingMethod)}>{courierText(row.logisticsCompany??row.shippingMethod)}</small>
  </header>
