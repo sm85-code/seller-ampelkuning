@@ -25,6 +25,8 @@ from seller.product_catalog import router as product_catalog_router
 app.include_router(product_catalog_router)
 from seller.billing import router as billing_router
 app.include_router(billing_router)
+from seller.auto_order_api import router as auto_order_router
+app.include_router(auto_order_router)
 
 @app.get("/health")
 def health():

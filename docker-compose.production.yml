@@ -73,6 +73,18 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+  auto-order-worker:
+    <<: *app
+    container_name: seller-auto-order-worker
+    command: ["python", "-c", "from seller.auto_order_worker import worker; worker()"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time; assert time.time()-os.stat('/tmp/seller-auto-order-heartbeat').st_mtime < 900"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
   frontend:
     container_name: seller-frontend
     build: ./apps/frontend

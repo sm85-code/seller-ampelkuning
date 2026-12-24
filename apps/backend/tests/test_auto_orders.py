@@ -1,0 +1,142 @@
+from types import SimpleNamespace
+from datetime import timedelta
+import pytest
+from sqlalchemy.orm import Session
+from seller import auto_orders as ao,auto_order_api as api,auto_order_worker as worker,order_actions as actions
+from seller.easyboss import Denied,BrokerError
+from seller.models import AutoOrderRule,EasyBossAccount,OrderWriteIntent,User,now
+from test_dashboard import dashboard
+from test_mcp import mcp_env
+from test_foundation import db
+
+PATH="/api/dashboard/order-automation"
+BASE=dict(account_id="A",store_id="A",platform="tiktok")
+def candidate(**kw):
+    return dict(dict(platform="tiktok",shopId="A",platformOrderStatus="AWAITING_SHIPMENT",appPackageOperateStatus="wait_audit",platformOrderSn="ORDER-A",isSplit=0),**kw)
+
+@pytest.fixture
+def rules(dashboard,monkeypatch):
+    env,session=dashboard
+    state=dict(stores={"complete":True,"stores":[{"shopId":"A","status":"normal","operational_status":"active"}]},native={"complete":True,"rows":[]},orders={"complete":True,"total":1,"orders":[candidate()]})
+    def read(d,b,a,k,args):
+        value=state[{"stores":"stores","order_auto_pack_rules":"native","orders":"orders"}[k]]
+        return value(args) if callable(value) else value
+    monkeypatch.setattr(ao,"run_account",read)
+    return env,session,state
+
+def test_api(rules):
+    env,s,state=rules
+    c=s("admin")
+    assert c.get(PATH,params={"account_id":"A"}).json()=={"rules":[]}
+    assert s("staff").get(PATH,params={"account_id":"A"}).status_code==403
+    assert s("other").get(PATH,params={"account_id":"A"}).status_code==403
+    assert c.post(PATH+"/preview",json=dict(BASE,start_hour=10,end_hour=9)).status_code==422
+    assert c.post(PATH+"/preview",json=BASE).json()=={"eligible":1,"scan_complete":True,"native_rule_conflict":False,"writes":0}
+    assert c.post(PATH,json=dict(BASE,enabled=True)).status_code==403
+    state["native"]["rows"]=[{"isEnabled":True,"isApplyAllShop":True}]
+    assert c.post(PATH+"/preview",json=BASE).json()["native_rule_conflict"]
+    assert c.post(PATH,json=dict(BASE,enabled=True,confirm=True)).status_code==409
+    state["native"]["rows"]=[]
+    state["stores"]["complete"]=False
+    assert c.post(PATH+"/preview",json=BASE).status_code==409
+    assert c.post(PATH,json=BASE).status_code==409
+    state["stores"]["complete"]=True
+    assert c.post(PATH,json=BASE).json()["enabled"] is False
+    assert c.post(PATH,json=dict(BASE,enabled=True,confirm=True,courier=" JNE ")).json()["courier"]=="JNE"
+    assert len(c.get(PATH,params={"account_id":"A"}).json()["rules"])==1
+    assert c.post(PATH,json=dict(BASE,platform="shopee")).status_code==409
+    assert c.post(PATH,json=BASE).json()["enabled"] is False
+    assert not any("arrangeOpOrderPackages" in p for _,_,p,_ in env.seen)
+
+def test_filters(rules):
+    env,s,state=rules
+    rule=SimpleNamespace(**BASE,courier="")
+    with Session(env.db) as d:
+        assert ao.verify_store(d,env.broker,rule)["shopId"]=="A"
+        state["stores"]["stores"][0]["operational_status"]="inactive"
+        with pytest.raises(Denied): ao.verify_store(d,env.broker,rule)
+        state["native"]["complete"]=False
+        assert ao.native_conflict(d,env.broker,rule)
+        state["native"].update(complete=True,rows=[{"isEnabled":0},{"isEnabled":1,"isApplyAllShop":0,"shopIds":["B"]}])
+        assert not ao.native_conflict(d,env.broker,rule)
+        state["native"]["rows"].append({"isEnabled":1,"isApplyAllShop":0,"shopIds":["A"]})
+        assert ao.native_conflict(d,env.broker,rule)
+        assert ao.candidate(candidate(),rule)
+        for changes in ({"platformPackageStatus":"LOGISTICS_REQUEST_CREATED"},{"logisticsNo":"R"},{"returnOrder":True},{"shopId":"B"},{"platformOrderStatus":"PROCESSED"}):
+            assert not ao.candidate(candidate(**changes),rule)
+        rule.courier="JNE"
+        assert ao.candidate(candidate(logisticsName="JNE"),rule)
+        assert not ao.candidate(candidate(),rule)
+        rule.courier=""
+        d.add(OrderWriteIntent(account_id="A",store_id="A",order_id="ORDER-A",package_id="A"));d.commit()
+        assert ao.scan(d,env.broker,rule)==([],True)
+        state["orders"]={"total":2,"complete":True,"orders":[candidate(shopId="B"),candidate(platformOrderSn="NEW")]}
+        assert ao.scan(d,env.broker,rule)==(["NEW"],True)
+        state["orders"]["orders"]=[candidate(platformOrderSn="bad ID")]
+        with pytest.raises(BrokerError): ao.scan(d,env.broker,rule)
+        state["orders"]=lambda a:{"total":a["page"],"complete":False,"orders":[]}
+        with pytest.raises(BrokerError): ao.scan(d,env.broker,rule)
+        state["orders"]={"total":1000,"complete":False,"orders":[]}
+        assert ao.scan(d,env.broker,rule)==([],False)
+
+def test_guard_and_worker(rules,monkeypatch):
+    env,s,state=rules
+    c=s("admin")
+    assert c.post(PATH,json=dict(BASE,enabled=True,confirm=True)).status_code==200
+    with Session(env.db) as d:
+        rule=d.get(AutoOrderRule,("A","A"));gen=rule.generation
+        target=actions.ArrangeOrder(account_id="A",store_id="A",order_id="ORDER-A")
+        with pytest.raises(Denied):ao.guard(d,target,"admin","wrong",candidate(),{})
+        with pytest.raises(Denied):ao.guard(d,target,"admin",gen,candidate(isSplit=1),{})
+        ao.guard(d,target,"admin",gen,candidate(),{})
+        def due():
+            r=d.get(AutoOrderRule,("A","A"));r.next_due_at=now()-timedelta(seconds=1);d.commit()
+        monkeypatch.setattr(ao,"within_hours",lambda r:False)
+        assert ao.run_one(d,env.broker)
+        assert d.get(AutoOrderRule,("A","A")).last_result["state"]=="outside_hours"
+        assert not ao.run_one(d,env.broker)
+        monkeypatch.setattr(ao,"within_hours",lambda r:True)
+        state["native"]["complete"]=False;due()
+        assert ao.run_one(d,env.broker)
+        assert d.get(AutoOrderRule,("A","A")).last_result["state"]=="native_rule_conflict"
+        state["native"]["complete"]=True
+        d.get(EasyBossAccount,"A").write_enabled=False;d.commit();due()
+        assert ao.run_one(d,env.broker)
+        assert d.get(AutoOrderRule,("A","A")).last_result["state"]=="blocked"
+        d.get(EasyBossAccount,"A").write_enabled=True;d.commit()
+        env.mode["auto_ready"]=True;due()
+        assert ao.run_one(d,env.broker)
+        assert d.get(AutoOrderRule,("A","A")).last_result["processed"]==1
+        assert d.get(OrderWriteIntent,("A","A","ORDER-A"))
+        assert sum("arrangeOpOrderPackages" in p for _,_,p,_ in env.seen)==1
+        assert sum("saveOpOrderPackagesDeliveryOption" in p for _,_,p,_ in env.seen)==1
+        due();assert ao.run_one(d,env.broker)
+        assert sum("arrangeOpOrderPackages" in p for _,_,p,_ in env.seen)==1
+        state["orders"]["orders"]=[candidate(platformOrderSn="NEXT")]
+        def failed(d,b,a,action,target,**kw):
+            raise Denied("mock")
+        monkeypatch.setattr(actions,"execute",failed);due()
+        assert ao.run_one(d,env.broker)
+        assert d.get(AutoOrderRule,("A","A")).last_result["skipped"]==1
+        def uncertain(d,b,a,action,target,**kw):
+            d.add(OrderWriteIntent(account_id="A",store_id="A",order_id="NEXT",package_id="X"));d.commit()
+            raise BrokerError("mock uncertain")
+        monkeypatch.setattr(actions,"execute",uncertain);due()
+        assert ao.run_one(d,env.broker)
+        assert d.get(AutoOrderRule,("A","A")).last_result["uncertain"]==1
+
+def test_worker_entrypoint(rules,monkeypatch,tmp_path):
+    env,_,_=rules
+    def configure(app):
+        app.state.engine=env.db;app.state.broker=env.broker
+    monkeypatch.setattr(worker,"configure",configure)
+    monkeypatch.setattr(worker,"Path",lambda _:tmp_path/"heartbeat")
+    worker.worker(once=True)
+    assert (tmp_path/"heartbeat").exists()
+    for worked in (True,False):
+        monkeypatch.setattr(worker,"run_one",lambda *args:worked)
+        def stop(seconds):
+            assert seconds==(2 if worked else 15)
+            raise RuntimeError("stop")
+        monkeypatch.setattr(worker.time,"sleep",stop)
+        with pytest.raises(RuntimeError,match="stop"):worker.worker()
