@@ -153,4 +153,20 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;min-height:20px;fl
  .order-money>div:last-child strong{font-size:15px}
  .more-menu .nav{font-size:12px}
 }
+/* The summary is a keyboard-accessible status shortcut. */
+.order-stat-action{border:1px solid transparent;text-align:left;display:grid;align-content:start;gap:2px;width:100%;min-width:0;min-height:70px;position:relative}
+.order-stat-action[aria-pressed=true]{border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}
+.order-stat-action:hover{border-color:currentColor}
+.order-stat-action:focus-visible,.appearance-option:focus-within{outline:3px solid var(--gold);outline-offset:2px}
+.order-stat-action small{overflow-wrap:anywhere}
+.bulk-resi .bulk-select span small{display:inline;font-size:11px}
+.appearance-fieldset{margin-top:12px;padding:0;border:0;display:grid;gap:10px}
+.appearance-fieldset legend{padding:0;margin-bottom:10px}
+.appearance-option{display:grid;grid-template-columns:20px minmax(0,1fr);gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--surface);cursor:pointer;min-width:0}
+.appearance-option:has(input:checked){border-color:var(--accent);background:var(--soft)}
+.appearance-option input{margin:0}
+.appearance-option span{display:grid;gap:2px;min-width:0}
+.appearance-option strong{font-size:14px}
+.appearance-option small{font-weight:400;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+@media(min-width:850px){.appearance-fieldset{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}

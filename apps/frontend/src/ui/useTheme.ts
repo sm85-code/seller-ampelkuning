@@ -10,7 +10,7 @@ export function useTheme(){
  useEffect(()=>{const m=media();if(!m)return;setSystemDark(m.matches);const change=(e:MediaQueryListEvent)=>setSystemDark(e.matches);m.addEventListener('change',change);return()=>m.removeEventListener('change',change)},[])
  useEffect(()=>{const change=(e:StorageEvent)=>{if(e.key===key||e.key===null)setPreference(valid(e.newValue))};window.addEventListener('storage',change);return()=>window.removeEventListener('storage',change)},[])
  const dark=preference==='dark'||(preference==='system'&&systemDark)
- useEffect(()=>{document.documentElement.classList.toggle('dark',dark);document.documentElement.style.colorScheme=dark?'dark':'light';document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#101722':'#f4f6fa')},[dark])
+ useEffect(()=>{document.documentElement.classList.toggle('dark',dark);document.documentElement.style.colorScheme=dark?'dark':'light';document.documentElement.style.backgroundColor=dark?'#101722':'#f4f6fa';document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#101722':'#f4f6fa')},[dark])
  useEffect(()=>{try{localStorage.setItem(key,preference)}catch{/* Device storage can be unavailable. */}},[preference])
  return {preference,setPreference,dark}
 }
