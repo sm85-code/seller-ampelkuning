@@ -4,6 +4,8 @@ All dispatches use the shared native confirmation. PO creation is draft-only;
 receipt is bounded to one verified SKU and slot. No shipping/cancellation changes.
 """
 from datetime import datetime
+from types import SimpleNamespace
+from seller import product_lifecycle
 from seller.easyboss import BrokerError, Denied
 from seller.mcp_read import request_json, xhr, rows, project
 from seller.retail_shelf_actions import fingerprint, one
@@ -13,7 +15,7 @@ PO="/api/warehouse/goods_purchase/"
 PACK="/api/order/package_auto_arrange_rule/"
 BOOST="/api/platform/shopee/marketing/boost_item/"
 TEMPLATE="/api/platform/shopee/move/price_template/"
-ACTIONS={"po_create_draft","po_submit","po_approve","po_receive","pack_disable","pack_delete","price_template_delete","boost_toggle"}
+ACTIONS={"draft_copy","po_create_draft","po_submit","po_approve","po_receive","pack_disable","pack_delete","price_template_delete","boost_toggle"}
 
 def checked(result):
     if result.get("result") not in (True,"success") or result.get("errors"):
@@ -48,6 +50,16 @@ def po_row(broker,cookies,args):
 
 def plan(broker,cookies,action,args):
     secrets=[c["value"] for c in cookies]
+    if action=="draft_copy":
+        if args.source_store_id==args.target_store_id or not args.acknowledge_draft_copy:
+            raise Denied("Pilih dua toko berbeda dan setujui penyalinan draft")
+        for store_id in (args.source_store_id,args.target_store_id):
+            product_lifecycle.shop(broker,cookies,SimpleNamespace(platform="shopee",store_id=store_id))
+        data=xhr(broker,cookies,"drafts_shopee",{"platform":"shopee","status":"unpublished","page":args.page,"page_size":20},[args.source_store_id])
+        if any(row.get("shopId")!=args.source_store_id for row in data["drafts"]):
+            raise Denied("Toko asal draft tidak terverifikasi")
+        row=one(data["drafts"],"collectBoxDetailId",args.record_id)
+        return "/api/platform/shopee/move/collect_box/copyCollectBoxDetail",{"targetShopIds":[args.target_store_id],"collectBoxDetailIds":[args.record_id]},{"source":row,"target_store_id":args.target_store_id,"draft_only":True}
     if action=="po_create_draft":
         if not args.acknowledge_draft:
             raise Denied("Konfirmasi pembuatan draft PO diperlukan")
@@ -135,6 +147,8 @@ def plan(broker,cookies,action,args):
     return BOOST+"saveAccountBoostConfig",{"toggle":"1" if args.enabled else "0","itemRange":{k:cfg[k] for k in ("itemRangeType","createDaysValue","sellCntOp","sellCntValue")},"shopIdAndFixedPlatformItemIdsMapJson":"{}"},{"config":cfg,"enabled":args.enabled,"fixed_items_unchanged":True}
 
 def check_response(action,response):
+    if action=="draft_copy" and (not response.get("collectBoxCopyTaskId") or response.get("failCount")!=0 or response.get("totalCount")!=1):
+        raise BrokerError("Hasil tugas salin draft belum terverifikasi; periksa daftar sebelum mengulang")
     if action=="po_create_draft" and not response.get("goodsPurchaseOrderInternalSn"):
         raise BrokerError("Nomor draft PO belum dikembalikan; jangan ulang sebelum memeriksa daftar")
     if action=="po_receive" and (response.get("successCount")!=1 or response.get("failCount",0)!=0):

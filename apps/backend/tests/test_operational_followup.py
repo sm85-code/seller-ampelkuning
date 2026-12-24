@@ -87,19 +87,22 @@ def test_operational_confirmation(mcp_env,monkeypatch):
     original=env.broker._transport
     writes=[]
     def handler(req):
-        if req.url.path in (op.PO+"batchSubmitAuditGoodsPurchaseOrder",op.PACK+"setRuleIsEnabled"):
+        if req.url.path in (op.PO+"batchSubmitAuditGoodsPurchaseOrder",op.PACK+"setRuleIsEnabled","/api/platform/shopee/move/collect_box/copyCollectBoxDetail"):
             writes.append((req.url.path,parse_qs(req.content.decode())))
-            return httpx.Response(200,json={"result":"success"})
+            return httpx.Response(200,json={"result":"success","collectBoxCopyTaskId":"C","failCount":0,"totalCount":1})
         return original.handle_request(req)
     monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
     def plan(b,c,action,args):
         if action=="po_submit":
             return op.PO+"batchSubmitAuditGoodsPurchaseOrder",{"goodsPurchaseOrderIds":["P"]},{"id":"P"}
+        if action=="draft_copy":
+            return "/api/platform/shopee/move/collect_box/copyCollectBoxDetail",{"targetShopIds":["T"],"collectBoxDetailIds":["D"]},{"id":"D"}
         assert action=="pack_disable"
         return op.PACK+"setRuleIsEnabled",{"opOrderPackageAutoArrangeRuleId":"R","isEnabled":"0"},{"id":"R"}
     monkeypatch.setattr(op,"plan",plan)
     for name,params in (("review_purchase_order",{"record_id":"P","operation":"submit","acknowledge_purchase":True}),
-                        ("change_auto_pack_rule",{"record_id":"R","operation":"disable","acknowledge_rule_change":True})):
+                        ("change_auto_pack_rule",{"record_id":"R","operation":"disable","acknowledge_rule_change":True}),
+                        ("copy_shopee_draft",{"record_id":"D","source_store_id":"S","target_store_id":"T","acknowledge_draft_copy":True})):
         tool="easyboss_native_"+name
         args={"account_id":"A",**params}
         preview=call(env.client,access,tool,args)["structuredContent"]
@@ -110,3 +113,27 @@ def test_operational_confirmation(mcp_env,monkeypatch):
         assert len(writes)==before+1 and call(env.client,access,tool,confirmed)["isError"]
     assert writes[0][1]=={"goodsPurchaseOrderIds[0]":["P"]}
     assert writes[1][1]["isEnabled"]==["0"]
+    assert writes[2][1]=={"targetShopIds[0]":["T"],"collectBoxDetailIds[0]":["D"]}
+
+
+def test_shopee_draft_copy_contract(monkeypatch):
+    calls=[]
+    monkeypatch.setattr(op.product_lifecycle,"shop",lambda b,c,a:calls.append((a.platform,a.store_id)))
+    rows=[{"collectBoxDetailId":"D","shopId":"S","title":"Synthetic"}]
+    def read(b,c,k,a,ids):
+        assert k=="drafts_shopee" and a["status"]=="unpublished" and ids==["S"]
+        return {"drafts":rows}
+    monkeypatch.setattr(op,"xhr",read)
+    args=dict(source_store_id="S",target_store_id="T",record_id="D",page=1,acknowledge_draft_copy=True)
+    def plan(**overrides):return op.plan(None,[],"draft_copy",SimpleNamespace(**{**args,**overrides}))
+    path,fields,target=plan()
+    assert calls==[("shopee","S"),("shopee","T")]
+    assert path=="/api/platform/shopee/move/collect_box/copyCollectBoxDetail"
+    assert fields=={"targetShopIds":["T"],"collectBoxDetailIds":["D"]} and target["draft_only"]
+    for override in ({"target_store_id":"S"},{"acknowledge_draft_copy":False},{"record_id":"X"}):
+        with pytest.raises(Denied):plan(**override)
+    rows[0]["shopId"]="foreign"
+    with pytest.raises(Denied):plan()
+    op.check_response("draft_copy",{"collectBoxCopyTaskId":"C","failCount":0,"totalCount":1})
+    for bad in ({},{"collectBoxCopyTaskId":"C","failCount":1,"totalCount":1},{"collectBoxCopyTaskId":"C","failCount":0,"totalCount":2}):
+        with pytest.raises(BrokerError):op.check_response("draft_copy",bad)

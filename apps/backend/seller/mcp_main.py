@@ -103,6 +103,7 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_copy_shopee_draft": (NATIVE_ACTIONS["easyboss_native_copy_shopee_draft"][1],"Salin satu draft Shopee unpublished antar dua toko domestik aktif dalam akun yang sama. Tidak mempublikasikan produk; persetujuan, dry run dan konfirmasi identik wajib."),
     "easyboss_native_create_purchase_draft": (NATIVE_ACTIONS["easyboss_native_create_purchase_draft"][1],"Buat draft PO satu SKU tunggal aktif, supplier dan gudang terverifikasi, IDR, nominal eksplisit. Tidak submit/approve otomatis. Dry run dan konfirmasi identik."),
     "easyboss_native_review_purchase_order": (NATIVE_ACTIONS["easyboss_native_review_purchase_order"][1],"Submit draft atau approve PO waitAudit satu per satu, setelah verifikasi rincian dan konfirmasi eksplisit. Tidak membatalkan PO. Dry run dan konfirmasi identik."),
     "easyboss_native_receive_purchase_order": (NATIVE_ACTIONS["easyboss_native_receive_purchase_order"][1],"Terima sebagian atau seluruh sisa satu SKU PO hasSend ke satu slot baik, tanpa stock opname aktif. Tidak mencetak label. Dry run dan konfirmasi identik."),
