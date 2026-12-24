@@ -24,6 +24,7 @@ from seller.models import EasyBossAccount, Session, StaffScope, User, OrderWrite
 from seller.policy import may_read_account, may_write_account
 from seller.service import allowed as service_allowed
 from seller.store_operations import require_tiktok_active
+from seller.order_lifecycle import raw_shopee_booked
 
 ID_PATTERN = r"^[A-Za-z0-9_-]+$"
 ORDER_SEARCH = "/api/order/package/searchOrderPackageList"
@@ -159,15 +160,15 @@ def preview(row, info, package_id, target, cookies):
             "platform": safe_value(info.get("platform"), secrets),
             "courier": safe_value(row.get("logisticsName") or row.get("shippingMethodName") or row.get("logisticsProductName") or row.get("logisticsCompany"), secrets),
             "collection_method": safe_value(row.get("deliveryOption") or row.get("packageCollectionMethod"), secrets),
-            "supported_methods": ["platform_default"] if info.get("platform") in LABEL_STATES and not blocked(row, info) else [],
+            "supported_methods": ["platform_default"] if info.get("platform") in LABEL_STATES and not blocked(row, info) and not raw_shopee_booked(row, info) else [],
             "pickup_dropoff_selection_available": False,
             "label_available": label_allowed(row, info)}
 
 def label_allowed(row, info):
     platform = info.get("platform")
     if platform == "shopee" and info.get("platformOrderStatus") == "PROCESSED":
-        return (not blocked(row, info) and row.get("appPackageOperateStatus") == "wait_ship"
-                and bool(row.get("logisticsNo")))
+        return (not blocked(row, info) and (raw_shopee_booked(row, info) or
+                (row.get("appPackageOperateStatus") == "wait_ship" and bool(row.get("logisticsNo")))))
     if platform == "lazada" and info.get("platformOrderStatus") == "pending":
         return not blocked(row, info) and row.get("platformPackageStatus") in LABEL_STATES["lazada"]
     return (platform in LABEL_STATES and not blocked(row, info)
@@ -231,7 +232,7 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                 try:
                     pending_row, pending_info, pending_pid = exact_order(
                         xhr(broker, cookies, "search", target.order_id, tab="waitProcess"), target)
-                    if pending_pid != pid or pending_info.get("platform") != info.get("platform") or blocked(pending_row, pending_info):
+                    if pending_pid != pid or pending_info.get("platform") != info.get("platform") or blocked(pending_row, pending_info) or raw_shopee_booked(pending_row, pending_info):
                         raise Denied("Paket berubah")
                 except Denied:
                     details["supported_methods"] = []
@@ -257,6 +258,8 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                 else:
                     details["default_method"] = "platform_default"
             if action == "arrange":
+                if raw_shopee_booked(row, info):
+                    raise ShippingInputError("Pengiriman sudah diatur di Shopee. Periksa status dan cetak resi; jangan proses ulang.")
                 if not details["supported_methods"]:
                     raise Denied("Kontrak pengiriman belum tersedia atau pesanan tidak memenuhi syarat")
                 def read_contract(key, params=None):

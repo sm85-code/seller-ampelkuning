@@ -94,6 +94,8 @@ def test_label_eligibility():
  assert label_allowed(row,sh)
  assert not label_allowed({**row,"logisticsNo":""},sh)
  assert not label_allowed({**row,"appPackageOperateStatus":"wait_audit"},sh)
+ assert label_allowed({**row,"appPackageOperateStatus":"wait_audit","platformPackageStatus":"LOGISTICS_REQUEST_CREATED"},sh)
+ assert not label_allowed({**row,"appPackageOperateStatus":"wait_audit","platformPackageStatus":"LOGISTICS_REQUEST_CREATED","isOnHoldOrder":True},sh)
  assert not label_allowed({**row,"isSplit":1},sh)
  la={"platform":"lazada","platformOrderStatus":"pending"}
  assert label_allowed({"isSplit":0,"platformPackageStatus":"packed"},la)

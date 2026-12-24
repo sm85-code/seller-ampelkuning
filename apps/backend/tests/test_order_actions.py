@@ -80,6 +80,19 @@ def test_rest_order_actions(dashboard):
         assert d.get(OrderWriteIntent,("B","B","ORDER-B")) is not None
     assert any(x["order_id"]=="ORDER-A" for x in admin.get("/api/admin/audit-logs").json())
 
+def test_booked_shopee_wait_audit_never_arranges(mcp_env):
+    e=mcp_env
+    e.mode["shopee_booked"]=True
+    _,auth=login(e.client)
+    access=auth["access_token"]
+    data=call(e.client,access,"easyboss_get_order_detail",{"account_id":"A","order_number":"ORDER-A"})["structuredContent"]["orders"][0]
+    assert data["order_status"]=="to_ship" and data["order_phase"]=="awaiting_collection" and data["labelAvailable"]
+    options=call(e.client,access,"easyboss_order_get_shipping_options",TARGET)["structuredContent"]
+    assert options["label_available"] and options["supported_methods"]==[]
+    assert call(e.client,access,"easyboss_order_arrange_shipment",TARGET)["isError"]
+    assert call(e.client,access,"easyboss_order_arrange_shipment",{**TARGET,"dry_run":False,"confirm":True})["isError"]
+    assert not any(x[2]==ARRANGE for x in e.seen)
+
 def test_mcp_write_and_health(mcp_env):
     e=mcp_env
     e.mode["stage2a"]=True

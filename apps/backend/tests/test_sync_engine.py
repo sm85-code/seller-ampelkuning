@@ -218,6 +218,13 @@ def test_cache_and_scheduler(dashboard,monkeypatch):
         d.commit()
         assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"all","page":1,"page_size":1})["next_page"]==2
         assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"all","page":2,"page_size":1})["complete"]
+        order_slot=d.get(SyncDataset,("A","orders:shopee"))
+        old_rows=order_slot.snapshot
+        order_slot.snapshot=[{"platform":"shopee","platformOrderStatus":"PROCESSED","platformPackageStatus":"LOGISTICS_REQUEST_CREATED","logisticsNo":"TEST-TRACK","order_status":"to_process"}]
+        d.flush()
+        assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"all","page":1,"page_size":1}) is None
+        order_slot.snapshot=old_rows
+        d.flush()
         assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"closed","page":1,"page_size":1}) is None
         assert eng.cached_read(d,"A","products_shopee",{"platform":"shopee","status":"onsale","keyword":"filter","page":1,"page_size":1}) is None
         assert eng.cached_read(d,"A","products_shopee",{"platform":"shopee","status":"onsale","keyword":"","page":1,"page_size":1})["products"][0]["itemId"]=="CACHE"

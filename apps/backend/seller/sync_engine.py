@@ -303,6 +303,12 @@ def cached_read(db, account_id, key, args):
     slot = fresh_slot(db,account_id,dataset)
     if slot is None:
         return None
+    if field=="orders":
+        from seller.order_lifecycle import shopee_booked
+        # Old projections lack the corrected eligibility; get a fresh verified
+        # response rather than inventing label permissions from a stored row.
+        if any(shopee_booked(r) and r.get("order_status")=="to_process" for r in slot.snapshot):
+            return None
     result = {"total":slot.row_count, "source":"snapshot", "synced_at":slot.synced_at}
     if field == "stores":
         return {**result,"stores":slot.snapshot,"complete":True}

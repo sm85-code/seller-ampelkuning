@@ -1,0 +1,3 @@
+# Shopee booking reconciliation
+
+Observed 24 Dec 2026: marketplace PROCESSED, package LOGISTICS_REQUEST_CREATED, existing logisticsNo. The example order detail later converged to wait_ship without Seller mutation. Earlier wait_audit is a separate EasyBoss workflow field, not evidence that a booked shipment needs arranging. Use exact booking evidence, preserve terminal statuses and existing split/hold/refund guards. Affected stale snapshot projections fall back to live reads. A fresh detail response reconciles the corresponding card. The upstream native workflow tab/count is still an EasyBoss queue, not a computed marketplace lifecycle total. No dispatch or cancellation is performed by this fix.
