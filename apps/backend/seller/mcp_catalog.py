@@ -57,7 +57,10 @@ class ShopGroups(Args):
 class OfflineShop(Args):
     platform: Literal["manual","retail"]
 
-REMAINING_ARGS={"empty":Empty,"page":WarehouseGoods,"other_page":OtherMarketplacePage,"groups":ShopGroups,"offline":OfflineShop,"shop_page":ShopCategoryPage}
+class WarehouseReport(Args):
+    warehouse_id: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
+
+REMAINING_ARGS={"warehouse_report":WarehouseReport,"empty":Empty,"page":WarehouseGoods,"other_page":OtherMarketplacePage,"groups":ShopGroups,"offline":OfflineShop,"shop_page":ShopCategoryPage}
 
 class CommissionSettings(Args):
     platform: Literal["lazada","tiktok","tokopediaTk"]

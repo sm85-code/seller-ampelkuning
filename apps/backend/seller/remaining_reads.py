@@ -35,6 +35,9 @@ RETURN_PARAMS=(("tab","refunding"),("subTab","all"),("platform","shopee"),("appR
 DAILY="date currency impression clicks broadOrder broadOrderAmount broadGmvCurrency expenseCurrency ctr broadRoi"
 HEALTH="excellentShopCnt positiveShopCnt needToBeImprovedShopCnt negitiveShopCnt onPunishingShopCnt punishWarningShopCnt"
 REMAINING_READS={
+    "warehouse_goods_sales_summary":spec("POST","/api/stat/goods/getGoodsSaleSumData","sumData","goods_sales_summary","goodsSkuCount goodsSaleCount goodsSaleAmount goodsCostAmount orderRefundCount orderRefundAmount goodsRefundCount goodsRefundAmount","Ringkasan penjualan barang satu gudang dan seluruh toko akun, H-2","reports",(("goodsSkuOuterIds",""),("goodsSkuOuterIdsRp","ss"),("goodsName",""),("bundleGoodsSaleSearchType","subSkuCount"),("shopFilterType","shopId")),scope="warehouse_all",arg_kind="warehouse_report"),
+    "warehouse_stock_movement_count":spec("POST","/api/stat/goods/getGoodsStockOutInDataList","goodsInOutList","stock_movement_count","","Jumlah catatan stok masuk/keluar satu gudang H-2; detail baris belum terverifikasi","reports",(("goodsSkuOuterIds",""),("goodsSkuOuterIdsRp","ss"),("goodsName",""),("sortField","endDtStockNum"),("sortType","desc"),("page",1),("pageSize",20)),scope="warehouse",arg_kind="warehouse_report"),
+    "packaging_usage_summary":spec("GET","/api/stat/goods/getPackagingSumData","sumData","packaging_summary","packagingCount usedQuantityCount totalAmount","Ringkasan pemakaian kemasan seluruh toko akun H-2; nilai null bukan nol","reports",(("page",1),("pageSize",20),("sortField",""),("sortType",""),("packagingCodesRp","ss"),("packagingCodes",""),("name",""),("shopFilterType","shopId")),scope="all"),
     "customer_count":spec("POST","/api/account/customer/searchCustomerList","customerList","count_page","","Jumlah pelanggan pada filter default; tidak membuka kontak atau detail","orders",(("pageSize",20),("page",1),("sortField","gmtModified"),("sortType","asc"))),
     "logistics_print_templates_count":spec("GET","/api/logistics/agent/searchAccountLogisticsAgentPrintTemplateList","logisticsTemplateList","list_count","","Jumlah template cetak yang dikembalikan halaman pertama; bukan total seluruh halaman","orders",(("pageSize",20),("page",1))),
     "resource_purchase_count":spec("GET","/api/user/app_resource/searchAppResourceOrderList","appResourceOrderList","count_page","","Jumlah riwayat paket berstatus valid; tidak membeli paket","system",(("pageNo",1),("pageSize",20),("appResourceOrderUseStatus","valid"))),
@@ -70,7 +73,7 @@ REMAINING_READS={
     "picture_space_quota":spec("GET",AUTH+"/account/getCurrentPictureSpaceInfo","","settings","giveNum paidNum usedNum pictureCount gmtPaidExpire","Kuota penyimpanan gambar akun","products"),
     "account_setting_options":spec("POST",AUTH+"/account/getAppAccountExtConfigOptions","","account_options","","Opsi negara, mata uang, zona waktu dan default akun; tanpa perubahan preferensi","system",(("isNeedDefaultOptions","false"),)),
 }
-EMPTY_LIVE={"other_marketplace_stores","cancel_requests","customer_count","logistics_print_templates_count","resource_purchase_count"}
+EMPTY_LIVE={"warehouse_stock_movement_count","other_marketplace_stores","cancel_requests","customer_count","logistics_print_templates_count","resource_purchase_count"}
 
 def remaining_payload(key,args,shop_ids=()):
     spec=REMAINING_READS[key]
@@ -79,7 +82,12 @@ def remaining_payload(key,args,shop_ids=()):
         data.update({spec.page_key:args.page,"pageSize":20})
     if spec.arg_kind in ("other_page","groups","offline"):
         data["platform"]=args.platform
-    if spec.scope:
+    if spec.scope in ("warehouse","warehouse_all"):
+        data["warehouseIds"]=[args.warehouse_id]
+    if key in ("warehouse_goods_sales_summary","warehouse_stock_movement_count","packaging_usage_summary"):
+        day=(datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=2)).isoformat()
+        data.update(gmtStart=day,gmtEnd=day)
+    if spec.scope and spec.scope!="warehouse":
         if not shop_ids:
             raise Denied("Tidak ada toko marketplace terverifikasi")
         if spec.scope=="tiktok_one":
@@ -89,7 +97,7 @@ def remaining_payload(key,args,shop_ids=()):
         elif key=="shopee_flash_sales":
             data["filter"]={"shopIds":list(shop_ids),"runStatus":"","keywordType":"title","keywordContentRp":"ss"}
         elif spec.mode!="addresses":
-            data["shopIds"]=list(shop_ids)
+            data["shopIds[]" if key=="packaging_usage_summary" else "shopIds"]=list(shop_ids)
     if key=="order_report_distribution":
         end=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
         data.update(gmtDateFrom=(end-timedelta(days=6)).isoformat(),gmtDateTo=end.isoformat())
@@ -116,6 +124,25 @@ def remaining_output(key,result,args,secrets):
             values.append(item)
         return values
     value=result.get(spec.group) if spec.group else result
+    if spec.mode in ("goods_sales_summary","packaging_summary"):
+        metrics=projection(value,spec.fields)
+        if set(metrics)!=set(spec.fields) or type(result.get("latestStatDate")) is not str or not result["latestStatDate"] or safe_value(result["latestStatDate"],secrets,40)!=result["latestStatDate"]:
+            raise BrokerError("Skema ringkasan statistik berubah")
+        for k,v in metrics.items():
+            if k in ("goodsSkuCount","packagingCount"):
+                if type(v) is not str or not v.isascii() or not v.isdigit() or len(v)>18:
+                    raise BrokerError("Skema jumlah statistik berubah")
+                metrics[k]=int(v)
+            elif not (type(v) in (int,float) or (spec.mode=="packaging_summary" and v is None and value[k] is None)):
+                raise BrokerError("Skema nilai statistik berubah")
+        return {**base,"metrics":metrics,"latest_stat_date":result["latestStatDate"],"period":"native_day_minus_2"}
+    if spec.mode=="stock_movement_count":
+        items=rows(result,spec.group)
+        total=result.get("total")
+        latest=result.get("latestStatDate")
+        if type(total) is not int or total<0 or len(items)!=min(total,20) or any(not isinstance(r,dict) for r in items) or not (latest is False or (type(latest) is str and bool(latest) and safe_value(latest,secrets,40)==latest)):
+            raise BrokerError("Skema laporan keluar masuk berubah")
+        return {**base,"total":total,"latest_stat_date":latest,"details_available":False,"period":"native_day_minus_2"}
     if spec.mode in ("count_page","list_count"):
         data=rows(result,spec.group)
         if len(data)>20:
@@ -194,7 +221,13 @@ def remaining_output(key,result,args,secrets):
 def verified_remaining_read(broker,cookies,key,args,arguments):
     from seller.mcp_read import xhr
     spec=REMAINING_READS[key]
-    if spec.scope=="all":
+    if spec.scope in ("warehouse","warehouse_all"):
+        warehouses=xhr(broker,cookies,"warehouse_list",{})["warehouses"]
+        if sum(r.get("warehouseId")==args.warehouse_id for r in warehouses)!=1:
+            raise Denied("Gudang tidak terverifikasi pada akun ini")
+        if spec.scope=="warehouse":
+            return xhr(broker,cookies,key,arguments)
+    if spec.scope in ("all","warehouse_all"):
         listings=[xhr(broker,cookies,"all_marketplace_status",{})]
         listings.extend(xhr(broker,cookies,"offline_order_shops",{"platform":p}) for p in ("manual","retail"))
         shops={"complete":all(x["complete"] for x in listings),"stores":[r for x in listings for r in x["rows"]]}

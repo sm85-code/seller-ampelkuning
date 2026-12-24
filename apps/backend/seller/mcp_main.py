@@ -56,7 +56,9 @@ class AccountShopCategoryPage(ShopCategoryPage,Account): pass
 class AccountOtherMarketplacePage(OtherMarketplacePage,Account): pass
 class AccountShopGroups(ShopGroups,Account): pass
 class AccountOfflineShop(OfflineShop,Account): pass
-REMAINING_ACCOUNT_ARGS={"empty":Account,"page":AccountWarehouseGoods,"other_page":AccountOtherMarketplacePage,"groups":AccountShopGroups,"offline":AccountOfflineShop,"shop_page":AccountShopCategoryPage}
+from seller.mcp_catalog import WarehouseReport
+class AccountWarehouseReport(WarehouseReport,Account): pass
+REMAINING_ACCOUNT_ARGS={"warehouse_report":AccountWarehouseReport,"empty":Account,"page":AccountWarehouseGoods,"other_page":AccountOtherMarketplacePage,"groups":AccountShopGroups,"offline":AccountOfflineShop,"shop_page":AccountShopCategoryPage}
 class AccountCommissionSettings(CommissionSettings,Account): pass
 class AccountCollectBoxItems(CollectBoxItems,Account): pass
 class AccountTracking(Tracking,Account): pass

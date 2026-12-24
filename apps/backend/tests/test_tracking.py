@@ -131,8 +131,8 @@ def test_capability_inventory_is_super_admin_only(mcp_env):
     result=call(env.client,access,"easyboss_capability_inventory",{})["structuredContent"]
     assert sum(x["pages"] for x in result["domains"])==result["page_dispositions"]==133
     assert result["observed_xhr"]==351 and not result["erp_integration"] and not result["auto_cancel"]
-    assert result["runtime_read_bindings"]==144
-    assert (result["held_pages"],result["partial_pages"],result["package_unavailable_pages"])==(22,108,3)
+    assert result["runtime_read_bindings"]==147
+    assert (result["held_pages"],result["partial_pages"],result["package_unavailable_pages"])==(19,111,3)
     assert result["held_pages"]+result["partial_pages"]+result["package_unavailable_pages"]==133
     from seller.mcp_catalog import metadata,CATALOG
     from seller.warehouse_operations import LISTS
