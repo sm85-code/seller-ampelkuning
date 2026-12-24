@@ -25,7 +25,7 @@ from seller import promotion_extension as promotion
 from seller import promotion_details as promo_details
 from seller import warehouse_followup as followup
 from seller import product_lifecycle as lifecycle
-from seller import draft_editor,voucher_actions,offline_orders,scan_returns
+from seller import draft_editor,voucher_actions,offline_orders,scan_returns,sku_matching
 from seller import operational_followup as operations
 from seller import shopee_price_template as shopee_template
 from seller.warehouse_catalog_extra import slot_query
@@ -75,6 +75,19 @@ class NativeStore(NativeAccount):
     platform: Platform
     store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
 
+
+class NativeSkuMatchList(NativeStore):
+    page: int = Field(1,ge=1,le=1000)
+    page_size: Literal[20] = 20
+    match_status: Literal["","no_match","has_match","wait_check"] = ""
+
+class NativeSkuUnmatch(NativeSkuMatchList,NativeConfirmation):
+    record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    acknowledge_matching: bool = False
+
+class NativeSkuMatch(NativeSkuUnmatch):
+    goods_sku_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    sku_page: int = Field(1,ge=1,le=1000)
 
 class NativeProductSync(NativeStore,NativeConfirmation):
     pass
@@ -509,6 +522,8 @@ class NativeBoostToggle(NativeConfirmation):
     acknowledge_account_scope: bool = False
 
 ACTIONS = {
+    "easyboss_native_match_sku": ("sku_match",NativeSkuMatch),
+    "easyboss_native_unmatch_sku": ("sku_unmatch",NativeSkuUnmatch),
     "easyboss_native_receive_return": ("return_receive",NativeReturnReceive),
     "easyboss_native_create_shopee_voucher": ("shopee_voucher_create",NativeShopeeVoucherCreate),
     "easyboss_native_change_shopee_voucher": ("shopee_voucher_change",NativeShopeeVoucherChange),
@@ -578,6 +593,7 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    sku_matching.READ: NativeSkuMatchList,
     scan_returns.SCAN: NativeScan,
     scan_returns.RETURN: NativeWarehouseRecord,
     voucher_actions.LIMITS: NativeShopeeVoucher,
@@ -639,6 +655,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name==sku_matching.READ:
+        return sku_matching.listing(broker,cookies,args)
     if name==scan_returns.SCAN:
         return scan_returns.scan(broker,cookies,args)
     if name==scan_returns.RETURN:
@@ -741,6 +759,8 @@ def execute_native(db,broker,user,name,args):
         target=None
         if action in ("collect_delete","collect_claim"):
             path,fields,target=collect.plan(broker,cookies,action,args,store_check)
+        elif action in sku_matching.ACTIONS:
+            path,fields,target=sku_matching.plan(broker,cookies,action,args)
         elif action in scan_returns.ACTIONS:
             path,fields,target=scan_returns.plan(broker,cookies,action,args)
         elif action in offline_orders.ACTIONS:
@@ -789,7 +809,7 @@ def execute_native(db,broker,user,name,args):
             parameters={k:v for k,v in parameters.items() if k not in ("recipient_name","phone","address","zipcode")}
 
         if target is not None:
-            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in scan_returns.ACTIONS or action in offline_orders.ACTIONS or action in transactions.DRAFT_ACTIONS or action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in voucher_actions.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
+            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in sku_matching.ACTIONS or action in scan_returns.ACTIONS or action in offline_orders.ACTIONS or action in transactions.DRAFT_ACTIONS or action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in voucher_actions.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
             # the previous day and current time even when selecting 7 days.
