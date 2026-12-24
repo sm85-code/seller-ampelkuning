@@ -98,3 +98,34 @@ def test_price_and_migration_contract(mcp_env,monkeypatch):
     # Other tools must retain the original request-size limit.
     res=env.client.post("/mcp",headers={"Authorization":"Bearer "+access},json={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"easyboss_native_move_goods_options","arguments":{"padding":"x"*17000}}})
     assert res.status_code==413
+
+def test_purchase_import_contract(mcp_env,monkeypatch):
+    from seller import mcp_read
+    env=mcp_env
+    _,auth=login(env.client)
+    access=auth["access_token"]
+    original=env.broker._transport
+    writes=[]
+    state={"message":{"reasonList":[],"successCnt":1,"failCnt":0}}
+    monkeypatch.setattr(mcp_read,"xhr",lambda b,c,k,a:{"warehouses":[{"warehouseId":"W","warehouseName":"Internal"}]})
+    def handler(req):
+        if req.url.path=="/api/warehouse/goods_purchase/importGoodsPurchaseOrder":
+            writes.append(req.content)
+            return httpx.Response(200,json={"result":"success","message":state["message"]})
+        return original.handle_request(req)
+    monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
+    def run(args):return call(env.client,access,contract.PO_IMPORT_TOOL,{"account_id":"A",**args})
+    args={"warehouse_id":"W","file_base64":xlsx(pad=14000),"acknowledge_purchase_import":True}
+    for bad in ({"acknowledge_purchase_import":False},{"warehouse_id":"X"},{"file_base64":xlsx(rows=1002)}):
+        assert run({**args,**bad})["isError"]
+    r=run(args)["structuredContent"]
+    assert r["target"]["data_rows"]==1 and not writes
+    confirmation={**args,"dry_run":False,"confirm":True,"intent_token":r["intent_token"]}
+    assert run({**confirmation,"file_base64":xlsx(rows=3)})["isError"]
+    result=run(confirmation)["structuredContent"]
+    assert result["reported_success_count"]==1 and "file_base64" not in result["parameters"]
+    assert b'name="importFile"' in writes[0] and b'name="warehouseId"' in writes[0]
+    assert run(confirmation)["isError"]
+    state["message"]={"reasonList":[{"reason":"bad"}],"successCnt":0,"failCnt":1}
+    r=run(args)["structuredContent"]
+    assert run({**confirmation,"intent_token":r["intent_token"]})["isError"]
