@@ -59,3 +59,46 @@ def test_native_product_lifecycle(mcp_env,monkeypatch):
     state["success"]=["other"]
     preview=run(write,args)["structuredContent"]
     assert run(write,{**args,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]})["isError"]
+
+def test_cross_platform_draft_copy(mcp_env,monkeypatch):
+    env=mcp_env
+    _,auth=login(env.client)
+    access=auth["access_token"]
+    original=env.broker._transport
+    store={"status":"normal","authStatus":"valid","platformStatus":"normal","isCb":"0","isCnsc":"0","isSip":"0","site":"ID"}
+    item={"itemId":"I","platformItemId":"123","shopId":"S","title":"Product","status":"onsale","isCnsc":False}
+    state={"site":"ID","tasks":[]}
+    writes=[]
+    def handler(req):
+        path=req.url.path
+        if path=="/api/auth/shop/getShopList":
+            platform=parse_qs(req.content.decode())["platform"][0]
+            return httpx.Response(200,json={"result":"success","total":1,"shopList":[{**store,"platform":platform,"shopId":"S" if platform=="shopee" else "T","site":state["site"]}]})
+        if path==BRAND_PATH:return httpx.Response(200,json={"result":"success","brandList":[]})
+        if path.endswith("/searchItemList"):return httpx.Response(200,json={"result":"success","total":1,"itemList":[item]})
+        if path.endswith("/getItemMoveTaskProgressInfo"):return httpx.Response(200,json={"result":"success","itemMoveTaskProgressInfoList":state["tasks"]})
+        if path.endswith("/claimedToShop"):
+            writes.append(parse_qs(req.content.decode()))
+            return httpx.Response(200,json={"result":"success"})
+        return original.handle_request(req)
+    monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
+    def run(name,args):return call(env.client,access,"easyboss_native_"+name,{"account_id":"A",**args})
+    a={"platform":"shopee","store_id":"S","target_platform":"lazada","target_store_id":"T","current_status":"onsale","product_id":"I","acknowledge_draft_copy":True}
+    read={"platform":"shopee"}
+    assert run("product_copy_tasks",read)["structuredContent"]["total"]==0
+    state["tasks"]=[{"itemMoveTaskId":"J","originPlatform":"shopee","status":"processing"}]
+    assert run("product_copy_tasks",read)["structuredContent"]["tasks"][0]["itemMoveTaskId"]=="J"
+    state["tasks"]=[{"originPlatform":"other"}]
+    assert run("product_copy_tasks",read)["isError"]
+    for bad in ({"target_platform":"shopee"},{"target_store_id":"S"},{"acknowledge_draft_copy":False}):
+        assert run("copy_product_cross_platform",{**a,**bad})["isError"]
+    state["site"]="MY";assert run("copy_product_cross_platform",a)["isError"];state["site"]="ID"
+    item["promotionItemId"]="P";assert run("copy_product_cross_platform",a)["isError"];item.pop("promotionItemId")
+    preview=run("copy_product_cross_platform",a)["structuredContent"]
+    assert preview["target"]["draft_only"] and not writes
+    confirmed={**a,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]}
+    result=run("copy_product_cross_platform",confirmed)["structuredContent"]
+    assert result["upstream_dispatched"] and not result["completion_verified"]
+    assert writes[0]["targetShopIds[0]"]==["T"] and writes[0]["shopIdAndPlatformItemIdsMap[S][0]"]==["123"]
+    assert writes[0]["platformAndRuleMap[lazada][isUseClaimSetting]"]==["0"]
+    assert run("copy_product_cross_platform",confirmed)["isError"]

@@ -3,6 +3,7 @@
 A single explicitly selected domestic-store product, exact current native status,
 and single-use confirmation. Never pass caller-provided upstream payloads.
 """
+from types import SimpleNamespace
 from seller.easyboss import BrokerError, Denied
 from seller.mcp_read import request_json, rows, project, string_ids, page_info
 from seller.retail_shelf_actions import fingerprint, one
@@ -10,6 +11,8 @@ from seller.store_operations import require_tiktok_active
 
 READ="easyboss_native_lifecycle_products"
 ACTION="product_lifecycle"
+COPY_ACTION="cross_platform_draft_copy"
+COPY_READ="easyboss_native_product_copy_tasks"
 ROOT="/api/platform/"
 PATHS={"list":"updateItemStatusOnsaleBatch","delist":"updateItemStatusForsaleBatch","delete":"deleteItemBatch"}
 FIELDS=("itemId","platformItemId","shopId","title","itemTitle","status","platformStatus","platformPromotionId","promotionItemId","isCnsc")
@@ -27,6 +30,7 @@ def shop(broker,cookies,args):
     if len(matches)!=1 or matches[0].get("isCb")!="0" or matches[0].get("isCnsc")!="0" or matches[0].get("isSip") not in (None,"0"):
         raise Denied("Toko domestik aktif dan non-global tidak terverifikasi")
     require_tiktok_active(broker,cookies,args.platform,args.store_id)
+    return matches[0]
 
 def listing(broker,cookies,args):
     result=checked(request_json(broker,cookies,"POST",ROOT+args.platform+"/item/item/searchItemList",{
@@ -75,3 +79,27 @@ def check_response(response,fields):
     failed=response.get("failedPlatformItemIds")
     if not isinstance(success,list) or len(success)!=1 or str(success[0])!=pid or failed!=[] or response.get("errorMap"):
         raise BrokerError("Hasil perubahan status/hapus belum terverifikasi; jangan ulang sebelum memeriksa produk")
+
+def copy_tasks(broker,cookies,args):
+    result=checked(request_json(broker,cookies,"POST",ROOT+args.platform+"/item/item_move/getItemMoveTaskProgressInfo",{"originPlatform":args.platform}))
+    tasks=rows(result,"itemMoveTaskProgressInfoList")
+    secrets=[c["value"] for c in cookies]
+    result_rows=[string_ids(project(row,("itemMoveTaskId","originPlatform","targetPlatform","status","totalCount","successCount","failCount","progressPercent","gmtCreate","gmtModified"),secrets),("itemMoveTaskId",)) for row in tasks]
+    if any(not r.get("itemMoveTaskId") or r.get("originPlatform") not in (None,args.platform) for r in result_rows):
+        raise BrokerError("Identitas tugas salin berubah")
+    return {"platform":args.platform,"tasks":result_rows,"total":len(result_rows)}
+
+def copy_plan(broker,cookies,args):
+    if args.platform==args.target_platform or args.store_id==args.target_store_id or not args.acknowledge_draft_copy:
+        raise Denied("Pilih platform berbeda dan konfirmasi salin draft")
+    source=shop(broker,cookies,args)
+    destination=shop(broker,cookies,SimpleNamespace(platform=args.target_platform,store_id=args.target_store_id))
+    if source.get("site")!="ID" or destination.get("site")!="ID":
+        raise Denied("Hanya toko Indonesia domestik aktif")
+    row=one(listing(broker,cookies,args)["products"],"itemId",args.product_id)
+    if not row["eligible"] or (args.platform=="shopee" and row.get("isCnsc") is not False):
+        raise Denied("Produk global atau terikat promosi tidak memenuhi syarat")
+    fields={"targetShopIds":[args.target_store_id],"shopIdAndPlatformItemIdsMap":{args.store_id:[row["platformItemId"]]},
+            "platformAndRuleMap":{args.target_platform:{"isUseClaimSetting":"0","skipClaimed":"1","skipZeroStock":"0","skipZeroSales":"0"}}}
+    return ROOT+args.platform+"/item/item_move/claimedToShop",fields,{"source":row,"source_platform":args.platform,
+        "target_platform":args.target_platform,"target_store_id":args.target_store_id,"draft_only":True,"skip_duplicates":True,"use_claim_setting":False}
