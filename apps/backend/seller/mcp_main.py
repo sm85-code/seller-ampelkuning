@@ -106,6 +106,7 @@ TOOLS = {
     "easyboss_native_warehouse_slots": (NATIVE_STATUS["easyboss_native_warehouse_slots"],"Daftar slot rak pada satu gudang akun terverifikasi."),
     "easyboss_native_warehouse_slot_counts": (NATIVE_STATUS["easyboss_native_warehouse_slot_counts"],"Jumlah slot per status pada satu gudang akun terverifikasi."),
     "easyboss_native_warehouse_transaction_detail": (NATIVE_STATUS["easyboss_native_warehouse_transaction_detail"],"Rincian barang/lokasi transfer atau pengajuan stok masuk/keluar dari daftar native."),
+    "easyboss_native_delete_supplier": (NATIVE_ACTIONS["easyboss_native_delete_supplier"][1],"Hapus satu pemasok terverifikasi tanpa barang atau riwayat pembelian. Dry run dan konfirmasi identik sekali pakai."),
     "easyboss_native_delete_transfer": (NATIVE_ACTIONS["easyboss_native_delete_transfer"][1],"Hapus transfer menunggu stok keluar, satu record, dry run dan konfirmasi."),
     "easyboss_native_transfer_stock_out": (NATIVE_ACTIONS["easyboss_native_transfer_stock_out"][1],"Proses stok keluar transfer menunggu, mengubah stok nyata bila dikonfirmasi. Dry run dan konfirmasi identik."),
     "easyboss_native_delete_stock_in": (NATIVE_ACTIONS["easyboss_native_delete_stock_in"][1],"Hapus pengajuan stok masuk yang menunggu. Dry run dan konfirmasi."),

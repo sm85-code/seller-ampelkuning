@@ -57,13 +57,13 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 50 | ORDERS | /order/setting/logistics_agent | verified | get, templates_list | update, template_update | Native logistics agent list without credentials; templates/actions held |
 | 51 | ORDERS | /order/setting/pickup_address | verified | get | update | Native pickup configuration presence; address detail/actions held |
 | 52 | ORDERS | /order/logistics_tracking | verified | list, detail, export | start_tracking, stop_tracking | List/detail/local sync; native normal trace retry and paused trace Activate Again; manual stop not exposed in current UI, export held |
-| 53 | ORDERS | /order/customer_management/customer_list | empty | list, detail | create, update | Held; no verified runtime contract for this page |
+| 53 | ORDERS | /order/customer_management/customer_list | empty | list, detail | create, update | Native default-filter customer total; list row projection, detail and mutations held |
 | 54 | ORDERS | /order/setting/package_auto_arrange | verified | list, detail | create, update, delete | Native auto pack rule list with bounded rule content; full detail and actions held |
 | 55 | ORDERS | /order/setting/package_logistics_rule | empty | list, detail | create, update, delete, priority_update | Native enabled logistics rule list and status counts; other filters, details and actions held |
 | 56 | ORDERS | /order/setting/package_warehouse_rule | empty | list, detail | create, update, delete | Native warehouse allocation rule list; details and actions held |
 | 57 | ORDERS | /order/setting/package_marking_rule | empty | list, detail | create, update, delete | Native marking rule list; details and actions held |
 | 58 | ORDERS | /order/package_gift_rule/index | empty | list, detail | create, update, delete | Native gift rule list; detail/counts and actions held |
-| 59 | ORDERS | /order/setting/print_setting | empty | get, templates_list, preview | update, template_create, template_update | Held; no verified runtime contract for this page |
+| 59 | ORDERS | /order/setting/print_setting | empty | get, templates_list, preview | update, template_create, template_update | Native first-page template count only; row projection, preview and mutations held |
 | 60 | ORDERS | /order/setting/stock_setting | verified | get | update | Native inventory/process setting projection; updates held |
 | 61 | ORDERS | /order/setting/process_setting | verified | get, operation_log | update | Native process and TikTok setting projection; logs and updates held |
 | 62 | ORDERS | /order/hosting_platform_order/lazada_purchase_order | empty | list, detail | pack, sync, ship | Lazada Choice count only |
@@ -72,7 +72,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 65 | PURCHASE | /purchase/modify_orders | empty | list, detail | create, approve, reject, resubmit | Native modification list and counts; detail and actions held |
 | 66 | PURCHASE | /warehouse/warehousing | verified | pending_list, lookup | receive | Held; no verified runtime contract for this page |
 | 67 | PURCHASE | /warehouse/logs | empty | list, detail | — | Native list (empty live; UI-derived scalar projection); detail and other actions held |
-| 68 | PURCHASE | /purchase/supplier | empty | list, detail, export | create, update, import, delete, sort | Native supplier list excluding contacts and account details; detail and actions held |
+| 68 | PURCHASE | /purchase/supplier | empty | list, detail, export | create, update, import, delete, sort | Native supplier list excluding contacts and account details; single zero-goods/zero-purchases deletion (blocked UI capture, synthetic tests); other actions/detail and populated live verification held |
 | 69 | WAREHOUSE | /warehouse/goods/index | empty | list, detail, groups_list, export | create, update, group_update, bulk_update, import | Single-mode goods list (empty live, official UI schema) and counts; detail, groups, other modes and mutations held |
 | 70 | WAREHOUSE | /warehouse/goods/match | verified | list, detail | auto_map, import, sync, map, unmap | Native TikTok SKU mapping list scoped to one store; other platforms/details/actions held |
 | 71 | WAREHOUSE | /warehouse/packaging | empty | list, detail | create, update | Native list, log and single packaging add/edit/fixed stock/delete (UI capture; synthetic only); other detail held |
@@ -104,7 +104,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 97 | DATA | /stat/profit_statistics/detail | verified | list, detail | — | Profit summary only; detailed list/export held |
 | 98 | DATA | /stat/item/summary | verified | list, export | — | Native seven-day product indicators/trend; export and additional filters held |
 | 99 | DATA | /stat/item/sale | verified | list, export | — | Native seven-day product sales/distribution; export and additional filters held |
-| 100 | DATA | /stat/order/summary | error | list, export | — | Held; no verified runtime contract for this page |
+| 100 | DATA | /stat/order/summary | error | list, export | — | Native seven-day order distribution from successful rate-list XHR; primary order-stat request failed and remains Held, export held |
 | 101 | DATA | /stat/order/shop | verified | list, export | — | Native seven-day store report; export and additional filters held |
 | 102 | DATA | /stat/warehouse/goods_sale | empty | list, export, records_export | — | Held; no verified runtime contract for this page |
 | 103 | DATA | /stat/warehouse/warehouse_out_and_in | empty | list, export, records_export | — | Held; no verified runtime contract for this page |
@@ -117,7 +117,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 110 | SYSTEM | /account/users | verified | list, detail | create, update, disable | Native members list; excludes login identifiers/IP, nested roles, detail and actions held |
 | 111 | SYSTEM | /account/roles | verified | list, detail | create, update, delete | Native roles list; permissions detail and actions held |
 | 112 | SYSTEM | /account/resource_package | verified | list, detail, entitlement_get | buy | Native service catalog; buying excluded |
-| 113 | SYSTEM | /account/buy_history | empty | list, detail | — | Held; no verified runtime contract for this page |
+| 113 | SYSTEM | /account/buy_history | empty | list, detail | — | Native valid service history total; list rows and detail held |
 | 114 | PRODUCTS | /common_collect_box/claim_setting?platform=shopee (Upload Settings Shopee) | verified | get, keywords_list, groups_list | update, keywords_update, groups_update | Native Shopee upload template list; details/settings and updates held |
 | 115 | SYSTEM | /auth_shop/index?platform=shopee (Stores Authorization Shopee) | verified | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sort | Store list and local sync only |
 | 116 | HEADER | unknown (APP) | verified | info | — | Held; no verified runtime contract for this page |

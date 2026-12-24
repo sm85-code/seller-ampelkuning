@@ -18,6 +18,7 @@ from seller import collect_box_actions as collect
 from seller import packaging_actions as packaging
 from seller import warehouse_details as warehouse
 from seller import warehouse_transaction_actions as transactions
+from seller import supplier_actions as suppliers
 from seller.warehouse_catalog_extra import slot_query
 import json
 
@@ -124,6 +125,7 @@ class NativeWarehouseSlots(NativeWarehouseSlotAccount):
     page_size: Literal[20] = 20
 
 ACTIONS = {
+    "easyboss_native_delete_supplier": ("supplier_delete",NativeWarehouseAction),
     "easyboss_native_delete_transfer": ("transfer_delete",NativeWarehouseAction),
     "easyboss_native_transfer_stock_out": ("transfer_out",NativeWarehouseAction),
     "easyboss_native_delete_stock_in": ("stock_in_delete",NativeWarehouseAction),
@@ -257,6 +259,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=warehouse.plan(broker,cookies,action,args)
         elif action in packaging.PATHS:
             path,fields,target=packaging.plan(broker,cookies,action,args)
+        elif action=="supplier_delete":
+            path,fields,target=suppliers.plan(broker,cookies,args)
         else:
             path,fields=plan(broker,cookies,action,args)
         parameters=args.model_dump(exclude={"dry_run","confirm","intent_token"})
@@ -272,7 +276,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action=="supplier_delete" else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
