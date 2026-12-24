@@ -4,6 +4,7 @@ import {Panel,Alert} from '../App'
 import {display,formatWib} from '../format'
 import {TrackingSheet,trackingLabel} from './Tracking'
 import {Marketplace} from '../ui/OrderCards'
+import {ResponsiveDetails,ResponsiveFilters} from '../ui/ResponsiveFilters'
 import {shopName} from '../ui/CommerceDetails'
 import {useOnline} from '../ui/Feedback'
 import {trackingText,courierText} from '../ui/trackingText'
@@ -29,19 +30,20 @@ export function TrackingMonitor({account}:{account:Account}){
  const update=(setter:(v:string)=>void,value:string)=>{setter(value);setPage(1)}
  const shops=data?.stores??[],couriers=data?.couriers??[]
  return <><Panel title="Pemantauan EasyBoss" action={<button className="quiet" disabled={busy} onClick={()=>setVersion(v=>v+1)}>Muat ulang</button>}>
-  <p className="muted">Pantau perjalanan paket dan temukan pengiriman yang perlu perhatian. Informasi diperbarui dari EasyBoss. Paket terlambat tidak dihitung jika batas waktu pengiriman belum diketahui.</p>
+  <ResponsiveDetails title="Informasi & sinkronisasi EasyBoss"><p className="muted">Pantau perjalanan paket dan temukan pengiriman yang perlu perhatian. Informasi diperbarui dari EasyBoss. Paket terlambat tidak dihitung jika batas waktu pengiriman belum diketahui.</p>
   {data?.datasets.map(d=><p key={d.dataset}><strong>{d.dataset==='tracking:normal'?'Pelacakan aktif':'Pelacakan terhenti'}</strong> · {d.synced_at?'Terakhir diperbarui '+formatWib(d.synced_at):'Belum diperbarui'} · {d.error_code?'Pembaruan gagal; menampilkan data terakhir':d.status==='queued'?'Menunggu pembaruan':d.status==='running'?'Sedang diperbarui':d.stale?'Perlu diperbarui':'Sudah diperbarui'}</p>)}
-  {(data?.partial||data?.stale)&&<p className="notice">Data pelacakan belum lengkap atau belum diperbarui. Jumlah paket mengikuti informasi terakhir yang tersedia.</p>}
   {data?.can_refresh&&<button className="primary" disabled={!online||queuing||data.datasets.some(s=>s.status==='queued'||s.status==='running')} onClick={()=>void refresh()}>Sinkronkan pelacakan</button>}
+  </ResponsiveDetails>
+  {(data?.partial||data?.stale)&&<p className="notice">Data pelacakan belum lengkap atau belum diperbarui. Jumlah paket mengikuti informasi terakhir yang tersedia.</p>}
   {message&&<p role="status">{message}</p>}
  </Panel>
- <div className="filters">
+ <ResponsiveFilters activeCount={[platform,status,store,courier].filter(Boolean).length} summary={[platform?display(platform):'',status?statuses[status as keyof typeof statuses]:'',store?shops.find(s=>s.id===store)?.name||store:'',courier?courierText(courier):''].filter(Boolean)} search={<form className="search-form" onSubmit={e=>{e.preventDefault();update(setSearch,keyword.trim())}}><label>Nomor pesanan / resi / paket<input value={keyword} maxLength={100} onChange={e=>setKeyword(e.target.value)}/></label><button className="quiet">Cari</button></form>}>
   <label>Platform<select value={platform} onChange={e=>{setStore('');update(setPlatform,e.target.value)}}><option value="">Semua</option><option value="shopee">Shopee</option><option value="tiktok">TikTok</option><option value="lazada">Lazada</option></select></label>
   <label>Status<select value={status} onChange={e=>update(setStatus,e.target.value)}><option value="">Semua</option>{Object.entries(statuses).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></label>
   <label>Toko<select value={store} onChange={e=>update(setStore,e.target.value)}><option value="">Semua toko yang diizinkan</option>{store&&!shops.some(s=>s.id===store)&&<option value={store}>{store}</option>}{shops.map(s=><option value={s.id} key={s.id}>{s.name}{s.platform?' · '+display(s.platform):''}</option>)}</select></label>
   <label>Kurir<select value={courier} onChange={e=>update(setCourier,e.target.value)}><option value="">Semua kurir</option>{courier&&!couriers.includes(courier)&&<option value={courier}>{courierText(courier)}</option>}{couriers.map(s=><option key={s} value={s}>{courierText(s)}</option>)}</select></label>
-  <form className="search-form" onSubmit={e=>{e.preventDefault();update(setSearch,keyword.trim())}}><label>Nomor pesanan / resi / paket<input value={keyword} maxLength={100} onChange={e=>setKeyword(e.target.value)}/></label><button className="quiet">Cari</button></form>
- </div><Alert message={error}/>{error&&<button className="quiet" onClick={()=>setVersion(v=>v+1)}>Coba lagi</button>}{busy&&<p role="status">Memuat pemantauan…</p>}
+
+ </ResponsiveFilters><Alert message={error}/>{error&&<button className="quiet" onClick={()=>setVersion(v=>v+1)}>Coba lagi</button>}{busy&&<p role="status">Memuat pemantauan…</p>}
  {data&&<><div className="metrics">{Object.entries(statuses).map(([k,v])=><div className="metric" key={k}><small>{v}</small><strong>{data.partial&&data.total===0?'—':display(data.counts[k])}</strong></div>)}</div>
  <Panel title="Daftar pelacakan">{data.items.length===0?<p className="muted">Tidak ada data yang tersedia pada hasil ini.</p>:<div className="monitor-grid">{data.items.map((r,i)=><article className="record monitor-card" key={String(r.opOrderPackageLogisticsTraceId??i)}><div><Marketplace platform={r.platform}/><strong>{display(r.platformOrderSn)}</strong></div><div><span>Toko</span><strong>{shops.find(s=>s.id===String(r.shopId))?.name||shopName(r)}</strong></div><div><span>Kurir / resi</span><strong>{courierText(r.logisticsCompany)} · {display(r.logisticsNo)}</strong></div><div><span>Status</span><strong>{trackingLabel(r)}{r.status==='pause'?' · Pelacakan terhenti':''}</strong></div><p className="tracking-message">{trackingText(r.lastTraceMessage)}</p><small>{formatWib(r.gmtLastTrace)}</small><button className="quiet" onClick={()=>setDetail(r)}>Lihat riwayat</button></article>)}</div>}</Panel>
  <div className="pagination"><button className="quiet" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Sebelumnya</button><span>Halaman {page} · {data.total} hasil</span><button className="quiet" disabled={page*data.page_size>=data.total} onClick={()=>setPage(p=>p+1)}>Berikutnya</button></div></>}
