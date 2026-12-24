@@ -145,3 +145,11 @@ body{font-size:var(--type-body);line-height:1.5}
 .content .monitor-card .monitor-identifier,.content .monitor-card .monitor-carrier .monitor-identifier{font-size:var(--type-identifier);font-variant-numeric:tabular-nums;line-height:1.4}
 .content .order-identities .order-number .copy-number strong,.content .order-identities .order-tracking .copy-number strong,.sheet .order-identities .order-number .copy-number strong,.sheet .order-identities .order-tracking .copy-number strong{font-size:var(--type-identifier);white-space:nowrap;overflow-x:auto;min-width:0;max-width:100%}
 .content .mobile-filter-row .filter-trigger,.content .mobile-filter-row .search-form input,.content .mobile-filter-row .search-form button,.content .primary-choice-strip .chip,.content .compact-order-summary .order-status-strip .chip,.content .tabs button,.content .primary-only-bar .refresh-icon,.content .filters.refresh-only .refresh-icon{min-height:var(--filter-control-height);height:var(--filter-control-height);box-sizing:border-box}
+
+/* Match the primary filter/control rhythm without changing action behavior. */
+@media(max-width:640px){
+ .content[data-page="orders"] .bulk-resi button,
+ .content[data-page="tracking"] .panel-head>button{
+  min-height:var(--filter-control-height);height:var(--filter-control-height);box-sizing:border-box
+ }
+}

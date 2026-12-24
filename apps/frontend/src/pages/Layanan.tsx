@@ -1,9 +1,9 @@
 import {useEffect,useState,type FormEvent} from 'react'
 import {api,err,type User,type Service} from '../api'
 import {Alert,Panel} from '../App'
+import {planLabel} from '../format'
 
 const labels:Record<string,string>={home:'Beranda',stores:'Akun dan Toko',orders:'Pesanan',products:'Produk',reports:'Laporan',collect_box:'Koleksi Produk',staff:'Staf',activity:'Riwayat',sync:'Sinkronisasi',warehouse:'Gudang (rencana)',inventory:'Persediaan (rencana)',purchases:'Pembelian (rencana)',finance:'Keuangan (rencana)',erp:'ERP (tidak diimplementasikan)',automation:'Otomasi Lanjutan (Rencana)'}
-const planLabel=(name:string)=>name==='Order & Product Management'?'Pengelolaan Pesanan dan Produk':name
 const statuses:Record<string,string>={legacy:'Akses lama (tanpa kedaluwarsa)',pending:'Menunggu persetujuan',trial:'Trial',active:'Aktif',grace:'Masa tenggang',expired:'Kedaluwarsa',suspended:'Ditangguhkan',cancelled:'Dihentikan'}
 const date=(s:string|null)=>s?new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—'
 const localDate=(s:string|null)=>s?new Date(new Date(s).getTime()-new Date(s).getTimezoneOffset()*60000).toISOString().slice(0,16):''

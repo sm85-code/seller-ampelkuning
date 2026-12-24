@@ -2,6 +2,7 @@ import {ResponsiveFilters} from '../ui/ResponsiveFilters'
 import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {api,err,query,type User,type Service} from '../api'
 import {Alert,Panel} from '../App'
+import {planLabel} from '../format'
 import {formatRupiah,formatWib} from '../format'
 import {useOnline,notify} from '../ui/Feedback'
 type Invoice={id:string;number:string;customer_id:string;plan_id:string;plan_name:string;amount_idr:number;period_start:string;period_end:string;due_date:string;status:'paid'|'unpaid';revision:number;created_at:string;paid_at:string|null;payment_note:string;service_applied_at:string|null;overdue:boolean}
@@ -40,7 +41,7 @@ function NewInvoice({customers,plans,rates,mutate}:{customers:Customer[];plans:P
  function changeStart(value:string){setStart(value);const r=rates[plan];if(r&&value)setEnd(datePlus(value,r.period_days-1))}
  async function submit(e:FormEvent){e.preventDefault();if(!online||busy||!customer||!plan||amount===''||!start||!end||!due)return;const body={customer_id:customer,plan_id:plan,amount_idr:Number(amount),period_start:start,period_end:end,due_date:due};const fingerprint=JSON.stringify(body);if(request.current?.fingerprint!==fingerprint)request.current={fingerprint,id:crypto.randomUUID()};setBusy(true);try{if(await mutate('/admin/billing/invoices','POST',{id:request.current.id,...body})){request.current=null;setCustomer('');setPlan('');setAmount('');setStart('');setEnd('');setDue('')}}finally{setBusy(false)}}
  return <form onSubmit={submit}><label>Pelanggan<select required value={customer} onChange={e=>chooseCustomer(e.target.value)}><option value="">Pilih pelanggan disetujui</option>{customers.filter(c=>c.service.stored_status!=='pending').map(c=><option value={c.id} key={c.id}>{c.full_name} · {c.email}</option>)}</select></label>
- <label>Paket Tagihan<select required value={plan} onChange={e=>choosePlan(e.target.value)}><option value="">Pilih paket</option>{plans.filter(p=>p.active).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+ <label>Paket Tagihan<select required value={plan} onChange={e=>choosePlan(e.target.value)}><option value="">Pilih paket</option>{plans.filter(p=>p.active).map(p=><option key={p.id} value={p.id}>{planLabel(p.name)}</option>)}</select></label>
  <label>Nominal Tagihan (Rp)<input type="number" required min={0} max={1000000000000} step={1} value={amount} onChange={e=>setAmount(e.target.value)}/></label>
  <label>Awal Periode (WIB)<input type="date" required value={start} onChange={e=>changeStart(e.target.value)}/></label>
  <label>Akhir Periode (inklusif, WIB)<input type="date" required min={start||undefined} value={end} onChange={e=>setEnd(e.target.value)}/></label>
@@ -52,7 +53,7 @@ function RateEditor({plans,config,mutate}:{plans:Plan[];config:Config;mutate:(pa
  const online=useOnline()
  function select(id:string){setId(id);setAmount(config.rates[id]?String(config.rates[id].amount_idr):'');setDays(config.rates[id]?String(config.rates[id].period_days):'')}
  async function submit(e:FormEvent){e.preventDefault();if(!online||!id||amount===''||days===''||busy)return;setBusy(true);try{await mutate('/admin/billing/rates/'+encodeURIComponent(id),'PUT',{amount_idr:Number(amount),period_days:Number(days)})}finally{setBusy(false)}}
- return <form onSubmit={submit}><label>Paket Tarif<select required value={id} onChange={e=>select(e.target.value)}><option value="">Pilih paket</option>{plans.map(p=><option key={p.id} value={p.id}>{p.name}{config.rates[p.id]?' · '+formatRupiah(config.rates[p.id].amount_idr):' · Belum diatur'}</option>)}</select></label>
+ return <form onSubmit={submit}><label>Paket Tarif<select required value={id} onChange={e=>select(e.target.value)}><option value="">Pilih paket</option>{plans.map(p=><option key={p.id} value={p.id}>{planLabel(p.name)}{config.rates[p.id]?' · '+formatRupiah(config.rates[p.id].amount_idr):' · Belum diatur'}</option>)}</select></label>
  <label>Tarif Paket (Rp)<input required type="number" min={0} max={1000000000000} step={1} value={amount} onChange={e=>setAmount(e.target.value)}/></label>
  <label>Periode Standar (hari)<input required type="number" min={1} max={3660} step={1} value={days} onChange={e=>setDays(e.target.value)}/></label><button className="primary" disabled={!online||busy||!id||amount===''||days===''}>Simpan tarif</button></form>
 }
