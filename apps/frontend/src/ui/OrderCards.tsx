@@ -28,7 +28,7 @@ function CopyNumber({value,label}:{value:unknown;label:string}){
 export function Marketplace({platform}:{platform:unknown}){
  const p=String(platform??'unknown').toLowerCase()
  const brand=['shopee','tiktok','lazada'].includes(p)?p:null
- return <span className={'platform-pill platform-'+p}>{brand&&<img className="marketplace-logo" src={'/marketplaces/'+brand+'.svg'} alt="" width="16" height="16"/>}{display(p)}</span>
+ return <span className={'platform-pill platform-'+p}>{brand&&<img className="marketplace-logo" src={'/marketplaces/'+brand+'.svg'} alt="" width="16" height="16"/>}<span className="marketplace-name">{display(p)}</span></span>
 }
 function Items({row,detail=false}:{row:Row;detail?:boolean}){
  const items=rowArray(row.items)
@@ -39,8 +39,14 @@ export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;
  const closed=['cancelled','return','unpaid','cancel_requested'].includes(state)||['cancelled','return','unpaid'].includes(String(row.order_status))
  const urgency=['to_process','to_ship','packed','ready_to_ship','awaiting_collection','to_process_easyboss'].includes(state)?deadline(row.gmtLastDelivery):''
  return <article className={'order-card '+(detail?'order-card-detail':'')}>
+ <header className={'order-identities '+(selection?'has-selection':'')}>
  {selection&&<div className="order-selection">{selection}</div>}
- <header className="order-identities"><div><CopyNumber value={row.platformOrderSn} label="Nomor pesanan"/><div className="order-meta"><Marketplace platform={row.platform}/><small>{display(row.buyerDisplay)}</small></div></div><div><CopyNumber value={tracking} label="Nomor resi"/><small>{courierText(row.logisticsCompany??row.shippingMethod)}</small></div></header>
+ <div className="order-number"><CopyNumber value={row.platformOrderSn} label="Nomor pesanan"/></div>
+ <div className="order-marketplace"><Marketplace platform={row.platform}/></div>
+ <small className="order-buyer">{display(row.buyerDisplay)}</small>
+ <div className="order-tracking"><CopyNumber value={tracking} label="Nomor resi"/></div>
+ <small className="order-courier">{courierText(row.logisticsCompany??row.shippingMethod)}</small>
+ </header>
  <Items row={row} detail={detail}/>
  <div className="order-status-line"><span className={'status-badge status-'+state}>{orderStatus(row)}</span>{!closed&&(row.gmtPrintWaybill?<small>Resi dicetak {formatWib(row.gmtPrintWaybill)}</small>:row.gmtPrintWaybill===null?<small>Resi belum tercatat dicetak</small>:null)}
  {state==='packed'&&<small>Belum dikonfirmasi siap dikirim di Lazada.</small>}</div>
