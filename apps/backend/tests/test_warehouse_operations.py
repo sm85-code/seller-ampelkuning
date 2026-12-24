@@ -14,6 +14,7 @@ def test_native_warehouse_operation_reads(mcp_env,monkeypatch):
     _,auth=login(env.client)
     original=env.broker._transport
     seen=[]
+    state={"stocktake_status":"wait"}
     paths={CATALOG[k].path:k for k in LISTS|COUNTS}
     def handler(req):
         if req.url.path not in paths:
@@ -25,6 +26,7 @@ def test_native_warehouse_operation_reads(mcp_env,monkeypatch):
         if key in LISTS:
             _,_,field,filters,fields,identity=LISTS[key]
             expected={k:[str(v)] for k,v in {"page":1,"pageSize":20,**filters}.items()}
+            if key=="warehouse_stocktakes":expected["status"]=[state["stocktake_status"]]
             actual=parse_qs(req.url.query.decode() if req.method=="GET" else req.content.decode(),keep_blank_values=True)
             assert actual==expected
             data={field:[{identity:"ID-"+account,"private":"hidden","clientSecret":"hidden"}],"total":1}
@@ -45,6 +47,9 @@ def test_native_warehouse_operation_reads(mcp_env,monkeypatch):
     assert len(seen)==22
     assert call(env.client,auth["access_token"],"easyboss_native_warehouse_stock_in",{"account_id":"A","page_size":100})["isError"]
     assert len(seen)==22
+    for status in ("taking","wait_confirm","complete","cancel"):
+        state["stocktake_status"]=status
+        assert call(env.client,auth["access_token"],"easyboss_native_warehouse_stocktakes",{"account_id":"A","status":status})["structuredContent"]["operation"]=="warehouse_stocktakes"
 
 @pytest.mark.parametrize("key",list(LISTS))
 def test_list_shape(key):

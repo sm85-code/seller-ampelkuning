@@ -45,8 +45,14 @@ class Page(Args):
 class WarehouseGoods(Page):
     page_size: Literal[20] = 20
 
+class WarehouseGoodsModes(WarehouseGoods):
+    goods_mode: Literal["all","single","bundle","multi"] = "single"
+
+class WarehouseStocktakesPage(WarehouseGoods):
+    status: Literal["wait","taking","wait_confirm","complete","cancel"] = "wait"
+
 class PurchaseOrdersPage(WarehouseGoods):
-    tab: Literal["all","hasSend"] = "all"
+    tab: Literal["all","inDraft","waitAudit","hasSend","finish","cancelAndReturn"] = "all"
 
 class ShopCategoryPage(WarehouseGoods):
     shop_id: str = Field(min_length=1,max_length=100)
@@ -143,7 +149,7 @@ CATALOG = {
     **{key:Binding("GET",spec[0],WarehouseGoods if spec[2]=="page" else CommissionSettings if spec[2]=="commission" else Empty,"orders" if key.startswith("order_") else "system",spec[-1]) for key,spec in CONFIG_READS.items()},
     **{key:Binding(spec[0],EXTRA_ROOT+spec[1],PurchaseOrdersPage if key=="purchase_orders" else WarehouseGoods,"purchase" if key.startswith("purchase_") else "warehouse",spec[-1]) for key,spec in EXTRA_LISTS.items()},
     **{key:Binding(spec[0],EXTRA_ROOT+spec[1],Empty,"purchase" if key.startswith("purchase_") else "warehouse",spec[-1]) for key,spec in EXTRA_READS.items()},
-    **{key:Binding(spec[0],spec[1],WarehouseGoods,"warehouse",WAREHOUSE_DESCRIPTIONS[key]) for key,spec in WAREHOUSE_LISTS.items()},
+    **{key:Binding(spec[0],spec[1],WarehouseStocktakesPage if key=="warehouse_stocktakes" else WarehouseGoods,"warehouse",WAREHOUSE_DESCRIPTIONS[key]) for key,spec in WAREHOUSE_LISTS.items()},
     **{key:Binding("GET",spec[0],Empty,"warehouse",WAREHOUSE_DESCRIPTIONS[key]) for key,spec in WAREHOUSE_COUNTS.items()},
     "tracking":Binding("POST","/api/order/logistics_trace/searchLogisticsTrace",Tracking,"orders","Pelacakan logistik EasyBoss normal/terhenti"),
     "stores":Binding("POST","/api/auth/shop/getShopList",Stores,"stores","Daftar toko per platform"),
@@ -171,7 +177,7 @@ CATALOG = {
     "warehouse_list":Binding("GET","/api/warehouse/setting/getWarehouseList",Empty,"warehouse","Daftar gudang internal"),
     "warehouse_shelf_lookup":Binding("GET","/api/warehouse/setting/getWarehouseShelf",Empty,"warehouse","Referensi rak gudang"),
     "warehouse_provider_list":Binding("GET","/api/warehouse/third_warehouse/getThirdWarehouseProviderList",Empty,"warehouse","Direktori penyedia gudang pihak ketiga"),
-    "warehouse_goods_single":Binding("POST","/api/warehouse/goods/searchGoodsSkuList",WarehouseGoods,"warehouse","Daftar SKU barang gudang mode single"),
+    "warehouse_goods_single":Binding("POST","/api/warehouse/goods/searchGoodsSkuList",WarehouseGoodsModes,"warehouse","Daftar SKU gudang: semua, tunggal, kombinasi, atau varian"),
     "warehouse_goods_counts":Binding("POST","/api/warehouse/goods/getGoodsModeAndGoodsCountMap",Empty,"warehouse","Jumlah barang gudang per mode"),
     "warehouse_unauthorized_count":Binding("GET","/api/warehouse/third_warehouse/getProviderAuthUserAuthStatusUnauthorizedCount",Empty,"warehouse","Jumlah otorisasi gudang pihak ketiga bermasalah"),
 }
@@ -209,7 +215,7 @@ def payload(key,a,shop_ids=()):
     if key in EXTRA_READS:
         return EXTRA_READS[key][2]
     if key in WAREHOUSE_LISTS:
-        return {"page":a.page,"pageSize":a.page_size,**WAREHOUSE_LISTS[key][3]}
+        return {"page":a.page,"pageSize":a.page_size,**WAREHOUSE_LISTS[key][3],**({"status":a.status} if key=="warehouse_stocktakes" else {})}
     if key=="tracking":
         return {"pageSize":a.page_size,"page":a.page,"appPackageNosRp":"eq","platformOrderSnsRp":"eq",
                 "logisticsKeywordRp":"eq","status":a.status,"sortType":"desc","sortField":"gmtReadyToShip",
@@ -228,7 +234,7 @@ def payload(key,a,shop_ids=()):
                 "keywordContent":a.keyword,"shopId":list(shop_ids),"pageNo":a.page,"pageSize":a.page_size}
     if key in ("warehouse_goods_single","warehouse_goods_counts"):
         filters={"platformOuterSkuIdRp":"ss","goodsMode":"single","sortField":"gmtCreate","sortType":"desc"}
-        return {**filters,"page":a.page,"pageSize":a.page_size} if key=="warehouse_goods_single" else filters
+        return {**filters,"goodsMode":"" if a.goods_mode=="all" else a.goods_mode,"page":a.page,"pageSize":a.page_size} if key=="warehouse_goods_single" else filters
     if key=="collect_box_items":
         return {"pageNo":a.page,"pageSize":a.page_size,"filter":{"tabPaneName":a.tab,"sortType":"desc"}}
     if key=="realtime_order_summary":
