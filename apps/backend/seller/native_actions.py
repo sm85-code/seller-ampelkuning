@@ -19,6 +19,7 @@ from seller import packaging_actions as packaging
 from seller import warehouse_details as warehouse
 from seller import warehouse_transaction_actions as transactions
 from seller import supplier_actions as suppliers
+from seller import retail_shelf_actions as retail_shelf
 from seller.warehouse_catalog_extra import slot_query
 from seller.order_work_stats import work_query, outbound_options
 import json
@@ -125,7 +126,42 @@ class NativeWarehouseSlots(NativeWarehouseSlotAccount):
     page: int = Field(1,ge=1,le=1000)
     page_size: Literal[20] = 20
 
+class NativeRetailList(NativeAccount):
+    page: int = Field(1,ge=1,le=1000)
+    page_size: Literal[20] = 20
+    registered: bool = True
+
+class RetailTier(Args):
+    max_quantity: int | None = Field(None,ge=1,le=1000000000)
+    price: str = Field(pattern=r"^(0|[1-9][0-9]{0,9})(\.[0-9]{1,2})?$")
+
+class NativeRetailPrices(NativeRetailList,NativeConfirmation):
+    record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    tiers: list[RetailTier] = Field(max_length=20)
+    acknowledge_clear: bool = False
+
+class NativeShelfCreate(NativeWarehouseSlotAccount,NativeConfirmation):
+    name: str = Field(min_length=1,max_length=100,pattern=r"^\S(?:.*\S)?$")
+    prefix: str = Field(min_length=1,max_length=5,pattern=r"^[A-Za-z0-9_-]+$")
+    connector: str = Field("-",min_length=1,max_length=5,pattern=r"^[A-Za-z0-9_-]+$")
+    rows: int = Field(ge=1,le=100)
+    columns: int = Field(ge=1,le=100)
+    cell_type: Literal["1","2"] = "1"
+
+class NativeShelfTarget(NativeWarehouseSlotAccount,NativeConfirmation):
+    record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+
+class NativeShelfRename(NativeShelfTarget):
+    name: str = Field(min_length=1,max_length=100,pattern=r"^\S(?:.*\S)?$")
+
+class NativeShelfDelete(NativeShelfTarget):
+    acknowledge_delete: bool = False
+
 ACTIONS = {
+    "easyboss_native_add_shelf": ("shelf_add",NativeShelfCreate),
+    "easyboss_native_rename_shelf": ("shelf_rename",NativeShelfRename),
+    "easyboss_native_delete_shelf": ("shelf_delete",NativeShelfDelete),
+    "easyboss_native_set_retail_prices": ("retail_prices",NativeRetailPrices),
     "easyboss_native_delete_supplier": ("supplier_delete",NativeWarehouseAction),
     "easyboss_native_delete_transfer": ("transfer_delete",NativeWarehouseAction),
     "easyboss_native_transfer_stock_out": ("transfer_out",NativeWarehouseAction),
@@ -148,6 +184,8 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    "easyboss_native_shelf_list": NativeWarehouseSlotAccount,
+    "easyboss_native_retail_goods": NativeRetailList,
     "easyboss_native_order_work_statistics": NativeWarehouseSlots,
     "easyboss_native_outbound_business_options": NativeAccount,
     "easyboss_native_warehouse_slots": NativeWarehouseSlots,
@@ -190,6 +228,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name in retail_shelf.READS:
+        return retail_shelf.status(broker,cookies,name,args)
     if name=="easyboss_native_order_work_statistics":
         return work_query(broker,cookies,args)
     if name=="easyboss_native_outbound_business_options":
@@ -266,6 +306,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=warehouse.plan(broker,cookies,action,args)
         elif action in packaging.PATHS:
             path,fields,target=packaging.plan(broker,cookies,action,args)
+        elif action in retail_shelf.ACTIONS:
+            path,fields,target=retail_shelf.plan(broker,cookies,action,args)
         elif action=="supplier_delete":
             path,fields,target=suppliers.plan(broker,cookies,args)
         else:
@@ -273,7 +315,7 @@ def execute_native(db,broker,user,name,args):
         parameters=args.model_dump(exclude={"dry_run","confirm","intent_token"})
         proof={"actor":actor_id,"name":name,"args":parameters,"fields":fields,"session":sha256(cipher.encode()).hexdigest()}
         if target is not None:
-            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in transactions.ACTIONS else target
+            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in transactions.ACTIONS or action in retail_shelf.ACTIONS else target
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
             # the previous day and current time even when selecting 7 days.
@@ -283,7 +325,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action=="supplier_delete" else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action=="supplier_delete" else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)

@@ -78,7 +78,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 71 | WAREHOUSE | /warehouse/packaging | empty | list, detail | create, update | Native list, log and single packaging add/edit/fixed stock/delete (UI capture; synthetic only); other detail held |
 | 72 | WAREHOUSE | /warehouse/goods_storage_rsync | empty | list, detail, records_list | create, update, delete, sync | Native internal stock-sync rule list and source counts; records and actions held |
 | 73 | WAREHOUSE | /warehouse/move_goods | verified | form_get, preview | import | Held; no verified runtime contract for this page |
-| 74 | WAREHOUSE | /warehouse/retail_goods | empty | list, detail | create, update | Held; no verified runtime contract for this page |
+| 74 | WAREHOUSE | /warehouse/retail_goods | empty | list, detail | create, update | Native retail SKU list/candidate list and single SKU quantity-tier prices create/update/clear; live list empty, confirmed writes held for populated validation |
 | 75 | WAREHOUSE | /warehouse/distribution/start_using | locked | get | enable | Account unavailable: distribution not enabled; confirmed 24 Dec 2026; activation not attempted |
 | 76 | WAREHOUSE | /warehouse/checklist | empty | list, detail, print | stock_in, import, bulk_update | Native inventory list, totals and safety warning; detail and actions held |
 | 77 | WAREHOUSE | /warehouse/batch_storage | empty | list, detail, export | — | Native list, change log and unlocked non-defective batch stock adjustment (UI capture; synthetic only); bin relocation/export held |
@@ -132,7 +132,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 125 | WAREHOUSE | /warehouse/third_warehouse/warehouse_list (Third-party warehouse) | empty | list | — | Native authorized provider list with warehouse projection; other detail held |
 | 126 | SYSTEM | /account/setting (Account settings) | verified | get | preferences_update, password_reset | Native account settings options/defaults; preference/password actions held |
 | 127 | SYSTEM | /account/setting/tax_setting (Account settings) | verified | list | update | Native tax configuration groups, entry counts and country/tax-type options; HTTP 200 live, empty setting map; identifiers, populated setting detail and update held |
-| 128 | WAREHOUSE | /warehouse/shelf_management/shelf_list (Private warehouse) | empty | list | create, update, delete | Held; no verified runtime contract for this page |
+| 128 | WAREHOUSE | /warehouse/shelf_management/shelf_list (Private warehouse) | empty | list | create, update, delete | Native shelf list with cells, create, rename, empty unused shelf delete; live list empty, resize and populated write validation held |
 | 129 | SYSTEM | /auth_shop/index (Store authorization variant) | verified | list | — | Store list and local sync only |
 | 130 | SYSTEM | /auth_shop/index (Store authorization variant) | verified | list | — | Store list and local sync only |
 | 131 | SYSTEM | /auth_shop/index (Store authorization variant) | empty | list | — | Store list and local sync only |
