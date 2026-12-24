@@ -1,5 +1,5 @@
 /* Cache only anonymous static shell, never authenticated data. */
-const CACHE='seller-shell-3c-v1';
+const CACHE='seller-shell-coral-v1';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const cache=await caches.open(CACHE);
  const shell=await fetch('/',{cache:'reload',credentials:'omit'});

@@ -1,5 +1,9 @@
 // Translate verified courier phrases without altering the stored source event.
 const phrases:[RegExp,string][]=[
+ [/Your package has been collected by our carrier in ([^.\n]+(?:\.[^.\n]+)*?)\.(?=\s|$)/gi,'Paket telah dijemput kurir kami di $1.'],
+ [/Your package has arrived at the delivery hub in ([^.\n]+(?:\.[^.\n]+)*?)\.(?=\s|$)/gi,'Paket tiba di pusat pengantaran di $1.'],
+ [/Your package has been collected by our carrier\.?/gi,'Paket telah dijemput kurir kami.'],
+ [/Your package has arrived at the delivery hub\.?/gi,'Paket tiba di pusat pengantaran.'],
  [/Your package has arrived at the sorting center in ([^.\n]+(?:\.[^.\n]+)*?)\.(?=\s|$)/gi,'Paket tiba di pusat sortir di $1.'],
  [/Your package has left the sorting center in ([^.\n]+(?:\.[^.\n]+)*?)\.(?=\s|$)/gi,'Paket telah berangkat dari pusat sortir di $1.'],
  [/Your package has been returned to the seller in ([^.\n]+(?:\.[^.\n]+)*?)\.(?=\s|$)/gi,'Paket telah dikembalikan kepada penjual di $1.'],
@@ -23,6 +27,11 @@ const phrases:[RegExp,string][]=[
  [/Recipient:\s*Security\b/gi,'Penerima: Petugas keamanan'],
  [/Recipient:/gi,'Penerima:'],
 ]
+// Preserve native option values and carrier names; only translate display labels.
+export function courierText(value:unknown):string{
+ if(value==null)return '—'
+ return String(value).replace(/\b(?:pick[ -]?up)\s*:/gi,'Penjemputan:').replace(/\bdrop[ -]?off\s*:/gi,'Antar ke titik serah:').replace(/\bdelivery\s*:/gi,'Pengantaran:')
+}
 export function trackingText(value:unknown):string{
  if(typeof value!=='string'||!value.trim())return '—'
  return phrases.reduce((text,[pattern,replacement])=>text.replace(pattern,replacement),value)

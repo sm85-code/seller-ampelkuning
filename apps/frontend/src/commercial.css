@@ -1,6 +1,5 @@
-/* Seller workspace v2: calm neutral surfaces, clear hierarchy, responsive shared primitives. */
-:root{--bg:#f4f6fa;--panel:#fff;--surface:#f6f8fb;--text:#172437;--muted:#536177;--line:#d9e0e9;--accent:#80530b;--soft:#fff2d6;--gold:#eeb74d;--shadow:0 2px 8px #17243707}
-.dark{--bg:#101722;--panel:#192330;--surface:#212d3c;--text:#edf3fa;--muted:#b5c3d4;--line:#39495d;--accent:#ffce79;--soft:#403522;--shadow:0 2px 8px #0002}
+/* Shared responsive workspace components. */
+/* Theme tokens live in style.css for every page and dialog. */
 body{font-size:14px;line-height:1.6}
 h1{font-size:clamp(25px,3vw,32px);line-height:1.22}
 h2{font-size:17px;line-height:1.4}
@@ -11,7 +10,7 @@ h3{line-height:1.45}
 .page-title{margin-bottom:20px;gap:10px}
 .page-title .eyebrow{font-size:10px;letter-spacing:.08em}
 .page-title .muted{font-size:13px}
-.panel,.order-card,.product-list-card,.metric,.order-summary,.filters{border-radius:14px;box-shadow:var(--shadow)}
+.panel,.order-card,.product-list-card,.metric,.order-summary,.filters{border-radius:12px;box-shadow:none}
 .panel{padding:20px;margin-bottom:18px}
 .panel-head{align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:16px;padding-bottom:13px}
 .panel-head h2{flex:1 1 160px}
@@ -22,9 +21,13 @@ h3{line-height:1.45}
 .filters .check{min-width:0;align-self:end}
 label{font-size:13px;line-height:1.4}
 input,select,textarea{font-size:14px;min-height:44px;border-radius:9px}
+input[type=checkbox],input[type=radio]{accent-color:var(--primary)}
+.nav.selected{box-shadow:inset 3px 0 0 var(--brand)}
+.bottom-nav .nav.selected{box-shadow:inset 0 2px 0 var(--brand)}
+.quiet:hover:not(:disabled),.icon-button:hover:not(:disabled){border-color:var(--brand-line);background:var(--soft)}
 input[type=checkbox],input[type=radio]{width:20px;height:20px;min-height:20px;flex:0 0 20px;padding:0}
 .primary,.quiet,.link,.chip,.icon-button{border-radius:9px;line-height:1.35;max-width:100%;overflow-wrap:anywhere}
-.primary{background:#efb74d;border-color:#e0aa43;color:#251c0c;box-shadow:none}
+.primary{box-shadow:none}
 .actions,.pagination,.tabs,.order-footer{gap:10px;flex-wrap:wrap}
 .actions>*{min-width:0;max-width:100%}
 .tabs button{flex:0 1 auto}
@@ -32,8 +35,43 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;min-height:20px;fl
 .record>div:not(.actions),.detail>div{gap:12px}
 .record>div:not(.actions)>*,.detail>div>*{min-width:0}
 .record strong,.detail dd{line-height:1.45}
-.connection-hero .panel{background:linear-gradient(115deg,#203651,#294967);border-color:#35536e;padding:22px}
-.connection-hero .panel small.muted{color:#d8e5f5}
+.home-connection{margin-bottom:18px}
+.home-connection .panel{padding:20px;border-left:3px solid var(--brand)}
+.home-connection .panel-head{margin-bottom:15px}
+.connection-status{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.connection-status .status-badge{flex:none}
+.connection-status .sync-stamp{color:var(--muted);font-size:12px;min-width:0;overflow-wrap:anywhere}
+.connection-access{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-top:13px;margin-top:15px}
+.connection-access strong{font-size:13px;color:var(--text);font-weight:650}
+.connection-access small{color:var(--muted);font-size:12px}
+.home-section-title{margin:22px 0 12px;font-size:16px;font-weight:700;letter-spacing:-.02em}
+.home-totals .overview-metric{min-height:116px;display:grid;grid-template-columns:1fr auto;align-content:start;gap:6px;align-items:center}
+.home-totals .metric-icon{grid-column:2;grid-row:1/3;width:40px;height:40px;margin:0}
+.home-totals .overview-metric small{grid-column:1;grid-row:1;line-height:1.35}
+.home-totals .overview-metric strong{grid-column:1;grid-row:2;margin-top:0}
+.home-marketplaces{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.home-marketplace{display:grid;gap:13px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.home-marketplace .platform-pill{justify-self:start}
+.home-marketplace dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0}
+.home-marketplace dt{font-size:12px;color:var(--muted);line-height:1.4}
+.home-marketplace dd{font-size:24px;font-weight:720;letter-spacing:-.035em;margin-top:3px}
+.home-marketplace-error{color:var(--error);font-size:12px;display:grid;gap:8px}
+.home-quick-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.home-quick-actions button{min-width:0;min-height:46px}
+@media(max-width:849px){
+ .home-connection .panel{padding:14px}
+ .home-totals .overview-metric{min-height:105px;grid-template-columns:1fr auto;padding:13px;gap:5px}
+ .home-totals .metric-icon{width:30px;height:30px;border-radius:8px}
+ .home-totals .metric-icon .nav-icon{width:17px;height:17px}
+ .home-marketplaces{grid-template-columns:minmax(0,1fr);gap:8px}
+ .home-marketplace{grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);align-items:center;gap:8px;padding:13px}
+ .home-marketplace dl{gap:10px}
+ .home-marketplace dd{font-size:20px}
+ .home-marketplace dt{font-size:11px}
+ .home-marketplace-error{grid-column:1/-1}
+ .home-quick-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .home-quick-actions .primary{grid-column:1/-1}
+}
 .metric{padding:17px}
 .metric strong{line-height:1.22}
 .overview-metric{min-height:132px}
@@ -157,7 +195,7 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;min-height:20px;fl
 .order-stat-action{border:1px solid transparent;text-align:left;display:grid;align-content:start;gap:2px;width:100%;min-width:0;min-height:70px;position:relative}
 .order-stat-action[aria-pressed=true]{border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}
 .order-stat-action:hover{border-color:currentColor}
-.order-stat-action:focus-visible,.appearance-option:focus-within{outline:3px solid var(--gold);outline-offset:2px}
+.order-stat-action:focus-visible,.appearance-option:focus-within{outline:3px solid var(--focus);outline-offset:2px}
 .order-stat-action small{overflow-wrap:anywhere}
 .bulk-resi .bulk-select span small{display:inline;font-size:11px}
 .appearance-fieldset{margin-top:12px;padding:0;border:0;display:grid;gap:10px}
