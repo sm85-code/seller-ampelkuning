@@ -118,6 +118,8 @@ TOOLS = {
     "easyboss_native_shopee_voucher_detail": (NATIVE_STATUS["easyboss_native_shopee_voucher_detail"],"Detail voucher satu toko Shopee, tanpa kode privat."),
     "easyboss_native_create_shopee_voucher": (NATIVE_ACTIONS["easyboss_native_create_shopee_voucher"][1],"Buat voucher toko Shopee diskon nominal IDR, periode mendatang, anggaran maksimal eksplisit, tanpa auto-extension. Dry run dan konfirmasi."),
     "easyboss_native_change_shopee_voucher": (NATIVE_ACTIONS["easyboss_native_change_shopee_voucher"][1],"Hentikan voucher aktif atau hapus voucher mendatang pada satu toko terverifikasi. Dry run dan konfirmasi."),
+    "easyboss_native_marketing_campaigns": (NATIVE_STATUS["easyboss_native_marketing_campaigns"],"Daftar diskon, add-on, bundle, Top Picks Shopee atau voucher Lazada pada satu toko ID."),
+    "easyboss_native_change_marketing_campaign": (NATIVE_ACTIONS["easyboss_native_change_marketing_campaign"][1],"Hentikan kampanye aktif atau hapus kampanye mendatang/nonaktif sesuai jenis. Dry run dan konfirmasi; tanpa aktivasi otomatis."),
     "easyboss_native_other_draft_options": (NATIVE_STATUS["easyboss_native_other_draft_options"],"Kategori, atribut, variasi, merek dan gudang native TikTok/Lazada ID."),
     "easyboss_native_create_other_product_draft": (NATIVE_ACTIONS["easyboss_native_create_other_product_draft"][1],"Buat draft TikTok IDR satu SKU atau variasi kustom yang didukung kategori; Lazada satu SKU dengan atribut wajib. Tidak publish otomatis. Dry run/konfirmasi."),
     "easyboss_native_publish_other_product_draft": (NATIVE_ACTIONS["easyboss_native_publish_other_product_draft"][1],"Publikasi awal satu draft TikTok/Lazada, periksa toko, kuota, duplikat dan peringatan harga. Dry run/konfirmasi."),
