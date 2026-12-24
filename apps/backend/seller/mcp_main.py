@@ -103,6 +103,14 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_create_shelf_slot": (NATIVE_ACTIONS["easyboss_native_create_shelf_slot"][1],"Tambah satu slot pada rak terverifikasi; kode unik, tanpa stock opname aktif. Dry run dan konfirmasi identik."),
+    "easyboss_native_rename_shelf_slot": (NATIVE_ACTIONS["easyboss_native_rename_shelf_slot"][1],"Ubah kode slot kosong tanpa memindahkan rak atau tipe. Dry run dan konfirmasi identik."),
+    "easyboss_native_delete_shelf_slot": (NATIVE_ACTIONS["easyboss_native_delete_shelf_slot"][1],"Hapus satu slot tanpa stok atau barang; konfirmasi dampak wajib. Dry run dan konfirmasi identik."),
+    "easyboss_native_recycle_shelf_slot": (NATIVE_ACTIONS["easyboss_native_recycle_shelf_slot"][1],"Daur ulang satu slot stock_empty tanpa stok/barang; konfirmasi dampak wajib. Dry run dan konfirmasi identik."),
+    "easyboss_native_create_stocktake": (NATIVE_ACTIONS["easyboss_native_create_stocktake"][1],"Buat tugas stock opname seluruh gudang untuk inventaris berstok dan berlokasi; tidak memulai tugas, persetujuan cakupan wajib. Dry run dan konfirmasi identik."),
+    "easyboss_native_submit_stocktake": (NATIVE_ACTIONS["easyboss_native_submit_stocktake"][1],"Ajukan stock opname yang seluruh barisnya sudah dihitung; tidak mengisi nilai kosong atau melewati stok terkunci. Dry run dan konfirmasi identik."),
+    "easyboss_native_complete_stocktake": (NATIVE_ACTIONS["easyboss_native_complete_stocktake"][1],"Selesaikan stock opname menunggu konfirmasi yang seluruh barisnya dihitung; persetujuan dampak penyesuaian stok wajib. Dry run dan konfirmasi identik."),
+
     "easyboss_native_promotion_extension_settings": (NATIVE_STATUS["easyboss_native_promotion_extension_settings"],"Baca pengaturan Auto Continue Promotion dan hash konfigurasi; tujuh kombinasi Shopee/TikTok/Lazada."),
     "easyboss_native_update_promotion_extension": (NATIVE_ACTIONS["easyboss_native_update_promotion_extension"][1],"Ubah Auto Continue Promotion pada jenis promosi dan toko aktif terpilih. Memerlukan hash konfigurasi terbaru, dry run dan konfirmasi identik. enabled=false mempertahankan pilihan toko (shop_ids kosong). Tidak menyetel nominal diskon."),
     "easyboss_native_price_warning_calculate": (NATIVE_STATUS["easyboss_native_price_warning_calculate"],"Kalkulator Price Warning native tanpa penyimpanan; konfigurasi eksplisit. Field yang tidak dikembalikan ditandai missing."),
