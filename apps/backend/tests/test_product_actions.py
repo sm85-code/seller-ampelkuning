@@ -533,6 +533,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_calculate_shopee_price_template","easyboss_native_create_shopee_price_template","easyboss_native_update_shopee_price_template",
         "easyboss_native_copy_shopee_draft",
         "easyboss_native_create_purchase_draft_multi","easyboss_native_receive_purchase_order_multi","easyboss_native_edit_purchase_draft","easyboss_native_purchase_order_detail",
+        "easyboss_native_tiktok_promotion_detail","easyboss_native_tiktok_promotion_items","easyboss_native_stop_tiktok_promotion","easyboss_native_set_shopee_shop_boost",
         "easyboss_native_create_purchase_draft","easyboss_native_review_purchase_order","easyboss_native_receive_purchase_order","easyboss_native_change_auto_pack_rule","easyboss_native_delete_price_template","easyboss_native_toggle_shopee_boost",
         "easyboss_native_lifecycle_products","easyboss_native_change_product_lifecycle",
         "easyboss_native_create_shelf_slot","easyboss_native_rename_shelf_slot","easyboss_native_delete_shelf_slot","easyboss_native_recycle_shelf_slot","easyboss_native_create_stocktake","easyboss_native_submit_stocktake","easyboss_native_complete_stocktake","easyboss_native_shelf_list","easyboss_native_retail_goods","easyboss_native_add_shelf","easyboss_native_expand_shelf","easyboss_native_rename_shelf","easyboss_native_delete_shelf","easyboss_native_set_retail_prices",
@@ -545,7 +546,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_sync_orders","easyboss_native_sync_products","easyboss_native_retry_tracking","easyboss_native_reactivate_tracking","easyboss_native_order_sync_status","easyboss_native_product_sync_status",
     }
     legacy={t["name"] for t in directory(LEGACY_SCOPE)}
-    assert len(legacy) == 170
+    assert len(legacy) == 172
     assert "easyboss_native_system_tax_settings" in legacy
     assert "easyboss_native_delete_supplier" not in legacy
     assert {"easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking"}.issubset(legacy)
