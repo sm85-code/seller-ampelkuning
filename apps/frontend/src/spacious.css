@@ -1,0 +1,166 @@
+/* Shared responsive density: no data fields are removed. The filter dialog uses
+   the existing page state and Sheet focus/scroll management. */
+.order-identities{
+ grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.5fr);
+ grid-template-areas:"number number tracking" "market buyer courier";
+ column-gap:8px;row-gap:4px;align-items:center
+}
+.order-identities.has-selection{
+ grid-template-areas:"selection selection selection" "number number tracking" "market buyer courier"
+}
+.order-identities .order-selection{grid-area:selection;margin:0}
+.order-identities .order-number{grid-area:number;min-width:0}
+.order-identities .order-marketplace{grid-area:market;min-width:0}
+.order-identities .order-buyer{grid-area:buyer;min-width:0}
+.order-identities .order-tracking{grid-area:tracking;min-width:0;text-align:right;border:0;padding:0}
+.order-identities .order-courier{grid-area:courier;min-width:0;text-align:right}
+.order-identities .order-tracking .copy-number{justify-content:flex-end}
+.order-identities .order-number .copy-number{justify-content:flex-start}
+.order-identities .order-marketplace .platform-pill{max-width:100%;white-space:normal}
+@media(min-width:850px){
+ .content .panel-head h2{min-width:0;line-height:1.35}
+ .content .page-title h1{line-height:1.25}
+ .content .filters.refresh-only{display:flex;justify-content:flex-end;padding:6px}
+}
+@media(max-width:640px){
+ /* Compact common shell and all panels. Keep full text, let long labels wrap. */
+ .content{padding:10px max(10px,env(safe-area-inset-right)) calc(104px + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+ .topbar{padding:max(5px,env(safe-area-inset-top)) 10px 6px;gap:4px 6px;position:relative}
+ .topbar .mobile-brand .brand img{width:82px;max-width:100%}
+ .topbar .theme select,.topbar .logout-mobile{min-height:40px}
+ .topbar .theme select{width:120px}
+ :root[data-text-size="comfortable"] .topbar .theme select{width:124px}
+ .account-switch{gap:6px;align-items:center}
+ .account-switch label{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px;align-items:center;font-size:.6875rem}
+ .account-switch select{min-width:0;min-height:40px;width:100%;font-size:.8125rem}
+ .account-switch>button{min-height:40px;padding:6px 9px}
+ .page-title{gap:4px 7px;margin-bottom:9px;align-items:flex-start;flex-wrap:wrap}
+ .page-title>div{flex:1 1 160px;min-width:0}
+ .page-title h1{font-size:1.375rem;line-height:1.25;margin:0;overflow:visible;white-space:normal;overflow-wrap:anywhere}
+ .page-title .muted{font-size:.6875rem;line-height:1.35;margin:3px 0 0}
+ .read-tag{font-size:.625rem;padding:4px 7px;max-width:46%;white-space:normal;overflow-wrap:anywhere}
+ .content h2,.content h3,.sheet h2,.panel-head h2{line-height:1.35;min-height:0;overflow:visible;white-space:normal;overflow-wrap:anywhere;scroll-margin-top:12px}
+ .panel{padding:10px;margin:0 0 9px;border-radius:10px}
+ .panel-head{gap:6px;margin-bottom:8px;padding-bottom:6px;align-items:center}
+ .panel-head h2{flex:1 1 120px;font-size:1rem;margin:0}
+ .panel-head>button,.panel-head>.actions>button{min-height:40px;padding:6px 9px;font-size:.75rem}
+ .panel>p,.panel>form{margin:6px 0}
+ .panel p,.notice,.muted{line-height:1.4}
+ .notice{padding:8px 10px;margin:6px 0}
+ .content .actions,.content .tabs,.content .pagination{gap:6px}
+ .content .tabs{margin-bottom:9px;padding:3px}
+ .tabs button{padding:8px 10px;min-height:40px;white-space:normal}
+ .content .pagination{margin-top:8px}
+ .metrics{gap:6px;margin:0 0 9px;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .metric{padding:8px;border-radius:9px}
+ .metric small{font-size:.6875rem;line-height:1.3}
+ .metric strong{font-size:1.125rem;line-height:1.2;margin-top:3px}
+ .content[data-page="tracking"] .metrics,.content[data-page="sync"] .sync-overview{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .content[data-page="sync"] .sync-overview{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .home-connection{margin-bottom:9px}
+ .home-connection .panel{padding:10px}
+ .home-connection .panel-head{margin-bottom:7px}
+ .connection-status{gap:5px}
+ .connection-access{margin-top:7px;padding-top:6px;gap:5px}
+ .home-section-title{margin:10px 0 6px}
+ .home-totals .overview-metric,:root[data-text-size="comfortable"] .home-totals .overview-metric{min-height:0;padding:9px;gap:4px}
+ .home-totals .metric-icon{width:28px;height:28px}
+ .home-marketplaces{gap:5px;margin-bottom:9px}
+ .home-marketplace{padding:8px;gap:7px}
+ .home-marketplace dl{gap:7px}
+ .home-marketplace dd{font-size:1.0625rem}
+ .home-quick-actions{gap:6px}
+ .record,.product-list-card,.invoice-card,.grant-card,.dataset-card{padding:9px;border-radius:9px}
+ .record>div:not(.actions),.detail>div{gap:7px;padding:5px 0}
+ .record>button{margin-top:6px}
+ .record p{margin:5px 0}
+ .dataset-grid,.monitor-grid,.billing-config-grid,.invoice-grid,.mobile-cards,.order-card-grid{gap:8px}
+ .content form:not(.search-form){gap:8px}
+ .content .filters.automation-form{grid-template-columns:repeat(2,minmax(0,1fr));padding:8px;gap:8px;margin:8px 0}
+ .automation-form>label:last-child{grid-column:1/-1}
+ .content .filters.refresh-only{display:flex;justify-content:flex-end;margin-bottom:8px;padding:4px;gap:0}
+ .refresh-only .refresh-icon{min-width:44px;width:44px}
+ .appearance-settings{gap:10px}
+ .appearance-settings .appearance-fieldset{gap:6px}
+ .appearance-settings .palette-fieldset{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .appearance-settings .appearance-selects{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .appearance-settings .appearance-option{min-width:0;overflow-wrap:anywhere;padding:8px}
+ .appearance-preview{gap:8px;padding:10px}
+ .appearance-preview-metric{padding:8px}
+ /* Search stays visible; dropdowns and refresh move to a single bottom sheet. */
+ .order-filter-chips{display:none}
+ .compact-source-details{border-top:1px solid var(--line);min-width:0}
+ .compact-source-details>summary{cursor:pointer;padding:9px 2px;font-size:.75rem;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+ .compact-source-details>div{padding:0 2px 6px}
+ .compact-source-details p{margin:6px 0;font-size:.75rem}
+ .mobile-filter-bar{display:grid;gap:6px;margin:0 0 9px;padding:0;min-width:0}
+ .mobile-filter-row{display:flex;gap:6px;align-items:flex-end;min-width:0}
+ .mobile-filter-row .search-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:5px;flex:1 1 0;min-width:0;max-width:none;margin:0}
+ .mobile-filter-row .search-form label{min-width:0;font-size:.6875rem;line-height:1.25;gap:3px}
+ .mobile-filter-row .search-form input{width:100%;min-width:0;min-height:44px}
+ .mobile-filter-row .search-form button,.filter-trigger{min-height:44px;padding:7px 9px;font-size:.75rem;white-space:nowrap}
+ .filter-trigger{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none}
+ .filter-trigger svg{flex:none}
+ .filter-count{background:var(--primary);color:var(--primary-text);border-radius:999px;min-width:19px;min-height:19px;display:inline-grid;place-items:center;padding:0 4px;font-size:.6875rem;font-weight:750}
+ .filter-summary{display:flex;align-items:center;gap:5px;overflow-x:auto;min-width:0;max-width:100%;padding:0 0 3px;scrollbar-width:thin}
+ .filter-summary>span{flex:none;max-width:100%;font-size:.6875rem;line-height:1.25;padding:3px 7px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--muted);overflow-wrap:anywhere}
+ .mobile-filter-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+ .mobile-filter-fields label{display:flex;min-width:0;flex-direction:column;gap:4px}
+ .mobile-filter-fields label.check{flex-direction:row;align-items:center}
+ .mobile-filter-fields input,.mobile-filter-fields select{max-width:100%;min-width:0}
+ .filter-sheet-actions{display:flex;gap:8px}
+ .filter-sheet-actions .refresh-icon{width:auto;padding:8px 12px}
+ .filter-done{width:100%}
+ .sheet-header{padding:10px 12px;align-items:center;gap:6px}
+ .sheet-header h2{font-size:1.125rem;line-height:1.35}
+ .sheet-body{padding:12px;gap:10px}
+ /* A single compact summary, with all labels and monetary totals intact. */
+ .order-summary{padding:8px;margin-bottom:8px;border-radius:10px}
+ .summary-heading{margin-bottom:5px;gap:3px}
+ .summary-heading strong{font-size:.8125rem}
+ .summary-heading small{font-size:.625rem;line-height:1.25}
+ .order-stats{gap:5px}
+ .order-stat{padding:6px;border-radius:8px;min-height:0}
+ .order-stat small,:root[data-text-size="comfortable"] .order-stat small{font-size:.6875rem;min-height:0;line-height:1.25}
+ .order-stat strong{font-size:1.125rem}
+ .summary-total{margin-top:5px;padding-top:5px;gap:6px}
+ .summary-total span{font-size:.6875rem}
+ .summary-total strong{font-size:1rem}
+ .bulk-resi{gap:6px;margin-bottom:6px}
+ .bulk-resi .bulk-select{min-width:0;flex:1 1 130px}
+ .bulk-resi button{min-height:40px;padding:6px 9px;font-size:.75rem}
+ /* Card identity layout uses two full-width rows, with buyer name below.
+    The visible "Pilih resi" label, both copy actions and every field remain. */
+ .order-card{padding:9px;border-radius:10px}
+ .order-card-detail{padding:0}
+ .order-identities,.order-identities.has-selection{
+  grid-template-columns:auto minmax(0,1fr) auto;gap:2px 5px;align-items:center;
+  grid-template-areas:"number number market" "tracking tracking courier" "buyer buyer buyer"
+ }
+ .order-identities.has-selection{grid-template-areas:"selection number market" "tracking tracking courier" "buyer buyer buyer"}
+ .order-identities .order-selection{margin:0}
+ .order-selection .select-order{gap:4px!important;line-height:1.2;white-space:nowrap;font-size:.625rem}
+ .order-identities .order-number,.order-identities .order-tracking{min-width:0;text-align:left;border:none;padding:0}
+ .order-identities .order-number .copy-number,.order-identities .order-tracking .copy-number{justify-content:flex-start;gap:2px}
+ .order-identities .order-marketplace{justify-self:end}
+ .order-identities .copy-number strong{font-size:.75rem;line-height:1.25;letter-spacing:-.02em;overflow-wrap:anywhere;min-width:0}
+ .order-identities .copy-number .icon-button{width:32px;min-width:32px;min-height:40px;height:40px;padding:3px}
+ .order-identities .order-buyer,.order-identities .order-courier{font-size:.6875rem;line-height:1.3;overflow-wrap:anywhere}
+ .order-identities .order-courier{text-align:right;max-width:118px}
+ .order-identities .platform-pill{padding:3px 5px;gap:3px;font-size:.625rem}
+ .platform-lazada .marketplace-logo{width:51px;height:17px}
+ /* Lazada's official asset already includes its wordmark. Keep accessible
+    text, but don't draw the same name twice. Other assets are symbol-only. */
+ .platform-lazada .marketplace-name{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .order-items{margin:5px 0;padding:4px 0}
+ .order-item{grid-template-columns:56px minmax(0,1fr);gap:8px;padding:5px 0}
+ .order-status-line{margin:5px 0;gap:5px}
+ .order-facts{margin:6px 0;gap:6px 9px!important}
+ .order-facts dt,.order-facts dd{font-size:.6875rem;line-height:1.35}
+ .order-facts dd{margin:2px 0 0}
+ .order-money{padding:8px;gap:7px}
+ .order-footer{padding-top:7px;margin-top:7px;gap:5px}
+ .order-footer button{font-size:.75rem;min-height:44px;padding:7px}
+ .product-list-card{gap:7px}
+ .product-list-main{gap:8px;padding:5px 0}
+}

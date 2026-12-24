@@ -7,6 +7,7 @@ import '@fontsource-variable/dm-sans'
 import './style.css'
 import './commercial.css'
 import './appearance.css'
+import './spacious.css'
 createRoot(document.getElementById('root')!).render(<App/>)
 if(import.meta.env.PROD && 'serviceWorker' in navigator){
  let previous=navigator.serviceWorker.controller
