@@ -169,4 +169,5 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;min-height:20px;fl
 .appearance-option strong{font-size:14px}
 .appearance-option small{font-weight:400;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 @media(min-width:850px){.appearance-fieldset{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.tracking-message{white-space:pre-line;overflow-wrap:anywhere}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}

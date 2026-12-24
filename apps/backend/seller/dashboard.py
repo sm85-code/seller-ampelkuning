@@ -15,6 +15,7 @@ from seller.mcp_read import run_account
 from seller.sync_engine import cached_read, cached_overview
 from seller.mcp_catalog import Platform, resolve
 from seller.operational_orders import ACTIVE_TABS, active_counts, active_page, scoped_rows
+from seller.store_display import display_names, store_key
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
 from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, PhotoUpload, ProductDenied, execute_product
@@ -159,7 +160,9 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
 def stores(request: Request, account_id: str, platform: Platform = "shopee",
            for_menu: Literal["stores","orders","products"] = "stores",
            user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False):
-    return read(db, request, user, account_id, for_menu, "stores", {"platform": platform}, prefer_snapshot=prefer_snapshot)
+    result=read(db, request, user, account_id, for_menu, "stores", {"platform": platform}, prefer_snapshot=prefer_snapshot)
+    names=display_names(db,account_id,scope_for(db,user,account_id,for_menu),result["stores"])
+    return {**result,"stores":[{**r,"shopDisplay":names.get(store_key(r))} for r in result["stores"]]}
 
 def shopee_active(request,db,user,aid,store_id):
     """Scope the complete reconciled set before computing any count or page."""

@@ -47,7 +47,7 @@ export function formatField(key:string,input:unknown,currency?:unknown){
   return Number.isFinite(n)?n.toLocaleString('id-ID',{maximumFractionDigits:4}):display(input)
  }
  if(/^(gmt|created_at|last_login_at|reviewed_at|generated_at|createTime|updateTime)/.test(key))return formatWib(input)
- if(key==='actualShippingCost'&&(!currency||currency==='IDR'))return formatRupiah(typeof input==='number'||typeof input==='string'&&/^-?\d+(\.\d+)?$/.test(input)?Math.abs(Number(input)):input)
+ if(['actualShippingCost','finalShippingFee'].includes(key)&&(!currency||currency==='IDR'))return formatRupiah(typeof input==='number'||typeof input==='string'&&/^-?\d+(\.\d+)?$/.test(input)?Math.abs(Number(input)):input)
  if(/^(discountedAmount|finalShippingFee|sellerOrderProcessingFee|sellerReturnRefundAmount|sellerCoinCashBack|shippingFeeRebate|coin|voucher|voucherSeller|sellerRebate|insurancePremium|buyerServiceFee|vat|hasSettleAmount|shippingFee|actualProductPaidPrice)$/i.test(key)&&(!currency||currency==='IDR'))return formatRupiah(input)
  if(/^(price|salePrice|originalPrice|discountedPrice|currentPrice|orderAmount|productAmount|payAmount|escrowAmount|refundAmount|discountAmount|commissionFee|actualShippingCost|estimatedShippingFee|buyerPaidShippingFee|settlementAmount|totalAmount|buyerTotalAmount|sellerDiscount|platformDiscount|affiliateCommission|platformCommission|paymentFee|salesFee|flatFee|serviceFee|sellerTransactionFee|exchanged.*(?:Amount|Profit).*)$/i.test(key)&&(!currency||currency==='IDR'))return formatRupiah(input)
  return display(input)

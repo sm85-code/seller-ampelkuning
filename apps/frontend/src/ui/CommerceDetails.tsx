@@ -10,7 +10,7 @@ export function shopName(row:Row):string{
  // Directory/platform name is the common field present in orders, products,
  // store listings and tracking. A resolved directory name takes precedence.
  for(const value of [row.shopDisplay,row.platformShopName,row.shopName,row.shopNick]){
-  if(typeof value==='string'&&value.trim())return value.replace(/\s+/g,' ').trim()
+  if(typeof value==='string'&&value.trim()&&!value.includes('@'))return value.replace(/\s+/g,' ').trim()
  }
  return 'Nama toko belum tersedia'
 }
