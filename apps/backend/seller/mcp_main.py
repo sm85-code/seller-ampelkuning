@@ -102,6 +102,12 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_shelf_list": (NATIVE_STATUS["easyboss_native_shelf_list"],"Daftar rak beserta slot dalam satu gudang terverifikasi."),
+    "easyboss_native_retail_goods": (NATIVE_STATUS["easyboss_native_retail_goods"],"Daftar SKU retail terdaftar atau kandidat belum terdaftar; 20 per halaman."),
+    "easyboss_native_add_shelf": (NATIVE_ACTIONS["easyboss_native_add_shelf"][1],"Tambah satu rak gudang terverifikasi, maksimal 100x100 slot; cell_type 1 baik, 2 rusak. Dry run dan konfirmasi identik wajib."),
+    "easyboss_native_rename_shelf": (NATIVE_ACTIONS["easyboss_native_rename_shelf"][1],"Ubah nama satu rak; tidak mengubah slot atau stok. Dry run dan konfirmasi."),
+    "easyboss_native_delete_shelf": (NATIVE_ACTIONS["easyboss_native_delete_shelf"][1],"Hapus satu rak tanpa stok atau slot terpakai; acknowledge_delete wajib. Dry run dan konfirmasi."),
+    "easyboss_native_set_retail_prices": (NATIVE_ACTIONS["easyboss_native_set_retail_prices"][1],"Tambah/ubah rentang harga retail satu SKU terverifikasi. registered=false untuk kandidat baru; max_quantity kosong hanya pada rentang terakhir. tiers kosong menghapus harga, wajib acknowledge_clear. Dry run dan konfirmasi."),
     **{f"easyboss_native_{key}":(REMAINING_ACCOUNT_ARGS[spec.arg_kind],spec.description+"; baca saja.") for key,spec in REMAINING_READS.items()},
     **{f"easyboss_native_{key}":(AccountShopCategoryPage if spec.shop_filter=="shopId" else AccountWarehouseGoods if spec.mode=="page" else Account,spec.description+"; baca saja.") for key,spec in PRODUCT_READS.items()},
     **{f"easyboss_native_{key}":(AccountWarehouseGoods if spec[2]=="page" else AccountCommissionSettings if spec[2]=="commission" else Account,spec[-1]+"; baca saja.") for key,spec in CONFIG_READS.items()},
