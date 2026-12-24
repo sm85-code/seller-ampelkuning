@@ -52,9 +52,9 @@ export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;
 export function OrderDetail({row}:{row:Row}){
  return <div className="order-detail"><OrderCard row={row} detail/>
  <DataSection title="Pembayaran & nilai transaksi" open><DataFields row={row} keys={['productAmount','discountAmount','payAmount','estimatedShippingFee','actualShippingCost','commissionFee','escrowAmount','refundAmount','currency','gmtPay','gmtSettlement']}/><DataFields row={Object.fromEntries(Object.entries(rowObject(row.amountDetail)).filter(([key,value])=>row[key]===undefined||row[key]===null||String(row[key])!==String(value)))} currency={row.currency}/></DataSection>
- <DataSection title="Rincian pendapatan dari EasyBoss"><p className="muted">Angka sumber EasyBoss, bukan perhitungan pendapatan bersih ERP.</p><DataFields row={rowObject(row.incomeDetail)} currency={row.currency}/></DataSection>
+ <DataSection title="Rincian pendapatan dari EasyBoss"><p className="muted">Rincian pencairan marketplace. Ongkos kirim ditampilkan sebagai nilai biaya.</p><DataFields row={rowObject(row.incomeDetail)} currency={row.currency}/></DataSection>
  <DataSection title="Pengiriman & logistik" open><DataFields row={row} keys={['logisticsNo','logisticsCompany','logisticsMethod','deliveryOption','gmtReadyToShip','gmtDelivery','gmtFinish','gmtPrintWaybill','sellerNote','cancelBy','cancelReason','gmtRefund']}/></DataSection>
- <DataSection title="Referensi & status sumber"><p className="muted">Informasi sumber untuk pencocokan dengan EasyBoss atau marketplace. Status operasional Seller mengikuti kondisi pengiriman terkini.</p><DataFields row={row} keys={['platformPackageId','appPackageNo','platformPackageNo','platformOrderStatus','platformPackageStatus','appPackageOperateStatus','logisticsChannel']}/></DataSection>
+ <DataSection title="Referensi & status sumber"><p className="muted">Informasi sumber untuk pencocokan dengan EasyBoss atau marketplace. Status operasional Seller mengikuti kondisi pengiriman terkini.</p><DataFields row={row} keys={['platformPackageId','appPackageNo','platformPackageNo','platformOrderStatus','platformPackageStatus','logisticsChannel']}/></DataSection>
  {row.recipient!=null&&<DataSection title="Informasi penerima"><DataFields row={rowObject(row.recipient)}/></DataSection>}
  </div>
 }

@@ -31,6 +31,9 @@ OPERATIONS = {
     "product_price": ("Ubah harga produk", "tulis"),
     "product_stock": ("Ubah stok produk", "tulis"),
     "product_price_stock": ("Ubah harga atau stok produk", "tulis"),
+    "easyboss_native_delete_supplier": ("Hapus pemasok", "tulis"),
+    "easyboss_native_shopee_shop_health": ("Lihat kesehatan toko Shopee", "baca"),
+    "easyboss_native_shopee_shop_health_sync_status": ("Status sinkronisasi kesehatan toko Shopee", "baca"),
     "easyboss_native_warehouse_transaction_detail": ("Detail transaksi gudang", "baca"),
     "easyboss_native_delete_transfer": ("Hapus transfer gudang", "tulis"),
     "easyboss_native_transfer_stock_out": ("Proses stok keluar transfer", "tulis"),
@@ -147,7 +150,7 @@ def labels(operation):
         return OPERATIONS[operation]
     if operation.startswith("dashboard_"):
         return ("Baca data dashboard", "baca")
-    return ("Aksi lain (" + operation + ")", "lainnya")
+    return ("Aksi lainnya", "lainnya")
 
 
 def category_expression():

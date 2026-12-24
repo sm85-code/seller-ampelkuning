@@ -7,6 +7,7 @@ import base64
 from hashlib import sha256
 from seller.shipping_contract import OPTIONS, SAVE, PROVIDERS, SHOPEE_NOT_READY, ShippingInputError, form_fields, shipping_plan, shopee_options, validate_arranged, issue_intent, verify_intent
 import json
+import logging
 import re
 import time
 from types import SimpleNamespace
@@ -25,6 +26,8 @@ from seller.policy import may_read_account, may_write_account
 from seller.service import allowed as service_allowed
 from seller.store_operations import require_tiktok_active
 from seller.order_lifecycle import raw_shopee_booked
+
+logger = logging.getLogger(__name__)
 
 ID_PATTERN = r"^[A-Za-z0-9_-]+$"
 ORDER_SEARCH = "/api/order/package/searchOrderPackageList"
@@ -98,16 +101,17 @@ def binding(key, order_id, package_id=None, tab="all", params=None):
 def xhr(broker, cookies, key, order_id, package_id=None, tab="all", params=None):
     path, data = binding(key, order_id, package_id, tab, params)
     data = form_fields(data)
-    stop = time.monotonic() + 25
+    stop = time.monotonic() + (40 if key == "label" else 25)
     try:
         with httpx.Client(cookies=broker._jar(cookies), transport=broker._transport,
-                          trust_env=False, follow_redirects=False, timeout=10) as client:
+                          trust_env=False, follow_redirects=False, timeout=20 if key == "label" else 10) as client:
             with client.stream("POST", ORIGIN + path, data=data, headers={
                 "Accept": "application/json", "X-Requested-With": "XMLHttpRequest",
                 "User-Agent": "Mozilla/5.0"}) as res:
                 if res.status_code in (401, 403):
                     raise SessionExpired("Sesi ditolak")
                 if res.status_code != 200 or "application/json" not in res.headers.get("content-type", "").lower():
+                    logger.warning("EasyBoss order read/action response key=%s HTTP=%s", key, res.status_code)
                     raise BrokerError("Respons EasyBoss tidak valid")
                 raw = bytearray()
                 for chunk in res.iter_bytes():
@@ -117,7 +121,8 @@ def xhr(broker, cookies, key, order_id, package_id=None, tab="all", params=None)
                 result = json.loads(raw)
     except BrokerError:
         raise
-    except Exception:
+    except Exception as exc:
+        logger.warning("EasyBoss order transport failure key=%s type=%s", key, type(exc).__name__)
         raise BrokerError("Permintaan EasyBoss gagal") from None
     if not isinstance(result, dict):
         raise BrokerError("EasyBoss menolak permintaan")

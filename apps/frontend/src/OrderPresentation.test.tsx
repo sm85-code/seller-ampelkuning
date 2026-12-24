@@ -15,5 +15,5 @@ it('renders operational delivery, hides empty variants and separates source iden
  fireEvent.click(screen.getByText('Referensi & status sumber'))
  expect(screen.getByText('80088')).toBeVisible()
  expect(screen.getByText('Pengiriman sudah diatur')).toBeVisible()
- expect(formatField('weight','0.72')).toBe('0,72 (satuan sumber belum tersedia)')
+ expect(formatField('weight','0.72')).toBe('0,72')
 })
