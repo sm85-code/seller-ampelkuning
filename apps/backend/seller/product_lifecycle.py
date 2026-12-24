@@ -11,7 +11,7 @@ from seller.store_operations import require_tiktok_active
 
 READ="easyboss_native_lifecycle_products"
 ACTION="product_lifecycle"
-COPY_ACTION="product_cross_platform_draft_copy"
+COPY_ACTION="cross_platform_draft_copy"
 COPY_READ="easyboss_native_product_copy_tasks"
 ROOT="/api/platform/"
 PATHS={"list":"updateItemStatusOnsaleBatch","delist":"updateItemStatusForsaleBatch","delete":"deleteItemBatch"}
