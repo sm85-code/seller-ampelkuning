@@ -126,7 +126,7 @@ def remaining_output(key,result,args,secrets):
     value=result.get(spec.group) if spec.group else result
     if spec.mode in ("goods_sales_summary","packaging_summary"):
         metrics=projection(value,spec.fields)
-        if set(metrics)!=set(spec.fields) or type(result.get("latestStatDate")) is not str or not result["latestStatDate"] or safe_value(result["latestStatDate"],secrets,40)!=result["latestStatDate"]:
+        if set(metrics)!=set(spec.fields) or type(result.get("latestStatDate")) is not str or safe_value(result["latestStatDate"],secrets,40)!=result["latestStatDate"]:
             raise BrokerError("Skema ringkasan statistik berubah")
         for k,v in metrics.items():
             if k in ("goodsSkuCount","packagingCount"):
@@ -135,7 +135,12 @@ def remaining_output(key,result,args,secrets):
                 metrics[k]=int(v)
             elif not (type(v) in (int,float) or (spec.mode=="packaging_summary" and v is None and value[k] is None)):
                 raise BrokerError("Skema nilai statistik berubah")
-        return {**base,"metrics":metrics,"latest_stat_date":result["latestStatDate"],"period":"native_day_minus_2"}
+        latest=result["latestStatDate"]
+        if latest in ("","--"):
+            if any(v not in (0,None) for v in metrics.values()):
+                raise BrokerError("Statistik berisi nilai tetapi tanggal pembaruan tidak tersedia")
+            latest=None
+        return {**base,"metrics":metrics,"latest_stat_date":latest,"period":"native_day_minus_2"}
     if spec.mode=="stock_movement_count":
         items=rows(result,spec.group)
         total=result.get("total")
