@@ -54,3 +54,5 @@ export function formatField(key:string,input:unknown,currency?:unknown){
  if(/^(price|salePrice|originalPrice|discountedPrice|currentPrice|orderAmount|productAmount|payAmount|escrowAmount|refundAmount|discountAmount|commissionFee|actualShippingCost|estimatedShippingFee|buyerPaidShippingFee|settlementAmount|totalAmount|buyerTotalAmount|sellerDiscount|platformDiscount|affiliateCommission|platformCommission|paymentFee|salesFee|flatFee|serviceFee|sellerTransactionFee|exchanged.*(?:Amount|Profit).*)$/i.test(key)&&(!currency||currency==='IDR'))return formatRupiah(input)
  return display(input)
 }
+
+export const planLabel=(name:string)=>name==='Order & Product Management'?'Pengelolaan Pesanan dan Produk':name
