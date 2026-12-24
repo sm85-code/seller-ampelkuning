@@ -1,4 +1,4 @@
-import {useState,type ReactNode} from 'react'
+import {useState,type ReactNode,type CSSProperties} from 'react'
 import type {Row} from '../api'
 import {display,formatField,formatRupiah,formatWib,sourceDate} from '../format'
 import {ProductPhoto} from './ProductPhoto'
@@ -6,11 +6,13 @@ import {DataFields,DataSection,rowArray,rowObject,shopName} from './CommerceDeta
 import {notify} from './Feedback'
 import {courierText} from './trackingText'
 
-export function OrderSummary({rows,counts,activeTab,onSelect}:{rows:Row[];counts?:Record<string,number|null>;activeTab?:string;onSelect?:(tab:string)=>void}){
+export function OrderSummary({rows,counts,activeTab,onSelect,tabs}:{rows:Row[];counts?:Record<string,number|null>;activeTab?:string;onSelect?:(tab:string)=>void;tabs?:Record<string,string>}){
  const count=(status:string)=>counts?counts[status]??'—':rows.filter(r=>r.order_status===status).length
  const amounts=rows.map(r=>r.currency&&r.currency!=='IDR'?NaN:typeof r.orderAmount==='number'||typeof r.orderAmount==='string'&&/^-?\d+(\.\d+)?$/.test(r.orderAmount)?Number(r.orderAmount):NaN)
  const known=amounts.filter(Number.isFinite)
- return <section className="order-summary" aria-label="Ringkasan pesanan"><div className="summary-heading"><strong>Ringkasan pesanan</strong><small>{counts?"Semua halaman · platform & toko":"Halaman ini · "+rows.length+" pesanan"}</small></div><div className="order-stats">{([{label:'Perlu diproses',n:count('to_process'),tone:'warn',tab:'waitProcess'},{label:'Menunggu kirim',n:count('to_ship'),tone:'info',tab:'waitShip'},{label:'Sedang dikirim',n:count('shipping'),tone:'success',tab:'waitReceiverConfirm'}]).map(({label,n,tone,tab})=>onSelect?<button type="button" key={tab} className={'order-stat order-stat-action '+tone} aria-label={'Filter pesanan: '+label} aria-pressed={activeTab===tab} onClick={()=>onSelect(tab)}><small>{label}</small><strong>{n}</strong></button>:<div key={tab} className={'order-stat '+tone}><small>{label}</small><strong>{n}</strong></div>)}</div><div className="summary-total"><span>Nilai pesanan halaman ini{known.length!==rows.length?' (data tersedia)':''}</span><strong>{known.length?formatRupiah(known.reduce((a,b)=>a+b,0)):'—'}</strong></div></section>
+ const shortcuts=[{label:'Perlu diproses',n:count('to_process'),tone:'warn',tab:'waitProcess'},{label:'Menunggu kirim',n:count('to_ship'),tone:'info',tab:'waitShip'},{label:'Sedang dikirim',n:count('shipping'),tone:'success',tab:'waitReceiverConfirm'}]
+ const statuses=tabs?['all','waitProcess','waitShip','waitReceiverConfirm',...Object.keys(tabs).filter(k=>!['all','waitProcess','waitShip','waitReceiverConfirm'].includes(k))]:[]
+ return <section className={'order-summary '+(tabs?'compact-order-summary':'')} aria-label="Ringkasan pesanan"><div className="summary-heading"><strong>Ringkasan pesanan</strong><small>{counts?"Semua halaman · platform & toko":"Halaman ini · "+rows.length+" pesanan"}</small></div>{tabs?<div className="primary-choice-strip order-status-strip" role="group" aria-label="Status pesanan">{statuses.map(id=>{const shortcut=shortcuts.find(x=>x.tab===id);return <button key={id} type="button" className={'chip '+(shortcut?.tone??'')} aria-pressed={activeTab===id} aria-label={'Filter pesanan: '+tabs[id]+(shortcut?' ('+shortcut.n+')':'')} title={tabs[id]} onClick={()=>onSelect?.(id)}>{shortcut?.label??tabs[id]}{shortcut&&<strong>{shortcut.n}</strong>}</button>})}</div>:<div className="order-stats">{shortcuts.map(({label,n,tone,tab})=>onSelect?<button type="button" key={tab} className={'order-stat order-stat-action '+tone} aria-label={'Filter pesanan: '+label} aria-pressed={activeTab===tab} onClick={()=>onSelect(tab)}><small>{label}</small><strong>{n}</strong></button>:<div key={tab} className={'order-stat '+tone}><small>{label}</small><strong>{n}</strong></div>)}</div>}<div className="summary-total"><span>Nilai pesanan halaman ini{known.length!==rows.length?' (data tersedia)':''}</span><strong>{known.length?formatRupiah(known.reduce((a,b)=>a+b,0)):'—'}</strong></div></section>
 }
 
 function deadline(value:unknown){
@@ -23,7 +25,7 @@ function CopyNumber({value,label}:{value:unknown;label:string}){
  const [copied,setCopied]=useState(false)
  const sn=String(value??'')
  async function copy(){try{await navigator.clipboard.writeText(sn);setCopied(true);notify(label+' disalin.')}catch{notify('Tidak dapat menyalin '+label.toLowerCase()+'.',true)}}
- return <div className="copy-number"><strong>{sn||'—'}</strong>{sn&&<button type="button" className="icon-button" aria-label={'Salin '+label.toLowerCase()+' '+sn} onClick={()=>void copy()}>{copied?'✓':<svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>}</button>}</div>
+ return <div className="copy-number" style={{'--identifier-chars':Math.max(1,sn.length)} as CSSProperties}><strong title={sn||undefined}>{sn||'—'}</strong>{sn&&<button type="button" className="icon-button" aria-label={'Salin '+label.toLowerCase()+' '+sn} onClick={()=>void copy()}>{copied?'✓':<svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>}</button>}</div>
 }
 export function Marketplace({platform}:{platform:unknown}){
  const p=String(platform??'unknown').toLowerCase()
@@ -40,12 +42,10 @@ export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;
  const urgency=['to_process','to_ship','packed','ready_to_ship','awaiting_collection','to_process_easyboss'].includes(state)?deadline(row.gmtLastDelivery):''
  return <article className={'order-card '+(detail?'order-card-detail':'')}>
  <header className={'order-identities '+(selection?'has-selection':'')}>
- {selection&&<div className="order-selection">{selection}</div>}
- <div className="order-number"><CopyNumber value={row.platformOrderSn} label="Nomor pesanan"/></div>
- <div className="order-marketplace"><Marketplace platform={row.platform}/></div>
- <small className="order-buyer">{display(row.buyerDisplay)}</small>
- <div className="order-tracking"><CopyNumber value={tracking} label="Nomor resi"/></div>
- <small className="order-courier">{courierText(row.logisticsCompany??row.shippingMethod)}</small>
+ <div className="order-number-row">{selection&&<div className="order-selection">{selection}</div>}<div className="order-number"><CopyNumber value={row.platformOrderSn} label="Nomor pesanan"/></div></div>
+ <div className="order-tracking">{detail&&<small className="identity-label">No. Resi</small>}<CopyNumber value={tracking} label="Nomor resi"/></div>
+ <div className="order-meta-row"><div className="order-marketplace"><Marketplace platform={row.platform}/></div><span aria-hidden="true">·</span><small className="order-buyer">{display(row.buyerDisplay)}</small></div>
+ <small className="order-courier" title={courierText(row.logisticsCompany??row.shippingMethod)}>{courierText(row.logisticsCompany??row.shippingMethod)}</small>
  </header>
  <Items row={row} detail={detail}/>
  <div className="order-status-line"><span className={'status-badge status-'+state}>{orderStatus(row)}</span>{!closed&&(row.gmtPrintWaybill?<small>Resi dicetak {formatWib(row.gmtPrintWaybill)}</small>:row.gmtPrintWaybill===null?<small>Resi belum tercatat dicetak</small>:null)}
