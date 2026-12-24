@@ -246,7 +246,7 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
         total=result.get("total")
         if type(total) is not int or total<0 or len(goods)!=min(a.page_size,max(0,total-(a.page-1)*a.page_size)):
             raise BrokerError("Pagination barang gudang tidak konsisten")
-        return {"goods":goods,"total":total,"goods_mode":"single",**page_info(total,a)}
+        return {"goods":goods,"total":total,"goods_mode":getattr(a,"goods_mode","single"),**page_info(total,a)}
     if key.startswith("draft_counts_"):
         counts=project(result.get("statusAndCntMap"),DRAFT_STATUSES,secrets)
         if set(counts)!=set(DRAFT_STATUSES):

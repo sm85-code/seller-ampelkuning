@@ -53,8 +53,10 @@ class AccountDraftList(DraftList,Account): pass
 class AccountDraftCounts(DraftCounts,Account): pass
 class AccountDetailedProductSales(DetailedProductSales,Account): pass
 class AccountWarehouseGoods(WarehouseGoods,Account): pass
-from seller.mcp_catalog import PurchaseOrdersPage
+from seller.mcp_catalog import PurchaseOrdersPage, WarehouseGoodsModes, WarehouseStocktakesPage
 class AccountPurchaseOrdersPage(PurchaseOrdersPage,Account): pass
+class AccountWarehouseGoodsModes(WarehouseGoodsModes,Account): pass
+class AccountWarehouseStocktakesPage(WarehouseStocktakesPage,Account): pass
 class AccountShopCategoryPage(ShopCategoryPage,Account): pass
 class AccountOtherMarketplacePage(OtherMarketplacePage,Account): pass
 class AccountShopGroups(ShopGroups,Account): pass
@@ -168,7 +170,7 @@ TOOLS = {
     "easyboss_native_edit_packaging": (NATIVE_ACTIONS["easyboss_native_edit_packaging"][1],"Edit satu bahan kemasan pada halaman terverifikasi, seluruh field wajib. Dry run dan konfirmasi identik."),
     "easyboss_native_set_packaging_stock": (NATIVE_ACTIONS["easyboss_native_set_packaging_stock"][1],"Tetapkan jumlah stok kemasan dengan mode fixed, bukan selisih. Dry run dan konfirmasi identik."),
     "easyboss_native_delete_packaging": (NATIVE_ACTIONS["easyboss_native_delete_packaging"][1],"Hapus satu kemasan; PERINGATAN: referensi kemasan pada produk ikut dihapus. Wajib acknowledge_product_reference_removal=true, dry run dan konfirmasi identik."),
-    **{f"easyboss_native_{key}":(AccountWarehouseGoods,WAREHOUSE_DESCRIPTIONS[key]+"; daftar native, 20 per halaman, baca saja. Proyeksi field UI resmi.") for key in WAREHOUSE_LISTS},
+    **{f"easyboss_native_{key}":(AccountWarehouseStocktakesPage if key=="warehouse_stocktakes" else AccountWarehouseGoods,WAREHOUSE_DESCRIPTIONS[key]+"; daftar native, 20 per halaman, baca saja. Proyeksi field UI resmi.") for key in WAREHOUSE_LISTS},
     **{f"easyboss_native_{key}":(Account,WAREHOUSE_DESCRIPTIONS[key]+"; baca saja.") for key in WAREHOUSE_COUNTS},
     "easyboss_native_collect_item_detail": (NATIVE_STATUS["easyboss_native_collect_item_detail"],"Detail editor Collect Box untuk item terverifikasi pada page/tab akun. Skema UI resmi; belum ada populated live item."),
     "easyboss_native_delete_collect_item": (NATIVE_ACTIONS["easyboss_native_delete_collect_item"][1],"Hapus satu item Collect Box (irreversible), bukan hapus produk marketplace. Dry run, konfirmasi satu kali dan target identik wajib."),
@@ -213,7 +215,7 @@ TOOLS = {
     "easyboss_native_list_warehouses":(Account,"Daftar gudang internal EasyBoss; tanpa alamat dan kontak. Baca saja."),
     "easyboss_native_list_warehouse_shelves":(Account,"Referensi rak native, bukan daftar slot. Baca saja."),
     "easyboss_native_list_warehouse_providers":(Account,"Direktori penyedia gudang pihak ketiga, bukan otorisasi. Tidak mengeluarkan kredensial."),
-    "easyboss_native_list_warehouse_goods":(AccountWarehouseGoods,"Daftar SKU barang gudang native mode single, 20 per halaman. Baca saja."),
+    "easyboss_native_list_warehouse_goods":(AccountWarehouseGoodsModes,"Daftar SKU gudang native, semua/tunggal/kombinasi/varian, 20 per halaman. Baca saja."),
     "easyboss_native_warehouse_goods_counts":(Account,"Jumlah barang gudang native per mode single/multi/bundle/all. Baca saja."),
     "easyboss_native_list_drafts":(AccountDraftList,"Daftar draf dan publikasi produk native Shopee/TikTok/Lazada, lima status, baca saja."),
     "easyboss_native_draft_counts":(AccountDraftCounts,"Jumlah draf/publikasi produk per status dan platform, baca saja."),

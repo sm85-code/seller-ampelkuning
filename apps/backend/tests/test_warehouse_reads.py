@@ -17,6 +17,7 @@ def test_warehouse_native_reads(mcp_env,monkeypatch):
     access=auth["access_token"]
     original=env.broker._transport
     seen=[]
+    state={"goods_mode":"single"}
     def handler(req):
         if req.url.path not in PATHS:
             return original.handle_request(req)
@@ -25,10 +26,10 @@ def test_warehouse_native_reads(mcp_env,monkeypatch):
         seen.append((account,key))
         assert req.method==CATALOG[key].method and req.url.host=="www.easyboss.com"
         if key.startswith("warehouse_goods"):
-            form=parse_qs(req.content.decode())
+            form=parse_qs(req.content.decode(),keep_blank_values=True)
             expected={"platformOuterSkuIdRp":["ss"],"goodsMode":["single"],"sortField":["gmtCreate"],"sortType":["desc"]}
             if key=="warehouse_goods_single":
-                assert form=={**expected,"page":["1"],"pageSize":["20"]}
+                assert form=={**expected,"goodsMode":[state["goods_mode"]],"page":["1"],"pageSize":["20"]}
                 data={"goodsSkuList":[{"goodsSkuId":9007199254740993,"goodsName":"Goods "+account,"stockNum":2,"private":"hidden"}],"total":1}
             else:
                 assert form==expected
@@ -57,8 +58,12 @@ def test_warehouse_native_reads(mcp_env,monkeypatch):
         data=call(env.client,access,"easyboss_native_warehouse_goods_counts",args)["structuredContent"]
         assert data["counts"]=={"single":1,"multi":0,"bundle":0,"all":1}
     assert len(seen)==10
-    assert call(env.client,access,"easyboss_native_list_warehouse_goods",{"account_id":"A","goods_mode":"bundle"})["isError"]
-    assert len(seen)==10
+    for mode,wire in (("all",""),("bundle","bundle"),("multi","multi")):
+        state["goods_mode"]=wire
+        data=call(env.client,access,"easyboss_native_list_warehouse_goods",{"account_id":"A","goods_mode":mode})["structuredContent"]
+        assert data["goods_mode"]==mode
+    assert call(env.client,access,"easyboss_native_list_warehouse_goods",{"account_id":"A","goods_mode":"unknown"})["isError"]
+    assert len(seen)==13
 
 def test_warehouse_shape_and_pagination():
     assert output("warehouse_shelf_lookup",{"warehouseShelfList":[]},Empty(),[])=={"shelves":[]}

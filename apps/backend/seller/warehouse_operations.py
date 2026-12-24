@@ -41,7 +41,7 @@ DESCRIPTIONS = {
     "warehouse_stock_in":"Daftar pengajuan stok masuk",
     "warehouse_stock_out":"Daftar pengajuan stok keluar",
     "warehouse_transfers":"Daftar transfer stok",
-    "warehouse_stocktakes":"Daftar stock opname menunggu",
+    "warehouse_stocktakes":"Daftar stock opname sesuai status",
     "warehouse_batches":"Daftar inventaris batch",
     "warehouse_packaging":"Daftar bahan kemasan",
     "warehouse_returns":"Daftar retur gudang",
