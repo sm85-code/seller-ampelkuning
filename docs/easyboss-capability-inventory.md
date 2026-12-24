@@ -82,7 +82,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 75 | WAREHOUSE | /warehouse/distribution/start_using | locked | get | enable | Account unavailable: distribution not enabled; confirmed 24 Dec 2026; activation not attempted |
 | 76 | WAREHOUSE | /warehouse/checklist | empty | list, detail, print | stock_in, import, bulk_update | Native inventory list, totals and safety warning; detail and actions held |
 | 77 | WAREHOUSE | /warehouse/batch_storage | empty | list, detail, export | — | Native list, change log and unlocked non-defective batch stock adjustment (UI capture; synthetic only); bin relocation/export held |
-| 78 | WAREHOUSE | /warehouse/outbound | empty | list, detail, export | stock_out, stock_in | Held; no verified runtime contract for this page |
+| 78 | WAREHOUSE | /warehouse/outbound | empty | list, detail, export | stock_out, stock_in | Partial; native transaction option groups; list filters, details, export and writes held pending exact capture |
 | 79 | WAREHOUSE | /warehouse/setting | verified | list, detail | create, update | Internal warehouse list; detail and mutations held |
 | 80 | WAREHOUSE | /warehouse/shelf_management/shelf_cellList | verified | list, detail, export, print_barcode | create, update, import | Native warehouse-scoped slot list/counts and shelf references; other detail, export and actions held |
 | 81 | WAREHOUSE | /warehouse/print_template/index | empty | list, detail, preview | create, update | Native goods barcode template list; preview, other types and actions held |
@@ -110,7 +110,7 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 103 | DATA | /stat/warehouse/warehouse_out_and_in | empty | list, export, records_export | — | Native H-2 record count for verified warehouse; populated row schema and exports held |
 | 104 | DATA | /stat/packaging | empty | list, export | — | Native H-2 packaging usage summary across verified stores; row detail and exports held |
 | 105 | DATA | /stat/platform/settlement | verified | list, detail, export | — | Settlement summary only; detailed list/export held |
-| 106 | DATA | /stat/order_work/statistics | verified | list | — | Held; no verified runtime contract for this page |
+| 106 | DATA | /stat/order_work/statistics | verified | list | — | Partial; native seven-day work statistics with verified warehouse/store/operator scope; export and column configuration held |
 | 107 | SYSTEM | /auth_shop/index | verified | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sync, sort | Store list and local sync only |
 | 108 | SYSTEM | /auth_detail/index | verified | summary | — | Native all marketplace store status; other details held |
 | 109 | SYSTEM | /stat/shop-health | verified | list, detail | — | Native Shopee shop health summary/list and sync state; other platforms/detail held |

@@ -107,6 +107,8 @@ TOOLS = {
     **{f"easyboss_native_{key}":(AccountWarehouseGoods if spec[2]=="page" else AccountCommissionSettings if spec[2]=="commission" else Account,spec[-1]+"; baca saja.") for key,spec in CONFIG_READS.items()},
     **{f"easyboss_native_{key}":(AccountPurchaseOrdersPage if key=="purchase_orders" else AccountWarehouseGoods,spec[-1]+"; 20 per halaman, baca saja.") for key,spec in EXTRA_LISTS.items()},
     **{f"easyboss_native_{key}":(Account,spec[-1]+"; baca saja.") for key,spec in EXTRA_READS.items()},
+    "easyboss_native_order_work_statistics": (NATIVE_STATUS["easyboss_native_order_work_statistics"],"Statistik kerja pesanan tujuh hari sebelumnya, gudang dan toko akun terverifikasi."),
+    "easyboss_native_outbound_business_options": (NATIVE_STATUS["easyboss_native_outbound_business_options"],"Grup jenis transaksi keluar-masuk barang; baca saja, tanpa perubahan stok."),
     "easyboss_native_warehouse_slots": (NATIVE_STATUS["easyboss_native_warehouse_slots"],"Daftar slot rak pada satu gudang akun terverifikasi."),
     "easyboss_native_warehouse_slot_counts": (NATIVE_STATUS["easyboss_native_warehouse_slot_counts"],"Jumlah slot per status pada satu gudang akun terverifikasi."),
     "easyboss_native_warehouse_transaction_detail": (NATIVE_STATUS["easyboss_native_warehouse_transaction_detail"],"Rincian barang/lokasi transfer atau pengajuan stok masuk/keluar dari daftar native."),
