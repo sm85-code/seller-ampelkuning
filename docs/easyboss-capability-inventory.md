@@ -106,9 +106,9 @@ UI status is observation, not verified wire contract. Proposed operations below 
 | 99 | DATA | /stat/item/sale | verified | list, export | — | Native seven-day product sales/distribution; export and additional filters held |
 | 100 | DATA | /stat/order/summary | error | list, export | — | Native seven-day order distribution from successful rate-list XHR; primary order-stat request failed and remains Held, export held |
 | 101 | DATA | /stat/order/shop | verified | list, export | — | Native seven-day store report; export and additional filters held |
-| 102 | DATA | /stat/warehouse/goods_sale | empty | list, export, records_export | — | Held; no verified runtime contract for this page |
-| 103 | DATA | /stat/warehouse/warehouse_out_and_in | empty | list, export, records_export | — | Held; no verified runtime contract for this page |
-| 104 | DATA | /stat/packaging | empty | list, export | — | Held; no verified runtime contract for this page |
+| 102 | DATA | /stat/warehouse/goods_sale | empty | list, export, records_export | — | Native H-2 sales summary for verified warehouse/all account stores; row detail and exports held |
+| 103 | DATA | /stat/warehouse/warehouse_out_and_in | empty | list, export, records_export | — | Native H-2 record count for verified warehouse; populated row schema and exports held |
+| 104 | DATA | /stat/packaging | empty | list, export | — | Native H-2 packaging usage summary across verified stores; row detail and exports held |
 | 105 | DATA | /stat/platform/settlement | verified | list, detail, export | — | Settlement summary only; detailed list/export held |
 | 106 | DATA | /stat/order_work/statistics | verified | list | — | Held; no verified runtime contract for this page |
 | 107 | SYSTEM | /auth_shop/index | verified | list, detail, groups_list | authorize, groups_update, bulk_set_groups, sync, sort | Store list and local sync only |

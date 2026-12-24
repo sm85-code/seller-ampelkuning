@@ -12,11 +12,17 @@ from test_foundation import db
 
 def arguments(key,account="A",page=1):
     kind=REMAINING_READS[key].arg_kind
+    if kind=="warehouse_report":
+        return {"warehouse_id":"W"+account}
     return {"page":page,"shop_id":account} if kind=="shop_page" else {"platform":"daraz","page":page} if kind=="other_page" else {"platform":"shopee"} if kind=="groups" else {"platform":"manual"} if kind=="offline" else {"page":page} if kind=="page" else {}
 
 def fixture(key,account="A",page=1,platform=None):
     spec=REMAINING_READS[key]
     mode=spec.mode
+    if mode in ("goods_sales_summary","packaging_summary"):
+        return {spec.group:{k:"0" if k in ("goodsSkuCount","packagingCount") else None if mode=="packaging_summary" else 0 for k in spec.fields},"latestStatDate":"2026-12-22"}
+    if mode=="stock_movement_count":
+        return {spec.group:[],"total":0,"latestStatDate":False}
     if mode=="count_page":
         return {spec.group:[{}],("appResourceOrderTotal" if key=="resource_purchase_count" else "total"):1}
     if mode=="list_count":
@@ -65,6 +71,9 @@ def test_native_remaining_reads(mcp_env,monkeypatch):
             if state["shops"]!="normal":
                 return httpx.Response(200,json={"result":"success","shopList":[{}] if state["shops"]=="missing" else [],"total":1 if state["shops"]!="empty" else 0})
             return original.handle_request(req)
+        if req.url.path=="/api/warehouse/setting/getWarehouseList":
+            assert req.method=="GET" and not req.content
+            return httpx.Response(200,json={"result":"success","warehouseList":[{"warehouseId":"W"+account}]})
         candidates=[(k,s) for k,s in REMAINING_READS.items() if s.path==req.url.path]
         if not candidates:
             return original.handle_request(req)
@@ -77,7 +86,11 @@ def test_native_remaining_reads(mcp_env,monkeypatch):
             provided["platform"]=params["platform"][0]
         args=REMAINING_ARGS[spec.arg_kind].model_validate(provided)
         expected=remaining_payload(key,args,[account]) or {}
-        assert params=={k:[str(v)] for k,v in form_fields(expected).items()}
+        if key=="packaging_usage_summary":
+            expected_params={k:[str(v) for v in val] if isinstance(val,list) else [str(val)] for k,val in expected.items()}
+        else:
+            expected_params={k:[str(v)] for k,v in form_fields(expected).items()}
+        assert params==expected_params
         data=fixture(key,account,page,provided.get("platform"))
         if state["wrong_shop"]:
             data[spec.group][0]["shopId"]="FOREIGN"
@@ -96,6 +109,10 @@ def test_native_remaining_reads(mcp_env,monkeypatch):
                 second=call(env.client,access,"easyboss_native_"+key,{**args,"page":2})["structuredContent"]
                 assert second["rows"]==[] and second["complete"]
     assert set(seen)=={(a,k) for a in ("A","B") for k in REMAINING_READS}
+    before=len(seen)
+    for key in ("warehouse_goods_sales_summary","warehouse_stock_movement_count"):
+        assert call(env.client,access,"easyboss_native_"+key,{"account_id":"A","warehouse_id":"WB"})["isError"]
+    assert len(seen)==before
     name="easyboss_native_tiktok_sku_mapping"
     args={"account_id":"A","shop_id":"A"}
     n=len(seen)
@@ -146,7 +163,7 @@ def test_remaining_shapes(key):
     assert value["operation"]==key and "hidden" not in str(value)
     with pytest.raises(BrokerError):
         output(key,{},args,[])
-    if spec.scope:
+    if spec.scope and spec.scope!="warehouse":
         with pytest.raises(Denied):
             remaining_payload(key,args,[])
     if spec.scope=="tiktok_one":
@@ -155,7 +172,25 @@ def test_remaining_shapes(key):
     if spec.mode in ("page","list","addresses"):
         with pytest.raises(BrokerError):
             output(key,{spec.group:[{}],"total":1},args,[])
-    if spec.mode in ("count_page","list_count"):
+    if spec.mode in ("goods_sales_summary","packaging_summary"):
+        from copy import deepcopy
+        assert value["metrics"][spec.fields[0]]==0
+        for bad in (False,"-1","1.2",None):
+            malformed=deepcopy(data);malformed[spec.group][spec.fields[0]]=bad
+            with pytest.raises(BrokerError):
+                output(key,malformed,args,[])
+        malformed=deepcopy(data);malformed[spec.group][spec.fields[-1]]=True
+        with pytest.raises(BrokerError):
+            output(key,malformed,args,[])
+        with pytest.raises(BrokerError):
+            output(key,{**data,"latestStatDate":False},args,[])
+    elif spec.mode=="stock_movement_count":
+        assert value["total"]==0 and not value["details_available"]
+        assert output(key,{spec.group:[{}],"total":1,"latestStatDate":"2026-12-22"},args,[])["total"]==1
+        for bad in ({**data,"total":False},{**data,"total":1},{**data,spec.group:[1],"total":1},{**data,"latestStatDate":True}):
+            with pytest.raises(BrokerError):
+                output(key,bad,args,[])
+    elif spec.mode in ("count_page","list_count"):
         assert not value["details_available"]
         with pytest.raises(BrokerError):
             output(key,{spec.group:[{}]*21},args,[])
