@@ -85,7 +85,7 @@ def test_guard_and_worker(rules,monkeypatch):
     assert c.post(PATH,json=dict(BASE,enabled=True,confirm=True)).status_code==200
     with Session(env.db) as d:
         rule=d.get(AutoOrderRule,("A","A"));gen=rule.generation
-        target=actions.ArrangeOrder(**BASE,order_id="ORDER-A") if False else actions.ArrangeOrder(account_id="A",store_id="A",order_id="ORDER-A")
+        target=actions.ArrangeOrder(account_id="A",store_id="A",order_id="ORDER-A")
         with pytest.raises(Denied):ao.guard(d,target,"admin","wrong",candidate(),{})
         with pytest.raises(Denied):ao.guard(d,target,"admin",gen,candidate(isSplit=1),{})
         ao.guard(d,target,"admin",gen,candidate(),{})
@@ -109,6 +109,7 @@ def test_guard_and_worker(rules,monkeypatch):
         assert d.get(AutoOrderRule,("A","A")).last_result["processed"]==1
         assert d.get(OrderWriteIntent,("A","A","ORDER-A"))
         assert sum("arrangeOpOrderPackages" in p for _,_,p,_ in env.seen)==1
+        assert sum("saveOpOrderPackagesDeliveryOption" in p for _,_,p,_ in env.seen)==1
         due();assert ao.run_one(d,env.broker)
         assert sum("arrangeOpOrderPackages" in p for _,_,p,_ in env.seen)==1
         state["orders"]["orders"]=[candidate(platformOrderSn="NEXT")]
