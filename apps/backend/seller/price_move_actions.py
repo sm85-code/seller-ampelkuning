@@ -20,6 +20,7 @@ MOVE_ROOT="/api/warehouse/goods_move/"
 MAX_FILE_BYTES=256*1024
 MAX_BASE64=((MAX_FILE_BYTES+2)//3)*4
 IMPORT_TOOL="easyboss_native_move_goods_import"
+PO_IMPORT_TOOL="easyboss_native_import_purchase_orders"
 READS={"easyboss_native_price_warning_calculate","easyboss_native_move_goods_options"}
 ACTIONS={"price_warning_init","price_warning_save","move_goods_import"}
 SOURCE_MODES={
@@ -80,7 +81,7 @@ def status(broker,cookies,name,args):
     return {"calculation":value,"currency":args.settings.currency,
         "missing_fields":[k for k in ("profit","profitPercent","suggestedMinPrice") if value.get(k) is None]}
 
-def workbook(args):
+def workbook(args, max_rows=None):
     try:
         data=base64.b64decode(args.file_base64,validate=True)
         if not data or len(data)>MAX_FILE_BYTES:
@@ -113,7 +114,7 @@ def workbook(args):
                     raise ValueError()
                 counts.append(max(0,len(root.findall(".//"+NS+"row"))-1))
             total=sum(counts)
-            if total<1 or total>(1000 if args.source=="qy" and args.operation=="goods" else 3000):
+            if total<1 or total>(max_rows if max_rows is not None else (1000 if args.source=="qy" and args.operation=="goods" else 3000)):
                 raise ValueError()
     except (ValueError,TypeError,RuntimeError,NotImplementedError,BadZipFile,ET.ParseError,binascii.Error):
         raise Denied("Berkas XLSX tidak valid, berisi rumus/tautan eksternal, atau melampaui batas") from None
@@ -157,3 +158,22 @@ def dispatch(broker,cookies,action,args,path,fields):
     if not isinstance(message,dict) or not isinstance(message.get("reasonList"),list) or message["reasonList"]:
         raise BrokerError("Hasil impor belum tuntas atau berisi kegagalan; periksa gudang sebelum mencoba lagi")
     return result,meta
+
+def purchase_import_plan(broker,cookies,args):
+    from seller.mcp_read import xhr
+    from seller.retail_shelf_actions import one
+    if not args.acknowledge_purchase_import:
+        raise Denied("Impor dapat membuat PO nyata; persetujuan wajib")
+    warehouse=one(xhr(broker,cookies,"warehouse_list",{})["warehouses"],"warehouseId",args.warehouse_id)
+    data,meta=workbook(args,max_rows=1000)
+    return "/api/warehouse/goods_purchase/importGoodsPurchaseOrder",{"warehouseId":args.warehouse_id},{
+        **meta,"warehouse":warehouse,"preview":"local structural validation only; no upstream import","purchase_order_import":True}
+
+def purchase_import_dispatch(broker,cookies,args,path,fields):
+    data,meta=workbook(args,max_rows=1000)
+    response=checked(request_json(broker,cookies,"POST",path,fields,files={
+        "importFile":("purchase-orders.xlsx",data,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}))
+    result=response.get("message",response)
+    if not isinstance(result,dict) or result.get("reasonList")!=[] or result.get("failCnt")!=0 or type(result.get("successCnt")) is not int or result["successCnt"]<=0:
+        raise BrokerError("Hasil impor PO belum terverifikasi atau sebagian gagal; periksa daftar sebelum mengulang")
+    return response,{**meta,"reported_success_count":result["successCnt"],"reported_failure_count":0}

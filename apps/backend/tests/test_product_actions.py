@@ -531,7 +531,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_create_supplier","easyboss_native_rename_supplier","easyboss_native_delete_supplier",
         "easyboss_native_promotion_extension_settings","easyboss_native_update_promotion_extension","easyboss_native_price_warning_calculate","easyboss_native_price_warning_initialize","easyboss_native_price_warning_update","easyboss_native_move_goods_options","easyboss_native_move_goods_import",
         "easyboss_native_calculate_shopee_price_template","easyboss_native_create_shopee_price_template","easyboss_native_update_shopee_price_template",
-        "easyboss_native_copy_shopee_draft","easyboss_native_copy_product_cross_platform","easyboss_native_product_copy_tasks",
+        "easyboss_native_import_purchase_orders","easyboss_native_copy_shopee_draft","easyboss_native_copy_product_cross_platform","easyboss_native_product_copy_tasks",
         "easyboss_native_create_purchase_draft_multi","easyboss_native_receive_purchase_order_multi","easyboss_native_edit_purchase_draft","easyboss_native_purchase_order_detail",
         "easyboss_native_tiktok_promotion_detail","easyboss_native_tiktok_promotion_items","easyboss_native_stop_tiktok_promotion","easyboss_native_set_shopee_shop_boost",
         "easyboss_native_create_purchase_draft","easyboss_native_review_purchase_order","easyboss_native_receive_purchase_order","easyboss_native_change_auto_pack_rule","easyboss_native_delete_price_template","easyboss_native_toggle_shopee_boost",
