@@ -54,7 +54,7 @@ REMAINING_READS={
     "scan_inspection_configured":spec("GET","/api/order/scan_shipment/getScanCheckSetting","scanCheckSetting","configured","","Status konfigurasi scan inspeksi; tidak melakukan inspeksi","orders"),
     "scan_shipment_configured":spec("GET","/api/order/scan_shipment/getScanSetting","scanSetting","configured","","Status konfigurasi scan pengiriman; tidak mengirim pesanan","orders"),
     "cancel_request_counts":spec("POST","/api/order/cancel_order/getCancelOrderCancelStatusAndCountMap","cancelStatusAndCountMap","counts","in_cancel cancelled","Jumlah permintaan pembatalan; baca saja","orders",(("platform",""),)),
-    "cancel_requests":spec("POST","/api/order/cancel_order/searchOrderPackageList","packageList","page","opOrderPackageId shopId appPackageNo platformPackageId platformPackageNo appPackageOperateStatus appPackageStatusText","Daftar permintaan pembatalan pending; tanpa aksi approve/reject","orders",CANCEL_PARAMS,"page",arg_kind="page"),
+    "cancel_requests":spec("POST","/api/order/cancel_order/searchOrderPackageList","packageList","page","opOrderPackageId shopId appPackageNo platformPackageId platformPackageNo appPackageOperateStatus appPackageStatusText","Daftar permintaan pembatalan pending atau riwayat dibatalkan; tanpa aksi approve/reject","orders",CANCEL_PARAMS,"page",arg_kind="page"),
     "offline_order_shops":spec("POST",AUTH+"/shop/getOfflineOrderShopList","shopList","list",SHOP,"Pilihan toko manual/retail; tanpa membuat pesanan","orders",arg_kind="offline"),
     "manual_order_currencies":spec("POST","/api/order/offline_order/getManualOrderCurrencyList","currencyList","strings","","Pilihan mata uang pesanan manual","orders"),
     "shopee_returns":spec("POST",RET+"/searchOrderReturnList","returnList","page",RETURN,"Retur Shopee pada tab refunding, tanpa informasi pribadi pembeli","orders",RETURN_PARAMS,"page",arg_kind="page"),
@@ -78,6 +78,8 @@ EMPTY_LIVE={"warehouse_stock_movement_count","other_marketplace_stores","cancel_
 def remaining_payload(key,args,shop_ids=()):
     spec=REMAINING_READS[key]
     data=dict(spec.params)
+    if key=="cancel_requests":
+        data["cancelStatus"]=getattr(args,"cancel_status","in_cancel")
     if spec.page_key:
         data.update({spec.page_key:args.page,"pageSize":20})
     if spec.arg_kind in ("other_page","groups","offline"):

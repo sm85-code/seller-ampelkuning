@@ -106,6 +106,13 @@ def product_payload(key,args,shop_ids=()):
     data=dict(spec.params)
     if spec.mode=="page":
         data.update(pageNo=args.page,pageSize=20)
+    status=getattr(args,"status","all")
+    if key=="vouchers_shopee":
+        data["voucherActiveStatus"]={"all":"","upcoming":"uncoming","ongoing":"ongoing","expired":"expired"}[status]
+    elif key=="discounts_tiktok":
+        data["status"]={"all":"","upcoming":"1","ongoing":"2","expired":"3","terminated":"4"}[status]
+    elif key=="vouchers_tiktok":
+        data["status"]={"all":"","upcoming":"NOT_START","ongoing":"ONGOING","expired":"EXPIRED","terminated":"DEACTIVATED"}[status]
     if spec.shop_filter:
         if not shop_ids:
             raise Denied("Daftar toko terverifikasi kosong")

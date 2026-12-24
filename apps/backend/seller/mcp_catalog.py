@@ -54,6 +54,20 @@ class WarehouseStocktakesPage(WarehouseGoods):
 class PurchaseOrdersPage(WarehouseGoods):
     tab: Literal["all","inDraft","waitAudit","hasSend","finish","cancelAndReturn"] = "all"
 
+class CancellationPage(WarehouseGoods):
+    cancel_status: Literal["in_cancel","cancelled"] = "in_cancel"
+
+class ShopeeVoucherPage(WarehouseGoods):
+    status: Literal["all","upcoming","ongoing","expired"] = "all"
+
+class TikTokDiscountPage(WarehouseGoods):
+    status: Literal["all","upcoming","ongoing","expired","terminated"] = "all"
+
+class TikTokVoucherPage(WarehouseGoods):
+    status: Literal["all","upcoming","ongoing","expired","terminated"] = "all"
+
+PRODUCT_PAGE_ARGS={"vouchers_shopee":ShopeeVoucherPage,"discounts_tiktok":TikTokDiscountPage,"vouchers_tiktok":TikTokVoucherPage}
+
 class ShopCategoryPage(WarehouseGoods):
     shop_id: str = Field(min_length=1,max_length=100)
 
@@ -144,8 +158,8 @@ class Binding:
     description: str
 
 CATALOG = {
-    **{key:Binding(spec.method,spec.path,REMAINING_ARGS[spec.arg_kind],spec.domain,spec.description) for key,spec in REMAINING_READS.items()},
-    **{key:Binding(spec.method,spec.path,ShopCategoryPage if spec.shop_filter=="shopId" else WarehouseGoods if spec.mode=="page" else Empty,"products",spec.description) for key,spec in PRODUCT_READS.items()},
+    **{key:Binding(spec.method,spec.path,CancellationPage if key=="cancel_requests" else REMAINING_ARGS[spec.arg_kind],spec.domain,spec.description) for key,spec in REMAINING_READS.items()},
+    **{key:Binding(spec.method,spec.path,PRODUCT_PAGE_ARGS.get(key,ShopCategoryPage if spec.shop_filter=="shopId" else WarehouseGoods if spec.mode=="page" else Empty),"products",spec.description) for key,spec in PRODUCT_READS.items()},
     **{key:Binding("GET",spec[0],WarehouseGoods if spec[2]=="page" else CommissionSettings if spec[2]=="commission" else Empty,"orders" if key.startswith("order_") else "system",spec[-1]) for key,spec in CONFIG_READS.items()},
     **{key:Binding(spec[0],EXTRA_ROOT+spec[1],PurchaseOrdersPage if key=="purchase_orders" else WarehouseGoods,"purchase" if key.startswith("purchase_") else "warehouse",spec[-1]) for key,spec in EXTRA_LISTS.items()},
     **{key:Binding(spec[0],EXTRA_ROOT+spec[1],Empty,"purchase" if key.startswith("purchase_") else "warehouse",spec[-1]) for key,spec in EXTRA_READS.items()},
