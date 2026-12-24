@@ -13,7 +13,7 @@ def test_retail_shelf_contracts(mcp_env,monkeypatch):
     _,auth=login(env.client)
     access=auth["access_token"]
     original=env.broker._transport
-    shelf={"warehouseId":"W","warehouseShelfId":"S","shelfName":"Old","shelfPrefix":"OLD","cells":[{"warehouseShelfCellId":"C","warehouseShelfCellCode":"OLD01-01","stockNum":0,"useStatus":"normal"}]}
+    shelf={"warehouseId":"W","warehouseShelfId":"S","shelfName":"Old","shelfPrefix":"OLD","shelfRows":1,"shelfColumns":1,"shelfConnector":"-","cellType":"1","cells":[{"warehouseShelfCellId":"C","warehouseShelfCellCode":"OLD01-01","stockNum":0,"useStatus":"normal"}]}
     goods={"goodsSkuId":"G","goodsSkuOuterId":"SKU","goodsName":"Synthetic","quantitySectionPriceList":[{"min":1,"max":"","price":100}]}
     state={"shelves":[shelf],"goods":[goods],"total":1,"result":"success"}
     writes=[]
@@ -77,5 +77,21 @@ def test_retail_shelf_contracts(mcp_env,monkeypatch):
         assert run(name,confirmed)["structuredContent"]["dispatch_status"]=="accepted"
         assert run(name,confirmed)["isError"]
     assert len(writes)==5
+    expand={**target,"rows":2,"columns":1}
+    assert run("expand_shelf",{**expand,"rows":1})["isError"]
+    for key,bad in (("shelfRows",None),("shelfPrefix",""),("shelfConnector","?"),("cellType","other")):
+        old=shelf[key];shelf[key]=bad
+        assert run("expand_shelf",expand)["isError"]
+        shelf[key]=old
+    cell=shelf["cells"][0];cell["stockNum"]=1
+    assert run("expand_shelf",expand)["isError"]
+    cell["stockNum"]=0
+    state["shelves"].append({**shelf,"warehouseShelfId":"S2","cells":[{**cell,"warehouseShelfCellCode":"OLD02-01"}]})
+    assert run("expand_shelf",expand)["isError"]
+    state["shelves"].pop()
+    preview=run("expand_shelf",expand)["structuredContent"]
+    assert preview["target"]["additional_cells"]==1 and not preview["upstream_dispatched"]
+    assert run("expand_shelf",{**expand,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]})["structuredContent"]["dispatch_status"]=="accepted"
+    assert writes[-1][1]["warehouseShelfId"]==["S"] and writes[-1][1]["shelfRows"]==["2"]
     assert writes[0][1]["cellType"]==["1"] and writes[0][1]["warehouseShelfId"]==[""]
     assert writes[3][1]["goodsSkuQuantitySectionPriceList[0][quantitySectionPriceList][1][min]"]==["5"]

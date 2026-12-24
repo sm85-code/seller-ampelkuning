@@ -153,6 +153,16 @@ class NativeShelfCreate(NativeWarehouseSlotAccount,NativeConfirmation):
 class NativeShelfTarget(NativeWarehouseSlotAccount,NativeConfirmation):
     record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
 
+class NativeSupplierCreate(NativeConfirmation):
+    name: str = Field(min_length=1,max_length=100,pattern=r"^\S(?:.*\S)?$")
+
+class NativeSupplierRename(NativeWarehouseAction):
+    name: str = Field(min_length=1,max_length=100,pattern=r"^\S(?:.*\S)?$")
+
+class NativeShelfExpand(NativeShelfTarget):
+    rows: int = Field(ge=1,le=100)
+    columns: int = Field(ge=1,le=100)
+
 class NativeShelfRename(NativeShelfTarget):
     name: str = Field(min_length=1,max_length=100,pattern=r"^\S(?:.*\S)?$")
 
@@ -208,9 +218,12 @@ ACTIONS = {
     "easyboss_native_price_warning_update": ("price_warning_save",NativePriceSave),
     price_move.IMPORT_TOOL: ("move_goods_import",NativeMoveImport),
     "easyboss_native_add_shelf": ("shelf_add",NativeShelfCreate),
+    "easyboss_native_expand_shelf": ("shelf_expand",NativeShelfExpand),
     "easyboss_native_rename_shelf": ("shelf_rename",NativeShelfRename),
     "easyboss_native_delete_shelf": ("shelf_delete",NativeShelfDelete),
     "easyboss_native_set_retail_prices": ("retail_prices",NativeRetailPrices),
+    "easyboss_native_create_supplier": ("supplier_create",NativeSupplierCreate),
+    "easyboss_native_rename_supplier": ("supplier_rename",NativeSupplierRename),
     "easyboss_native_delete_supplier": ("supplier_delete",NativeWarehouseAction),
     "easyboss_native_delete_transfer": ("transfer_delete",NativeWarehouseAction),
     "easyboss_native_transfer_stock_out": ("transfer_out",NativeWarehouseAction),
@@ -368,8 +381,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=price_move.plan(action,args)
         elif action in retail_shelf.ACTIONS:
             path,fields,target=retail_shelf.plan(broker,cookies,action,args)
-        elif action=="supplier_delete":
-            path,fields,target=suppliers.plan(broker,cookies,args)
+        elif action in suppliers.ACTIONS:
+            path,fields,target=suppliers.prepare(broker,cookies,action,args)
         else:
             path,fields=plan(broker,cookies,action,args)
         parameters=args.model_dump(exclude={"dry_run","confirm","intent_token","file_base64"})
@@ -385,7 +398,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"promotion_extension_setting" if action==promotion.ACTION else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action=="supplier_delete" else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"promotion_extension_setting" if action==promotion.ACTION else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
