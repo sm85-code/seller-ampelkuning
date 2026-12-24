@@ -248,13 +248,9 @@ class NativeLifecycleAction(NativeLifecycleList,NativeConfirmation):
     operation: Literal["list","delist","delete"]
     acknowledge_delete: bool = False
 
-class NativePurchaseDraft(NativeWarehouseSlotAccount,NativeConfirmation):
+class NativePurchaseDraftBase(NativeWarehouseSlotAccount,NativeConfirmation):
     supplier_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
     supplier_page: int = Field(1,ge=1,le=1000)
-    goods_sku_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
-    sku_page: int = Field(1,ge=1,le=1000)
-    quantity: int = Field(ge=1,le=100000)
-    unit_price: int = Field(ge=1,le=1000000000)
     shipping_fee: int = Field(0,ge=0,le=1000000000)
     other_fee: int = Field(0,ge=0,le=1000000000)
     currency: Literal["IDR"] = "IDR"
@@ -263,17 +259,39 @@ class NativePurchaseDraft(NativeWarehouseSlotAccount,NativeConfirmation):
     note: str = Field("",max_length=200)
     acknowledge_draft: bool = False
 
+class PurchaseDraftLine(Args):
+    goods_sku_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    sku_page: int = Field(1,ge=1,le=1000)
+    quantity: int = Field(ge=1,le=100000)
+    unit_price: int = Field(ge=1,le=1000000000)
+
+class NativePurchaseDraft(NativePurchaseDraftBase,PurchaseDraftLine):
+    pass
+
+class NativePurchaseDraftMulti(NativePurchaseDraftBase):
+    lines: list[PurchaseDraftLine] = Field(min_length=2,max_length=10)
+    intent_token: str | None = Field(None,max_length=16384)
+
 class NativePurchaseReview(NativeWarehouseAction):
     operation: Literal["submit","approve"]
     acknowledge_purchase: bool = False
 
-class NativePurchaseReceive(NativeWarehouseSlotAccount,NativeConfirmation):
+class NativePurchaseReceiveBase(NativeWarehouseSlotAccount,NativeConfirmation):
     record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
     order_number: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    acknowledge_stock_receipt: bool = False
+
+class PurchaseReceiptLine(Args):
     goods_sku_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
     slot_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
     quantity: int = Field(ge=1,le=100000)
-    acknowledge_stock_receipt: bool = False
+
+class NativePurchaseReceive(NativePurchaseReceiveBase,PurchaseReceiptLine):
+    pass
+
+class NativePurchaseReceiveMulti(NativePurchaseReceiveBase):
+    lines: list[PurchaseReceiptLine] = Field(min_length=2,max_length=10)
+    intent_token: str | None = Field(None,max_length=16384)
 
 class NativePackRule(NativeWarehouseAction):
     operation: Literal["disable","delete"]
@@ -321,6 +339,8 @@ ACTIONS = {
     "easyboss_native_create_shopee_price_template": ("price_template_create",NativeShopeeTemplateCreate),
     "easyboss_native_update_shopee_price_template": ("price_template_update",NativeShopeeTemplateUpdate),
     "easyboss_native_copy_shopee_draft": ("draft_copy",NativeDraftCopy),
+    "easyboss_native_create_purchase_draft_multi": ("po_create_draft",NativePurchaseDraftMulti),
+    "easyboss_native_receive_purchase_order_multi": ("po_receive",NativePurchaseReceiveMulti),
     "easyboss_native_create_purchase_draft": ("po_create_draft",NativePurchaseDraft),
     "easyboss_native_review_purchase_order": ("po_review",NativePurchaseReview),
     "easyboss_native_receive_purchase_order": ("po_receive",NativePurchaseReceive),

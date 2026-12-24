@@ -25,6 +25,14 @@ def test_template_contract(monkeypatch):
     monkeypatch.setattr(template,"request_json",req)
     monkeypatch.setattr(template,"xhr",lambda *a:{"rows":[{"priceTemplateId":"T"}]})
     assert template.calculate(None,[],args)["calculation"]["profit"]==20000
+    del shops["shopList"][0]["currency"]
+    assert template.calculate(None,[],args)["calculation"]["profit"]==20000
+    shops["shopList"][0]["currency"]="USD"
+    with pytest.raises(Denied):template.calculate(None,[],args)
+    del shops["shopList"][0]["currency"]
+    shops["shopList"][0]["isSip"]="1"
+    with pytest.raises(Denied):template.calculate(None,[],args)
+    del shops["shopList"][0]["isSip"]
     assert template.plan(None,[],"price_template_create",args)[1]["priceTemplateId"]==""
     assert template.plan(None,[],"price_template_update",args)[1]["priceTemplateId"]=="T"
     assert template.fields(args.settings.model_copy(update={"shipping_cost":10000}))["logisticsComputeType"]=="fixed"

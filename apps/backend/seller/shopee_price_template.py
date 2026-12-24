@@ -36,7 +36,7 @@ def verify_site(broker,cookies):
         raise Denied("Mata uang akun bukan IDR")
     shops=checked(request_json(broker,cookies,"POST","/api/auth/shop/getShopList",{"platform":"shopee","pageNo":1,"pageSize":1000}))
     data=rows(shops,"shopList")
-    if shops.get("total")!=len(data) or not any(r.get("platform")=="shopee" and r.get("site")=="ID" and r.get("currency")=="IDR" and r.get("status")=="normal" and r.get("authStatus")=="valid" and r.get("platformStatus")=="normal" and r.get("isCb")=="0" and r.get("isCnsc")=="0" for r in data):
+    if type(shops.get("total")) is not int or shops["total"]!=len(data) or not any(r.get("platform")=="shopee" and r.get("site")=="ID" and r.get("currency") in (None,"IDR") and r.get("status")=="normal" and r.get("authStatus")=="valid" and r.get("platformStatus")=="normal" and r.get("isCb")=="0" and r.get("isCnsc")=="0" and r.get("isSip") in (None,"0") for r in data):
         raise Denied("Site Shopee Indonesia domestik aktif belum terverifikasi")
 
 
