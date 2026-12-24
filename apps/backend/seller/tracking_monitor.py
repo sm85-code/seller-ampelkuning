@@ -49,7 +49,7 @@ def snapshot_view(db, account_id, scope, platform, status, store, courier, keywo
     rows=[{**row,"tracking_status_label":STATUSES.get(row.get("logisticsStatus"),"Status asli belum dipetakan")}
           for _,row in by_id.values()]
     # Store names are from the same already scoped tracking rows, not account-wide metadata.
-    stores={r["shopId"]:r.get("shopName") or r["shopId"] for r in rows}
+    stores={r["shopId"]:" ".join(str(r.get("platformShopName") or r.get("shopName") or r["shopId"]).split()) for r in rows}
     couriers=sorted({str(r["logisticsCompany"]) for r in rows if r.get("logisticsCompany")})
     q=keyword.strip().casefold()
     rows=[r for r in rows if (not platform or r.get("platform")==platform)

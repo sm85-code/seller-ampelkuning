@@ -7,7 +7,12 @@ import {ProductPhoto,imageSource} from './ProductPhoto'
 export function rowObject(v:unknown):Row{return v&&typeof v==='object'&&!Array.isArray(v)?v as Row:{}}
 export function rowArray(v:unknown):Row[]{return Array.isArray(v)?v.filter(x=>x&&typeof x==='object'&&!Array.isArray(x)) as Row[]:[]}
 export function shopName(row:Row):string{
- return String(row.shopName||row.platformShopName||row.shopNick||row.shopDisplay||'Nama toko belum tersedia')
+ // Directory/platform name is the common field present in orders, products,
+ // store listings and tracking. A resolved directory name takes precedence.
+ for(const value of [row.shopDisplay,row.platformShopName,row.shopName,row.shopNick]){
+  if(typeof value==='string'&&value.trim())return value.replace(/\s+/g,' ').trim()
+ }
+ return 'Nama toko belum tersedia'
 }
 const fieldLabel=(key:string)=>columns[key]||key.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ').replace(/^./,s=>s.toUpperCase())
 export const plainDescription=(v:unknown)=>typeof v==='string'?v.replace(/<\s*br\s*\/?>|<\s*\/\s*(?:p|div|li|h[1-6])\s*>/gi,'\n').replace(/<[^>]*>/g,'').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>'):display(v)

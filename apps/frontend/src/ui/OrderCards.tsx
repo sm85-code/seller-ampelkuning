@@ -50,9 +50,17 @@ export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;
  </article>
 }
 export function OrderDetail({row}:{row:Row}){
+ const amount=rowObject(row.amountDetail),income=rowObject(row.incomeDetail)
+ // Keep the source amounts unchanged. Display the product value once and
+ // prefer the settlement's actual freight (including an explicit zero).
+ const present=(...values:unknown[])=>values.find(v=>v!=null&&String(v).trim()!=='')
+ const payment={...row,productAmount:present(row.productAmount,amount.productAmount,income.productAmount),actualShippingCost:present(income.actualShippingCost,row.actualShippingCost,amount.actualShippingCost)}
+ const unique=(key:string)=>!['productAmount','actualShippingCost'].includes(key)
+ const extra=Object.fromEntries(Object.entries(amount).filter(([key,value])=>unique(key)&&(row[key]===undefined||row[key]===null||String(row[key])!==String(value))))
+ const settlement=Object.fromEntries(Object.entries(income).filter(([key])=>unique(key)))
  return <div className="order-detail"><OrderCard row={row} detail/>
- <DataSection title="Pembayaran & nilai transaksi" open><DataFields row={row} keys={['productAmount','discountAmount','payAmount','estimatedShippingFee','actualShippingCost','commissionFee','escrowAmount','refundAmount','currency','gmtPay','gmtSettlement']}/><DataFields row={Object.fromEntries(Object.entries(rowObject(row.amountDetail)).filter(([key,value])=>row[key]===undefined||row[key]===null||String(row[key])!==String(value)))} currency={row.currency}/></DataSection>
- <DataSection title="Rincian pendapatan dari EasyBoss"><p className="muted">Rincian pencairan marketplace. Ongkos kirim ditampilkan sebagai nilai biaya.</p><DataFields row={rowObject(row.incomeDetail)} currency={row.currency}/></DataSection>
+ <DataSection title="Pembayaran & nilai transaksi" open><DataFields row={payment} keys={['productAmount','discountAmount','payAmount','estimatedShippingFee','actualShippingCost','commissionFee','escrowAmount','refundAmount','currency','gmtPay','gmtSettlement']} currency={row.currency}/>{Object.keys(extra).length>0&&<DataFields row={extra} currency={row.currency}/>}</DataSection>
+ <DataSection title="Rincian pendapatan dari EasyBoss"><p className="muted">Rincian pencairan marketplace. Ongkos kirim aktual ditampilkan pada bagian pembayaran & nilai transaksi.</p><DataFields row={settlement} currency={row.currency}/></DataSection>
  <DataSection title="Pengiriman & logistik" open><DataFields row={row} keys={['logisticsNo','logisticsCompany','logisticsMethod','deliveryOption','gmtReadyToShip','gmtDelivery','gmtFinish','gmtPrintWaybill','sellerNote','cancelBy','cancelReason','gmtRefund']}/></DataSection>
  <DataSection title="Referensi & status sumber"><p className="muted">Informasi sumber untuk pencocokan dengan EasyBoss atau marketplace. Status operasional Seller mengikuti kondisi pengiriman terkini.</p><DataFields row={row} keys={['platformPackageId','appPackageNo','platformPackageNo','platformOrderStatus','platformPackageStatus','logisticsChannel']}/></DataSection>
  {row.recipient!=null&&<DataSection title="Informasi penerima"><DataFields row={rowObject(row.recipient)}/></DataSection>}
