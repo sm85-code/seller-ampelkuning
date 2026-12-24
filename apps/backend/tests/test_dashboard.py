@@ -155,8 +155,10 @@ def test_admin_controls(env):
 
 def test_order_counts_scope(dashboard):
     _,session=dashboard
-    assert get(session("admin"),"order-counts",tab="waitProcess").json()=={"count":103,"tab":"waitProcess"}
-    assert get(session("staff"),"order-counts",tab="waitShip").json()=={"count":4,"tab":"waitShip"}
+    assert get(session("admin"),"order-counts",tab="waitProcess").json()=={"count":1,"tab":"waitProcess","status_counts":{"to_process":1,"to_ship":0}}
+    assert get(session("staff"),"order-counts",tab="waitShip").json()=={"count":0,"tab":"waitShip","status_counts":{"to_process":1,"to_ship":0}}
     assert get(session("staff"),"order-counts",store_id="OTHER").status_code==403
+    assert get(session("admin"),"order-counts",tab="waitReceiverConfirm").json()=={"count":103,"tab":"waitReceiverConfirm"}
+    assert get(session("staff"),"order-counts",tab="waitReceiverConfirm").json()=={"count":4,"tab":"waitReceiverConfirm"}
     assert get(session("admin"),"order-counts",tab="invalid").status_code==403
     assert get(session("admin"),"order-counts",platform="tiktok").status_code==503

@@ -379,7 +379,11 @@ def _overview_data(broker, cookies):
         if key == "orders":
             args.update(tab="waitProcess", page=1, page_size=1)
         try:
-            data = xhr(broker, cookies, key, args)
+            if key == "orders" and platform == "shopee":
+                from seller.operational_orders import collect_shopee_active, active_counts
+                data = {"total":active_counts(collect_shopee_active(lambda query: xhr(broker,cookies,"orders",query)))["to_process"]}
+            else:
+                data = xhr(broker, cookies, key, args)
             if key == "stores" and platform == "tiktok":
                 from seller.store_operations import enrich_tiktok_stores
                 data = enrich_tiktok_stores(broker, cookies, data)
@@ -392,6 +396,9 @@ def _overview_data(broker, cookies):
         return dict(zip(jobs, pool.map(probe, jobs)))
 
 def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=False):
+    if key == "_dashboard_shopee_active":
+        from seller.operational_orders import collect_shopee_active
+        return collect_shopee_active(lambda query: xhr(broker,cookies,"orders",query))
     if key == "_dashboard_overview":
         data = _overview_data(broker, cookies)
         s.verified_at = now()
@@ -477,7 +484,7 @@ def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_
     # Validate arguments before contacting EasyBoss or attempting authentication.
     if key == "tracking_detail":
         TrackingDetail.model_validate(arguments)
-    elif key not in ("status", "_dashboard_overview"):
+    elif key not in ("status", "_dashboard_overview", "_dashboard_shopee_active"):
         resolve(key, arguments)
     with broker._locked(account_id):
         a = db.get(EasyBossAccount, account_id, populate_existing=True)

@@ -1,0 +1,78 @@
+import pytest
+from seller import operational_orders as op
+from seller.easyboss import BrokerError
+from test_dashboard import dashboard,get
+from test_mcp import mcp_env
+from test_foundation import db
+
+def package(i,shop="A",status="READY_TO_SHIP",booked=False,hold=False):
+    item={"shopId":shop,"opOrderPackageId":str(i),"isSplit":0,"appPackageOperateStatus":"wait_audit",
+          "orderInfo":{"platform":"shopee","platformOrderSn":f"ORDER-{i}","platformOrderStatus":status,"gmtOrderStart":f"2026-12-{i%24+1:02d} 08:00:00"}}
+    if booked:
+        item.update(platformPackageStatus="LOGISTICS_REQUEST_CREATED",logisticsNo=f"RESI-{i}")
+    if hold:
+        item["isOnHoldOrder"]=True
+    return item
+
+def test_displaced_shopee_orders(dashboard):
+    env,session=dashboard
+    moved=[package(i,"A" if i<=3 else "OTHER","PROCESSED",True) for i in range(1,7)]
+    arranged=package(7,"A","PROCESSED",True)
+    arranged["appPackageOperateStatus"]="wait_ship"
+    env.mode["active_queues"]={"waitProcess":moved,"waitShip":[arranged],"submitPlatform":[arranged]}
+    c=session("admin")
+    query=dict(platform="shopee",prefer_snapshot=True)
+    pending=get(c,"orders",tab="waitProcess",**query).json()
+    assert pending["orders"]==[] and pending["total"]==0 and pending["complete"]
+    ready=get(c,"orders",tab="waitShip",page_size=3,**query).json()
+    assert ready["total"]==7 and ready["status_counts"]=={"to_process":0,"to_ship":7}
+    assert ready["next_page"]==2 and not ready["complete"]
+    pages=[ready]+[get(c,"orders",tab="waitShip",page_size=3,page=i,**query).json() for i in (2,3)]
+    items=[row for page in pages for row in page["orders"]]
+    assert {row["platformOrderSn"] for row in items}=={f"ORDER-{i}" for i in range(1,8)}
+    assert len(items)==7 and all(row["order_phase"]=="awaiting_collection" and row["labelAvailable"] for row in items)
+    assert pages[-1]["complete"] and pages[-1]["next_page"] is None
+    assert get(c,"order-counts",platform="shopee",tab="waitProcess").json()["count"]==0
+    assert get(c,"order-counts",platform="shopee",tab="waitShip").json()["count"]==7
+    assert get(c,"order-counts",platform="shopee",tab="waitShip",store_id="A").json()["count"]==4
+    assert get(session("staff"),"orders",platform="shopee",tab="waitShip").json()["total"]==4
+    assert get(session("staff"),"order-counts",platform="shopee",tab="waitShip").json()["count"]==4
+    assert get(session("staff"),"orders",platform="shopee",tab="waitShip",store_id="OTHER").status_code==403
+    assert get(c,"orders",platform="shopee",tab="waitShip",page=0).status_code==403
+    assert get(c,"overview").json()["platforms"][0]["orders_to_process"]==0
+    # Real pending rows beyond the first source page must not vanish when moving booked rows.
+    env.mode["active_queues"]["waitProcess"]+= [package(i) for i in range(10,61)]
+    env.mode["active_queues"]["waitShip"]+=[package(100,hold=True),package(101,status="CANCELLED"),package(102)]
+    pending=get(c,"orders",platform="shopee",tab="waitProcess",page_size=20,page=3).json()
+    assert pending["total"]==52 and len(pending["orders"])==12 and pending["complete"]
+    assert all(x["order_status"]=="to_process" and x["order_phase"]!="hold" for x in pending["orders"])
+    assert pending["status_counts"]=={"to_process":52,"to_ship":7}
+    assert not any("arrangeOpOrderPackages" in path for _,_,path,_ in env.seen)
+    env.mode["error"]="redirect"
+    assert get(c,"orders",platform="shopee",tab="waitProcess").status_code==503
+    env.mode["error"]="identity"
+    assert get(c,"order-counts",platform="shopee",tab="waitShip").status_code==403
+
+def projected(i,**kw):
+    return dict(dict(platform="shopee",shopId="A",opOrderPackageId=str(i),platformOrderSn=str(i),order_status="to_process"),**kw)
+def response(rows,total=None,complete=True,next_page=None):
+    return {"orders":rows,"total":len(rows) if total is None else total,"complete":complete,"next_page":next_page}
+@pytest.mark.parametrize("bad",[
+    {"orders":None,"total":0},response([],total=-1),response([projected(i) for i in range(51)]),
+    response([projected(1,platform="tiktok")]),response([projected(1,shopId=None)]),response([projected(1,opOrderPackageId=None)]),
+    response([None]),response([projected(1),projected(1)]),response([],total=1),
+    response([],total=1,complete=False,next_page=2),
+    response([projected(1)],total=2,complete=False,next_page=3),
+])
+def test_invalid_source(bad):
+    with pytest.raises(BrokerError):
+        op.collect_shopee_active(lambda _:bad)
+
+def test_source_changes_and_limit(monkeypatch):
+    with pytest.raises(BrokerError,match="berubah"):
+        op.collect_shopee_active(lambda q:response([projected(q["page"])],total=q["page"]+1,complete=False,next_page=q["page"]+1))
+    with pytest.raises(BrokerError,match="Status paket"):
+        op.collect_shopee_active(lambda q:response([projected(1,order_status="to_process" if q["tab"]=="waitProcess" else "to_ship")]))
+    monkeypatch.setattr(op,"MAX_PAGES",1)
+    with pytest.raises(BrokerError,match="batas"):
+        op.collect_shopee_active(lambda q:response([projected(1)],total=2,complete=False,next_page=2))
