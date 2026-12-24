@@ -191,6 +191,11 @@ def test_remaining_shapes(key):
             output(key,malformed,args,[])
         with pytest.raises(BrokerError):
             output(key,{**data,"latestStatDate":False},args,[])
+        for missing in ("","--"):
+            assert output(key,{**data,"latestStatDate":missing},args,[])["latest_stat_date"] is None
+            nonempty=deepcopy(data);nonempty[spec.group][spec.fields[0]]="1"
+            with pytest.raises(BrokerError):
+                output(key,{**nonempty,"latestStatDate":missing},args,[])
     elif spec.mode=="stock_movement_count":
         assert value["total"]==0 and not value["details_available"]
         assert output(key,{spec.group:[{}],"total":1,"latestStatDate":"2026-12-22"},args,[])["total"]==1
