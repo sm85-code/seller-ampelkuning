@@ -78,9 +78,9 @@ def test_price_and_migration_contract(mcp_env,monkeypatch):
         state["config"]=bad
         assert confirmed("price_warning_update",{**update,"expected_config_sha256":contract.digest(bad)})["isError"]
     assert "bs" in run("move_goods_options",{})["structuredContent"]["sources"]
-    move={"source":"bs","operation":"goods","goods_mode":"single","file_base64":xlsx(pad=14000)}
+    move={"source":"bs","operation":"goods","goods_mode":"single","file_base64":xlsx(pad=14000,extra={"xl/":""})}
     before=len(writes)
-    for bad in ("bad",xlsx(include_sheet=False),xlsx(rows=1),xlsx(extra={"../x.xml":"<x/>"}),xlsx(formula="<f>1+1</f>"),xlsx(extra={"a.rels":'<Relationship TargetMode="External"/>'}),xlsx(extra={"a.xml":"<!DOCTYPE x><x/>"}),xlsx(extra={"a.xml":""})):
+    for bad in ("bad",base64.b64encode(b"x"*(contract.MAX_FILE_BYTES+1)).decode(),xlsx(include_sheet=False),xlsx(rows=1),xlsx(extra={"../x.xml":"<x/>"}),xlsx(formula="<f>1+1</f>"),xlsx(extra={"a.rels":'<Relationship TargetMode="External"/>'}),xlsx(extra={"a.xml":"<!DOCTYPE x><x/>"}),xlsx(extra={"a.xml":""})):
         assert run("move_goods_import",{**move,"file_base64":bad})["isError"]
     assert run("move_goods_import",{**move,"source":"qy","file_base64":xlsx(rows=1002)})["isError"]
     assert run("move_goods_import",{**move,"goods_mode":"bundle"})["isError"]
