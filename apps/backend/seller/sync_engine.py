@@ -12,6 +12,7 @@ from seller.models import EasyBossAccount, User, SyncDataset, now, uid
 from seller.service import modules_for
 from seller.mcp_read import run_account
 from seller.easyboss import BrokerError, Denied
+from seller.web_push import config as push_config, queue_orders
 
 PLATFORMS = ("shopee", "tiktok", "lazada")
 DATASETS = {f"{domain}:{platform}{suffix}": (domain, platform, suffix.lstrip(":"))
@@ -236,10 +237,15 @@ def refresh_one(db, broker):
 
     try:
         records = fetch_snapshot(dataset, read)
+        push_enabled = dataset.startswith("orders:") and push_config() is not None
+        if push_enabled:
+            db.get(EasyBossAccount, account_id, with_for_update=True)
         slot = owned_slot(db, account_id, dataset, token)
         if not eligible(db, account_id, dataset):
             db.rollback()
             raise SyncError("access_disabled")
+        if push_enabled:
+            queue_orders(db,slot,records)
         stamp = now()
         slot.snapshot, slot.row_count = records, len(records)
         slot.status, slot.error_code = "success", None

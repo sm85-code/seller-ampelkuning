@@ -1,5 +1,5 @@
 /* Cache only anonymous static shell, never authenticated data. */
-const CACHE='seller-shell-appearance-v2';
+const CACHE='seller-shell-push-v3';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const cache=await caches.open(CACHE);
  const shell=await fetch('/',{cache:'reload',credentials:'omit'});
@@ -17,4 +17,31 @@ self.addEventListener('fetch',event=>{
  if(req.mode==='navigate'){event.respondWith(fetch(req).catch(()=>caches.match('/')));return;}
  if(!/^\/(assets\/|wordmark-|icon-|favicon\.|apple-touch-icon|ornament\.svg|manifest\.webmanifest)/.test(url.pathname))return;
  event.respondWith(caches.open(CACHE).then(async cache=>{const hit=await cache.match(req);if(hit)return hit;const res=await fetch(req);if(res.ok)await cache.put(req,res.clone());return res;}));
+});
+
+self.addEventListener('push',event=>{
+ event.waitUntil((async()=>{
+  let data={}
+  try{data=event.data?.json()||{}}catch{}
+  await self.registration.showNotification(typeof data.title==='string'?data.title:'Seller Ampel Kuning',{
+   body:typeof data.body==='string'?data.body:'Ada pemberitahuan baru.',
+   icon:'/icon-192.png',badge:'/icon-192.png',
+   tag:typeof data.tag==='string'?data.tag:'seller-push',
+   data:{url:'/#orders'}
+  });
+ })());
+});
+self.addEventListener('notificationclick',event=>{
+ event.notification.close();
+ event.waitUntil((async()=>{
+  const target=new URL('/#orders',self.location.origin).href;
+  const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+  for(const client of windows){
+   if(new URL(client.url).origin===self.location.origin){
+    await client.navigate(target);
+    return client.focus();
+   }
+  }
+  return self.clients.openWindow(target);
+ })());
 });

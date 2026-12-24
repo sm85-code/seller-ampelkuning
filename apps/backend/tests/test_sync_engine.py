@@ -178,7 +178,7 @@ def test_worker_entrypoint(monkeypatch):
         def __init__(self,engine): pass
         def __enter__(self): return self
         def __exit__(self,*args): pass
-    monkeypatch.setattr(auth,'configure',lambda app:setattr(app,'state',SimpleNamespace(engine=None,broker=None)))
+    monkeypatch.setattr(auth,'configure',lambda app:setattr(app,'state',SimpleNamespace(engine=None,broker=None,box=None)))
     monkeypatch.setattr(eng,'refresh_one',lambda *args:True)
     monkeypatch.setattr(eng,'seed_schedules',lambda *args:None)
     import sqlalchemy.orm
