@@ -1,0 +1,112 @@
+"""Verify only the newly reviewed UI forms; never dispatch to a live account."""
+from types import SimpleNamespace
+import pytest
+from seller import operational_followup as op
+from seller.easyboss import BrokerError,Denied
+
+def test_operational_contract(monkeypatch):
+    sku={"goodsSkuId":"I","goodsMode":"single","goodsStatus":"normal"}
+    order={"goodsPurchaseOrderId":"P","goodsPurchaseOrderInternalSn":"SN","status":"inDraft","createType":"sku","warehouse":{"warehouseId":"W"},
+           "goodsPurchaseOrderSkuList":[{"goodsSkuId":"I","purchaseNum":"5","receiveNum":"1","returnNum":"1","boxSn":""}]}
+    rule={"opOrderPackageAutoArrangeRuleId":"R","isEnabled":"1","ruleName":"Synthetic"}
+    slot={"warehouseShelfCellId":"C","cellType":"1","useStatus":"normal"}
+    cfg={"toggle":"0","itemRangeType":"onSale","createDaysValue":"3","sellCntOp":"gt","sellCntValue":"100"}
+    account={"result":"success","extConfig":{"currency":"IDR"}}
+    reads={"purchase_suppliers":{"rows":[{"goodsSupplierId":"S"}]},"warehouse_list":{"warehouses":[{"warehouseId":"W"}]},
+           "warehouse_goods_single":{"goods":[sku]},"price_templates_shopee":{"rows":[{"priceTemplateId":"T"}]},"boost_config_shopee":{"values":cfg}}
+    req={"result":"success","list":[order],"total":1}
+    pack={"result":"success","opOrderPackageAutoArrangeRuleList":[rule],"total":1}
+    def request(b,c,m,p,d):
+        if p.endswith("getAccountInfo"):return account
+        if p.startswith(op.PACK):return pack
+        return req
+    monkeypatch.setattr(op,"request_json",request)
+    monkeypatch.setattr(op,"xhr",lambda b,c,k,a:reads[k])
+    monkeypatch.setattr(op,"no_active_stocktake",lambda *a:None)
+    monkeypatch.setattr(op,"all_slots",lambda *a:[slot])
+    def plan(action,**args):return op.plan(None,[],action,SimpleNamespace(**args))
+    create=dict(acknowledge_draft=True,supplier_id="S",supplier_page=1,warehouse_id="W",goods_sku_id="I",sku_page=1,currency="IDR",
+                created_at="2026-12-25 08:00:00",arrival_at="2026-12-26 08:00:00",quantity=2,unit_price=10,shipping_fee=5,other_fee=1,note="")
+    path,fields,target=plan("po_create_draft",**create)
+    assert path.endswith("addGoodsPurchaseOrder") and fields["saveOption"]=="save" and fields["customCurrencyPrice"]==26 and target["draft_only"]
+    for bad in ({"acknowledge_draft":False},{"arrival_at":"2026-12-24 08:00:00"},{"created_at":"2026-02-30 08:00:00"},{"created_at":"2026-2-03 08:00:00"},{"supplier_id":"BAD"}):
+        with pytest.raises(Denied):plan("po_create_draft",**{**create,**bad})
+    sku["goodsStatus"]="disabled"
+    with pytest.raises(Denied):plan("po_create_draft",**create)
+    sku["goodsStatus"]="normal";account["extConfig"]["currency"]="USD"
+    with pytest.raises(Denied):plan("po_create_draft",**create)
+    account["extConfig"]["currency"]="IDR"
+    review=dict(operation="submit",page=1,record_id="P",acknowledge_purchase=True)
+    assert plan("po_submit",**review)[0].endswith("batchSubmitAuditGoodsPurchaseOrder")
+    for bad in ({"acknowledge_purchase":False},{"operation":"approve"}):
+        with pytest.raises(Denied):plan("po_submit",**{**review,**bad})
+    req["total"]=2
+    with pytest.raises(BrokerError):plan("po_submit",**review)
+    req["total"]=1;order["goodsPurchaseOrderSkuList"][0]["purchaseNum"]=0
+    with pytest.raises(Denied):plan("po_submit",**review)
+    order["goodsPurchaseOrderSkuList"][0]["purchaseNum"]="5";order["status"]="waitAudit"
+    assert plan("po_approve",**{**review,"operation":"approve"})[1]["pass"]==1
+    order["status"]="hasSend"
+    receive=dict(record_id="P",order_number="SN",warehouse_id="W",goods_sku_id="I",slot_id="C",quantity=3,acknowledge_stock_receipt=True)
+    assert plan("po_receive",**receive)[1]["receiveGoodsPurchaseOrderList"][0]["receiveSkuList"][0]["storageList"][0]["receiveNum"]==3
+    for bad in ({"quantity":4},{"warehouse_id":"BAD"},{"acknowledge_stock_receipt":False}):
+        with pytest.raises(Denied):plan("po_receive",**{**receive,**bad})
+    slot["cellType"]="2"
+    with pytest.raises(Denied):plan("po_receive",**receive)
+    slot["cellType"]="1"
+    packargs=dict(record_id="R",acknowledge_rule_change=True)
+    assert plan("pack_disable",**packargs)[1]["isEnabled"]=="0"
+    with pytest.raises(Denied):plan("pack_delete",**packargs)
+    pack["total"]=2
+    with pytest.raises(BrokerError):plan("pack_disable",**packargs)
+    pack["total"]=1;rule["isEnabled"]="0"
+    assert plan("pack_delete",**packargs)[0].endswith("deleteRule")
+    assert plan("price_template_delete",record_id="T",page=1,acknowledge_template_delete=True)[1]=={"priceTemplateIds":["T"]}
+    with pytest.raises(Denied):plan("price_template_delete",record_id="T",page=1,acknowledge_template_delete=False)
+    path,fields,target=plan("boost_toggle",enabled=True,acknowledge_account_scope=True)
+    assert fields["shopIdAndFixedPlatformItemIdsMapJson"]=="{}" and fields["toggle"]=="1"
+    with pytest.raises(Denied):plan("boost_toggle",enabled=True,acknowledge_account_scope=False)
+    cfg["sellCntValue"]="bad"
+    with pytest.raises(Denied):plan("boost_toggle",enabled=True,acknowledge_account_scope=True)
+    pack["result"]="fail"
+    with pytest.raises(BrokerError):plan("pack_disable",**packargs)
+    for action,response in (("po_create_draft",{}),("po_receive",{"successCount":0})):
+        with pytest.raises(BrokerError):op.check_response(action,response)
+    op.check_response("po_create_draft",{"goodsPurchaseOrderInternalSn":"NEW"})
+    op.check_response("po_receive",{"successCount":1,"failCount":0})
+
+from urllib.parse import parse_qs
+import httpx
+from test_mcp import mcp_env,login,call
+from test_foundation import db
+
+def test_operational_confirmation(mcp_env,monkeypatch):
+    env=mcp_env
+    _,auth=login(env.client)
+    access=auth["access_token"]
+    original=env.broker._transport
+    writes=[]
+    def handler(req):
+        if req.url.path in (op.PO+"batchSubmitAuditGoodsPurchaseOrder",op.PACK+"setRuleIsEnabled"):
+            writes.append((req.url.path,parse_qs(req.content.decode())))
+            return httpx.Response(200,json={"result":"success"})
+        return original.handle_request(req)
+    monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
+    def plan(b,c,action,args):
+        if action=="po_submit":
+            return op.PO+"batchSubmitAuditGoodsPurchaseOrder",{"goodsPurchaseOrderIds":["P"]},{"id":"P"}
+        assert action=="pack_disable"
+        return op.PACK+"setRuleIsEnabled",{"opOrderPackageAutoArrangeRuleId":"R","isEnabled":"0"},{"id":"R"}
+    monkeypatch.setattr(op,"plan",plan)
+    for name,params in (("review_purchase_order",{"record_id":"P","operation":"submit","acknowledge_purchase":True}),
+                        ("change_auto_pack_rule",{"record_id":"R","operation":"disable","acknowledge_rule_change":True})):
+        tool="easyboss_native_"+name
+        args={"account_id":"A",**params}
+        preview=call(env.client,access,tool,args)["structuredContent"]
+        assert preview["dry_run"] and not preview["upstream_dispatched"]
+        before=len(writes)
+        confirmed={**args,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]}
+        assert call(env.client,access,tool,confirmed)["structuredContent"]["dispatch_status"]=="accepted"
+        assert len(writes)==before+1 and call(env.client,access,tool,confirmed)["isError"]
+    assert writes[0][1]=={"goodsPurchaseOrderIds[0]":["P"]}
+    assert writes[1][1]["isEnabled"]==["0"]

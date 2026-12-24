@@ -24,6 +24,7 @@ from seller import price_move_actions as price_move
 from seller import promotion_extension as promotion
 from seller import warehouse_followup as followup
 from seller import product_lifecycle as lifecycle
+from seller import operational_followup as operations
 from seller.warehouse_catalog_extra import slot_query
 from seller.order_work_stats import work_query, outbound_options
 import json
@@ -246,7 +247,51 @@ class NativeLifecycleAction(NativeLifecycleList,NativeConfirmation):
     operation: Literal["list","delist","delete"]
     acknowledge_delete: bool = False
 
+class NativePurchaseDraft(NativeWarehouseSlotAccount,NativeConfirmation):
+    supplier_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    supplier_page: int = Field(1,ge=1,le=1000)
+    goods_sku_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    sku_page: int = Field(1,ge=1,le=1000)
+    quantity: int = Field(ge=1,le=100000)
+    unit_price: int = Field(ge=1,le=1000000000)
+    shipping_fee: int = Field(0,ge=0,le=1000000000)
+    other_fee: int = Field(0,ge=0,le=1000000000)
+    currency: Literal["IDR"] = "IDR"
+    created_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+    arrival_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+    note: str = Field("",max_length=200)
+    acknowledge_draft: bool = False
+
+class NativePurchaseReview(NativeWarehouseAction):
+    operation: Literal["submit","approve"]
+    acknowledge_purchase: bool = False
+
+class NativePurchaseReceive(NativeWarehouseSlotAccount,NativeConfirmation):
+    record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    order_number: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    goods_sku_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    slot_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    quantity: int = Field(ge=1,le=100000)
+    acknowledge_stock_receipt: bool = False
+
+class NativePackRule(NativeWarehouseAction):
+    operation: Literal["disable","delete"]
+    acknowledge_rule_change: bool = False
+
+class NativePriceTemplateDelete(NativeWarehouseAction):
+    acknowledge_template_delete: bool = False
+
+class NativeBoostToggle(NativeConfirmation):
+    enabled: bool
+    acknowledge_account_scope: bool = False
+
 ACTIONS = {
+    "easyboss_native_create_purchase_draft": ("po_create_draft",NativePurchaseDraft),
+    "easyboss_native_review_purchase_order": ("po_review",NativePurchaseReview),
+    "easyboss_native_receive_purchase_order": ("po_receive",NativePurchaseReceive),
+    "easyboss_native_change_auto_pack_rule": ("pack_change",NativePackRule),
+    "easyboss_native_delete_price_template": ("price_template_delete",NativePriceTemplateDelete),
+    "easyboss_native_toggle_shopee_boost": ("boost_toggle",NativeBoostToggle),
     "easyboss_native_change_product_lifecycle": (lifecycle.ACTION,NativeLifecycleAction),
     "easyboss_native_create_shelf_slot": ("slot_create",NativeSlotCreate),
     "easyboss_native_rename_shelf_slot": ("slot_rename",NativeSlotRename),
@@ -411,6 +456,8 @@ def execute_native(db,broker,user,name,args):
                 return promotion.status(broker,cookies,args,context.upstream_id)
             return status(broker,cookies,name,args)
         action=ACTIONS[name][0]
+        if action in ("po_review","pack_change"):
+            action=("po_" if action=="po_review" else "pack_")+args.operation
         target=None
         if action in ("collect_delete","collect_claim"):
             path,fields,target=collect.plan(broker,cookies,action,args,store_check)
@@ -424,6 +471,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=promotion.plan(broker,cookies,args,context.upstream_id)
         elif action in price_move.ACTIONS:
             path,fields,target=price_move.plan(action,args)
+        elif action in operations.ACTIONS:
+            path,fields,target=operations.plan(broker,cookies,action,args)
         elif action==lifecycle.ACTION:
             path,fields,target=lifecycle.plan(broker,cookies,args)
         elif action in followup.ACTIONS:
@@ -437,7 +486,7 @@ def execute_native(db,broker,user,name,args):
         parameters=args.model_dump(exclude={"dry_run","confirm","intent_token","file_base64"})
         proof={"actor":actor_id,"name":name,"args":parameters,"fields":fields,"session":sha256(cipher.encode()).hexdigest()}
         if target is not None:
-            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action==promotion.ACTION or action in followup.ACTIONS or action==lifecycle.ACTION else target
+            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action==promotion.ACTION or action in followup.ACTIONS or action==lifecycle.ACTION or action in operations.ACTIONS else target
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
             # the previous day and current time even when selecting 7 days.
@@ -447,7 +496,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS else "single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
@@ -474,6 +523,8 @@ def execute_native(db,broker,user,name,args):
             else:
                 response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
             ensure_success(response)
+            if action in operations.ACTIONS:
+                operations.check_response(action,response)
             if action==lifecycle.ACTION:
                 lifecycle.check_response(response,fields)
             if action in followup.ACTIONS:
