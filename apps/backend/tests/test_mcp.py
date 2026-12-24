@@ -130,6 +130,9 @@ def mcp_env(db,monkeypatch):
             if mode.get("stage2a"):
                 orders[0].update(isSplit=0, logisticsName="JNE", packageCollectionMethod="dropoff", deliveryOption="dropOff", logisticsNo="TEST-TRACK")
                 orders[0]["orderInfo"].update(platform="tiktok",shopId=a,platformOrderStatus="AWAITING_COLLECTION")
+            if mode.get("shopee_booked"):
+                orders[0].update(isSplit=0,appPackageOperateStatus="wait_audit",platformPackageStatus="LOGISTICS_REQUEST_CREATED",logisticsNo="TEST-TRACK")
+                orders[0]["orderInfo"].update(platform="shopee",shopId=a,platformOrderStatus="PROCESSED")
             if mode["error"]=="bad-order":
                 del orders[0]["shopId"]
             return httpx.Response(200,json={"result":"success","packageList":orders,"total":1})

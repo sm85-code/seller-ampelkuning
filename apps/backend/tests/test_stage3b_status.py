@@ -6,6 +6,8 @@ from seller.mcp_catalog import resolve
 @pytest.mark.parametrize("row,tab,expected", [
     ({"platform":"shopee","platformOrderStatus":"PROCESSED","platformPackageStatus":"LOGISTICS_REQUEST_CREATED","appPackageOperateStatus":"wait_audit"},"all","to_process"),
     ({"platform":"shopee","platformOrderStatus":"PROCESSED","appPackageOperateStatus":"wait_ship"},"all","to_ship"),
+    ({"platform":"shopee","platformOrderStatus":"PROCESSED","platformPackageStatus":"LOGISTICS_REQUEST_CREATED","appPackageOperateStatus":"wait_audit","logisticsNo":"TEST-TRACK"},"waitProcess","to_ship"),
+    ({"platform":"shopee","platformOrderStatus":"PROCESSED","platformPackageStatus":"LOGISTICS_REQUEST_CREATED","appPackageOperateStatus":"wait_audit","logisticsNo":"TEST-TRACK","cancelOrder":1},"waitProcess","cancelled"),
     ({"platform":"shopee","platformOrderStatus":"TO_RETURN","appPackageOperateStatus":"ship_success"},"closed","return"),
     ({"platform":"tiktok","platformOrderStatus":"DELIVERED","platformPackageStatus":"COMPLETED"},"all","completed"),
     ({"platform":"tiktok","platformOrderStatus":"DELIVERED"},"finished","completed"),

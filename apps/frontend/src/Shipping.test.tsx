@@ -19,6 +19,26 @@ beforeEach(()=>{
  }))
 })
 describe('Stage 2A shipping',()=>{
+ it('reconciles a stale card from detail and enables label selection without arranging',async()=>{
+  const old={...row,platform:'shopee',order_status:'to_process',order_phase:'to_process_easyboss',labelAvailable:false}
+  const live={...old,order_status:'to_ship',order_phase:'awaiting_collection',labelAvailable:true,logisticsNo:'TEST-TRACK'}
+  vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
+   if(input.startsWith('/api/dashboard/orders/'))return json({order:live})
+   if(input.startsWith('/api/dashboard/orders?'))return json({orders:[old],complete:true,total:1})
+   calls.push({path:input});return json([])
+  }))
+  render(<Dashboard account={account} menu="orders"/>)
+  fireEvent.click((await screen.findAllByRole('button',{name:'Rincian'}))[0])
+  expect(await screen.findByRole('button',{name:'Cetak PDF resi'})).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'Proses & Atur Pengiriman'})).not.toBeInTheDocument()
+  fireEvent.click(within(screen.getByRole('dialog',{name:'Detail Pesanan'})).getByRole('button',{name:'Tutup'}))
+  const checkbox=await screen.findByRole('checkbox',{name:'Pilih resi ORDER-A'})
+  fireEvent.click(checkbox)
+  expect(screen.getByRole('button',{name:'Cetak PDF (1)'})).toBeEnabled()
+  expect(screen.queryByRole('button',{name:'Atur pengiriman'})).not.toBeInTheDocument()
+  expect(calls.some(c=>c.path.endsWith('/arrange')||c.path.endsWith('/options'))).toBe(false)
+ })
+
  it('previews one order, never mutates until explicit confirmation',async()=>{
   const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
   render(<Dashboard account={account} menu="orders"/>)

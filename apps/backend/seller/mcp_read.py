@@ -67,8 +67,11 @@ def normalized_status(item, tab):
         return order
     if package in ("return","cancelled","unpaid"):
         return package
-    # Verified live: Shopee PROCESSED + wait_audit remains in waitProcess;
-    # TikTok DELIVERED + COMPLETED belongs to the finished tab.
+    # A booked Shopee shipment is not actionable even if the internal queue lags.
+    from seller.order_lifecycle import shopee_booked
+    if shopee_booked(item):
+        return "to_ship"
+    # Without positive booking evidence retain the internal process distinction.
     if item.get("platform") == "shopee" and order == "to_ship" and item.get("appPackageOperateStatus") == "wait_audit":
         return "to_process"
     if item.get("platform") == "tiktok" and str(item.get("platformOrderStatus")).lower() == "delivered" and (package == "completed" or tab == "finished"):

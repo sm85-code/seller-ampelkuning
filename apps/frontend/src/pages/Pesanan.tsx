@@ -32,11 +32,11 @@ export function ShippingActions({account,order,refresh,autoOpen=false}:{account:
    if(action==='label')setLabelOpen(true)
   }catch(e){setError(err(e));notify(err(e),true);if(action==='arrange'&&sent)setPreview(null)}finally{pending.current=false;setBusy(false)}
  }
- useEffect(()=>{if(autoOpen)void run('options')},[])
+ useEffect(()=>{if(autoOpen){if(order.labelAvailable===true)setLabelOpen(true);else void run('options')}},[])
  return <div className="shipping-actions"><Alert message={preview?'':error}/>{message&&<p role="status">{message}</p>}
  {!account.write_enabled?<p className="notice">Mode tulis belum diaktifkan Super Admin.</p>:!canWrite?<p className="notice">Anda tidak memiliki izin tulis pesanan.</p>:null}
  {order.labelAvailable===true&&<button className="primary" disabled={busy||!online} onClick={()=>setLabelOpen(true)}>Cetak PDF resi</button>}
- <button className="quiet" disabled={busy||!online} onClick={()=>void run('options')}>{canWrite&&(!order.order_status||order.order_status==='to_process'||order.order_status==='unknown')?'Proses & Atur Pengiriman':'Periksa pengiriman / resi'}</button>
+ {order.labelAvailable!==true&&<button className="quiet" disabled={busy||!online} onClick={()=>void run('options')}>{canWrite&&(!order.order_status||order.order_status==='to_process'||order.order_status==='unknown')?'Proses & Atur Pengiriman':'Periksa pengiriman / resi'}</button>}
  {preview&&<Sheet title="Pratinjau pengiriman" busy={busy} onClose={()=>setPreview(null)}>
  <Alert message={error}/><p>Nomor: {target.order_id}</p><p>Kurir: {display(preview.courier)}</p><p>Metode saat ini: {display(preview.collection_method)}</p>
  {canWrite&&preview.default_method===null&&<p className="notice">{Array.isArray(preview.supported_methods)&&preview.supported_methods.length>0?'Drop-off tidak tersedia. Pilih metode pengiriman secara eksplisit.':'Metode pengiriman belum tersedia untuk paket ini.'}</p>}
