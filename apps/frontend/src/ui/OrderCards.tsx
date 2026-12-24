@@ -5,11 +5,11 @@ import {ProductPhoto} from './ProductPhoto'
 import {DataFields,DataSection,rowArray,rowObject,shopName} from './CommerceDetails'
 import {notify} from './Feedback'
 
-export function OrderSummary({rows,counts}:{rows:Row[];counts?:Record<string,number|null>}){
+export function OrderSummary({rows,counts,activeTab,onSelect}:{rows:Row[];counts?:Record<string,number|null>;activeTab?:string;onSelect?:(tab:string)=>void}){
  const count=(status:string)=>counts?counts[status]??'—':rows.filter(r=>r.order_status===status).length
  const amounts=rows.map(r=>r.currency&&r.currency!=='IDR'?NaN:typeof r.orderAmount==='number'||typeof r.orderAmount==='string'&&/^-?\d+(\.\d+)?$/.test(r.orderAmount)?Number(r.orderAmount):NaN)
  const known=amounts.filter(Number.isFinite)
- return <section className="order-summary" aria-label="Ringkasan pesanan"><div className="summary-heading"><strong>Ringkasan pesanan</strong><small>{counts?"Semua halaman · platform & toko":"Halaman ini · "+rows.length+" pesanan"}</small></div><div className="order-stats">{[['Perlu diproses',count('to_process'),'warn'],['Menunggu kirim',count('to_ship'),'info'],['Sedang dikirim',count('shipping'),'success']].map(([label,n,tone])=><div key={label} className={'order-stat '+tone}><small>{label}</small><strong>{n}</strong></div>)}</div><div className="summary-total"><span>Nilai pesanan halaman ini{known.length!==rows.length?' (data tersedia)':''}</span><strong>{known.length?formatRupiah(known.reduce((a,b)=>a+b,0)):'—'}</strong></div></section>
+ return <section className="order-summary" aria-label="Ringkasan pesanan"><div className="summary-heading"><strong>Ringkasan pesanan</strong><small>{counts?"Semua halaman · platform & toko":"Halaman ini · "+rows.length+" pesanan"}</small></div><div className="order-stats">{([{label:'Perlu diproses',n:count('to_process'),tone:'warn',tab:'waitProcess'},{label:'Menunggu kirim',n:count('to_ship'),tone:'info',tab:'waitShip'},{label:'Sedang dikirim',n:count('shipping'),tone:'success',tab:'waitReceiverConfirm'}]).map(({label,n,tone,tab})=>onSelect?<button type="button" key={tab} className={'order-stat order-stat-action '+tone} aria-label={'Filter pesanan: '+label} aria-pressed={activeTab===tab} onClick={()=>onSelect(tab)}><small>{label}</small><strong>{n}</strong></button>:<div key={tab} className={'order-stat '+tone}><small>{label}</small><strong>{n}</strong></div>)}</div><div className="summary-total"><span>Nilai pesanan halaman ini{known.length!==rows.length?' (data tersedia)':''}</span><strong>{known.length?formatRupiah(known.reduce((a,b)=>a+b,0)):'—'}</strong></div></section>
 }
 
 function deadline(value:unknown){
