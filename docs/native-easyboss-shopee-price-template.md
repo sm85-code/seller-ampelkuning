@@ -1,0 +1,3 @@
+# Native Shopee IDR price template
+
+Official UI modules `index-afc5f8fd.js`, `constant-ed26959a.js` expose `calculatePrice`, `addPriceTemplate`, `updatePriceTemplate`, `getPriceTemplate`. Domestic site ID, IDR, fixed profit, fixed shipping cost or no seller shipping cost, explicit numeric parameters only. Read-only calculator validates the exact form before save. Update refuses unknown or complex source form, and confirmation includes old full-response fingerprint. No product-price updates or template application. No actual template save performed during verification. Live calculator returned success; live template list empty. Existing CI enforces contract/confirmation tests.
