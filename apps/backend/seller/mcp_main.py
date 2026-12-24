@@ -52,6 +52,8 @@ class AccountDraftList(DraftList,Account): pass
 class AccountDraftCounts(DraftCounts,Account): pass
 class AccountDetailedProductSales(DetailedProductSales,Account): pass
 class AccountWarehouseGoods(WarehouseGoods,Account): pass
+from seller.mcp_catalog import PurchaseOrdersPage
+class AccountPurchaseOrdersPage(PurchaseOrdersPage,Account): pass
 class AccountShopCategoryPage(ShopCategoryPage,Account): pass
 class AccountOtherMarketplacePage(OtherMarketplacePage,Account): pass
 class AccountShopGroups(ShopGroups,Account): pass
@@ -103,7 +105,7 @@ TOOLS = {
     **{f"easyboss_native_{key}":(REMAINING_ACCOUNT_ARGS[spec.arg_kind],spec.description+"; baca saja.") for key,spec in REMAINING_READS.items()},
     **{f"easyboss_native_{key}":(AccountShopCategoryPage if spec.shop_filter=="shopId" else AccountWarehouseGoods if spec.mode=="page" else Account,spec.description+"; baca saja.") for key,spec in PRODUCT_READS.items()},
     **{f"easyboss_native_{key}":(AccountWarehouseGoods if spec[2]=="page" else AccountCommissionSettings if spec[2]=="commission" else Account,spec[-1]+"; baca saja.") for key,spec in CONFIG_READS.items()},
-    **{f"easyboss_native_{key}":(AccountWarehouseGoods,spec[-1]+"; 20 per halaman, baca saja.") for key,spec in EXTRA_LISTS.items()},
+    **{f"easyboss_native_{key}":(AccountPurchaseOrdersPage if key=="purchase_orders" else AccountWarehouseGoods,spec[-1]+"; 20 per halaman, baca saja.") for key,spec in EXTRA_LISTS.items()},
     **{f"easyboss_native_{key}":(Account,spec[-1]+"; baca saja.") for key,spec in EXTRA_READS.items()},
     "easyboss_native_warehouse_slots": (NATIVE_STATUS["easyboss_native_warehouse_slots"],"Daftar slot rak pada satu gudang akun terverifikasi."),
     "easyboss_native_warehouse_slot_counts": (NATIVE_STATUS["easyboss_native_warehouse_slot_counts"],"Jumlah slot per status pada satu gudang akun terverifikasi."),
@@ -138,6 +140,7 @@ TOOLS = {
     "easyboss_native_product_sync_status": (NATIVE_STATUS["easyboss_native_product_sync_status"], "Read native EasyBoss product sync queue/status for one store."),
     SYNC_STORES: (SyncOrders,"Antrekan refresh daftar toko dari EasyBoss ke Seller. Tidak mengubah toko atau otorisasi marketplace."),
     SYNC_TRACKING: (SyncTracking,"Antrekan refresh pelacakan normal/terhenti dari EasyBoss ke Seller; tidak memulai, menghentikan atau mengubah tracking upstream."),
+    "easyboss_ui_information": (Empty,"Informasi dan tautan UI yang telah diaudit, termasuk status fitur akun; tidak membuka situs atau melakukan aksi."),
     "easyboss_capability_inventory": (Empty,"Inventaris domain EasyBoss, batas kontrak yang terverifikasi dan fungsi yang ditahan. Tidak membuka endpoint baru."),
     SYNC_ORDERS: (SyncOrders, "Antrekan refresh data pesanan dari EasyBoss ke database Seller (tidak mengubah pesanan marketplace)."),
     SYNC_PRODUCTS: (SyncProducts, "Antrekan refresh produk dari EasyBoss ke database Seller. Tidak mengubah produk, harga atau stok marketplace."),
@@ -240,6 +243,9 @@ def invoke(db,broker,user,name,arguments,scope):
                                       args.keyword,args.search_by,args.page,args.page_size,args.native_status)
             except HTTPException as exc:
                 raise ProductDenied(str(exc.detail)) from None
+        elif name=="easyboss_ui_information":
+            from seller.ui_information import ui_information
+            value=ui_information()
         elif name=="easyboss_capability_inventory":
             from seller.capability_inventory import inventory
             value=inventory()

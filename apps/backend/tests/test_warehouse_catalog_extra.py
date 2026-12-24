@@ -27,7 +27,7 @@ def test_native_purchase_and_warehouse_reads(mcp_env,monkeypatch):
     access=auth["access_token"]
     original=env.broker._transport
     seen=[]
-    state={"warehouse":"WH","slot":"WH","mode":"ok"}
+    state={"warehouse":"WH","slot":"WH","mode":"ok","pending":False}
     paths={CATALOG[k].path:k for k in LISTS|READS}
     def handler(req):
         account=req.headers["cookie"][-1]
@@ -45,6 +45,7 @@ def test_native_purchase_and_warehouse_reads(mcp_env,monkeypatch):
             assert req.method==CATALOG[key].method and req.url.host=="www.easyboss.com"
             if key in LISTS:
                 spec=LISTS[key];params={spec[-2]:1,"pageSize":20,**spec[3]}
+                if key=="purchase_orders" and state["pending"]:params["tab"]="hasSend"
             else:
                 params=READS[key][2] or {}
             actual=parse_qs(req.url.query.decode() if req.method=="GET" else req.content.decode(),keep_blank_values=True)
@@ -59,6 +60,12 @@ def test_native_purchase_and_warehouse_reads(mcp_env,monkeypatch):
             assert data["operation"]==key and "hidden" not in str(data)
             if key in LISTS:assert data["rows"]==[{LISTS[key][5]:"ID-"+account}]
     assert len(seen)==38
+    state["pending"]=True
+    args={"account_id":"A","tab":"hasSend"}
+    assert call(env.client,access,"easyboss_native_purchase_orders",args)["structuredContent"]["operation"]=="purchase_orders"
+    assert call(env.client,access,"easyboss_native_purchase_orders",{**args,"tab":"unknown"})["isError"]
+    assert len(seen)==39
+    state["pending"]=False
     args={"account_id":"A","warehouse_id":"WH"}
     slot="easyboss_native_warehouse_slots";counts="easyboss_native_warehouse_slot_counts"
     assert call(env.client,access,slot,args)["structuredContent"]["rows"]==[{"warehouseShelfCellId":"C","warehouseId":"WH","stockNum":"2"}]
