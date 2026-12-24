@@ -119,11 +119,11 @@ label{display:flex;flex-direction:column;gap:6px;color:var(--text);font-size:0.7
  .sidebar-compact .nav-group{gap:4px;padding-bottom:6px;border-bottom:1px solid var(--line)}
  .content[data-page="orders"] .order-summary{display:block;padding:16px;margin-bottom:16px}
  .content[data-page="orders"] .order-filter-chips{display:none}
- .content[data-page="orders"] .order-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 44px;gap:12px;padding:14px}
+ .content[data-page="orders"] .order-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) 44px;gap:12px;padding:14px}
  .content[data-page="orders"] .order-filters .order-select{display:flex;grid-column:1;grid-row:1}
- .content[data-page="orders"] .order-filters .order-status-select{grid-column:2!important;grid-row:1}
- .content[data-page="orders"] .order-filters>label:not(.order-select):not(.order-status-select){grid-column:3;grid-row:1}
- .content[data-page="orders"] .order-filters .refresh-icon{grid-column:4;grid-row:1}
+ .content[data-page="orders"] .order-filters .order-status-select{grid-column:1!important;grid-row:1}
+ .content[data-page="orders"] .order-filters>label:not(.order-select):not(.order-status-select){grid-column:2;grid-row:1}
+ .content[data-page="orders"] .order-filters .refresh-icon{grid-column:3;grid-row:1}
  .content[data-page="orders"] .order-filters .search-form{grid-row:2;grid-column:1/-1;max-width:none;grid-template-columns:minmax(0,1fr) auto}
  .content[data-page="orders"] .order-filters .search-form>button:last-child{grid-column:auto}
  .order-card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));align-items:start;gap:14px}
