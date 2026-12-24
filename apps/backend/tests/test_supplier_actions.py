@@ -60,3 +60,46 @@ def test_unused_supplier_delete(mcp_env,monkeypatch):
     assert writes==["A","A"]
     with DB(env.db) as session:
         assert sorted(x.status for x in session.scalars(select(NativeDispatch)))==["accepted","unknown"]
+
+def test_supplier_minimal_create_rename(mcp_env,monkeypatch):
+    env=mcp_env
+    _,auth=login(env.client)
+    access=auth["access_token"]
+    original=env.broker._transport
+    row={"goodsSupplierId":"SUP","shopName":"Old","source":"other","settlementMethod":"payBeforeDelivery","goodsNum":0,"purchaseNum":0}
+    state={"exists":0,"check_result":"success","list_result":"success","rows":[row]}
+    writes=[]
+    def handler(req):
+        if req.url.path.endswith("/checkSupplierShopNameExists"):
+            return httpx.Response(200,json={"result":state["check_result"],"isExists":state["exists"]})
+        if req.url.path.endswith("/getSupplierList"):
+            return httpx.Response(200,json={"result":state["list_result"],"list":state["rows"],"total":len(state["rows"])})
+        if req.url.path.endswith(("/addSupplier","/saveSupplier")):
+            writes.append(parse_qs(req.content.decode(),keep_blank_values=True))
+            return httpx.Response(200,json={"result":"success"})
+        return original.handle_request(req)
+    monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
+    def run(name,params):return call(env.client,access,"easyboss_native_"+name,{"account_id":"A",**params})
+    create={"name":"New"}
+    rename={**create,"record_id":"SUP"}
+    for v in (1,None):
+        state["exists"]=v
+        assert run("create_supplier",create)["isError"]
+    state["exists"]=0
+    state["check_result"]="fail";assert run("create_supplier",create)["isError"];state["check_result"]="success"
+    state["list_result"]="fail";assert run("rename_supplier",rename)["isError"];state["list_result"]="success"
+    assert run("rename_supplier",{**rename,"record_id":"missing"})["isError"]
+    for key,value in (("bankName","filled"),("extra",1),("goodsNum",1),("source","1688"),("settlementMethod","unknown"),("shopName",None)):
+        old=row.get(key);had=key in row;row[key]=value
+        assert run("rename_supplier",rename)["isError"]
+        if had:row[key]=old
+        else:del row[key]
+    assert not writes
+    for name,args in (("create_supplier",create),("rename_supplier",rename)):
+        preview=run(name,args)["structuredContent"]
+        assert preview["scope"]=="single_supplier" and not preview["upstream_dispatched"]
+        confirmed={**args,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]}
+        assert run(name,confirmed)["structuredContent"]["dispatch_status"]=="accepted"
+        assert run(name,confirmed)["isError"]
+    assert writes[0]["bankCardNumber"]==[""] and writes[0]["source"]==["other"]
+    assert writes[1]["goodsSupplierId"]==["SUP"] and writes[1]["shopName"]==["New"]

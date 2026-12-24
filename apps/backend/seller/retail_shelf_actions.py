@@ -6,6 +6,7 @@ after its existing actor/account/session/parameter-bound confirmation.
 from hashlib import sha256
 from urllib.parse import urlencode
 import json
+import re
 
 from seller.easyboss import BrokerError, Denied
 from seller.mcp_read import request_json, xhr, project, rows, string_ids, page_info
@@ -14,7 +15,7 @@ SHELF_ROOT="/api/warehouse/setting/"
 RETAIL_LIST="/api/warehouse/goods/searchGoodsSkuList"
 RETAIL_SAVE="/api/warehouse/goods/batchSetGoodsSkuQuantitySectionPrice"
 READS={"easyboss_native_shelf_list","easyboss_native_retail_goods"}
-ACTIONS={"shelf_add","shelf_rename","shelf_delete","retail_prices"}
+ACTIONS={"shelf_add","shelf_rename","shelf_delete","shelf_expand","retail_prices"}
 SHELF_FIELDS=("warehouseShelfId","warehouseId","shelfName","shelfPrefix","shelfRows","shelfColumns","shelfConnector","cellType")
 CELL_FIELDS=("warehouseShelfCellId","warehouseShelfCellCode","stockNum","useStatus","cellType","stuffCount")
 SKU_FIELDS=("goodsSkuId","goodsSkuOuterId","goodsName","goodsSkuSubName","goodsMode","goodsStatus")
@@ -106,6 +107,32 @@ def plan(broker,cookies,action,args):
             "shelfConnector":args.connector,"cellType":args.cell_type},{"shelves_digest":fingerprint(shelves),"new_cell_count":len(codes)}
     row=one(shelves,"warehouseShelfId",args.record_id)
     target={**{k:v for k,v in row.items() if k!="cells"},"cell_count":len(row["cells"]),"cells_digest":fingerprint(row["cells"])}
+    if action=="shelf_expand":
+        # The official edit form sends the existing identity/name/prefix/connector/type.
+        # Only monotonically expand a complete, empty grid; no renumbering or shrinking.
+        old_rows,old_columns=row.get("shelfRows"),row.get("shelfColumns")
+        if any(type(v) not in (str,int) or not re.fullmatch(r"[1-9][0-9]{0,2}",str(v)) or int(v)>100 for v in (old_rows,old_columns)):
+            raise BrokerError("Ukuran rak belum terverifikasi")
+        old_rows,old_columns=int(old_rows),int(old_columns)
+        if args.rows<old_rows or args.columns<old_columns or (args.rows,args.columns)==(old_rows,old_columns):
+            raise Denied("Perluasan harus menambah baris/kolom tanpa pengurangan")
+        name,prefix,connector,cell_type=(row.get(k) for k in ("shelfName","shelfPrefix","shelfConnector","cellType"))
+        if (not isinstance(name,str) or not name or name.strip()!=name or len(name)>100
+            or any(not isinstance(v,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,5}",v) for v in (prefix,connector))
+            or str(cell_type) not in ("1","2")):
+            raise BrokerError("Spesifikasi rak belum terverifikasi")
+        old_codes={f"{prefix}{r:02d}{connector}{c:02d}" for r in range(1,old_rows+1) for c in range(1,old_columns+1)}
+        actual=[c.get("warehouseShelfCellCode") for c in row["cells"]]
+        if len(actual)!=len(old_codes) or set(actual)!=old_codes or any(
+            type(c.get("stockNum")) not in (int,str) or str(c["stockNum"])!="0" or c.get("useStatus") not in ("normal","stock_empty")
+            for c in row["cells"]):
+            raise Denied("Perluasan hanya untuk rak kosong dengan grid lengkap")
+        new_codes={f"{prefix}{r:02d}{connector}{c:02d}" for r in range(1,args.rows+1) for c in range(1,args.columns+1)}
+        if any(c.get("warehouseShelfCellCode") in new_codes for other in shelves if other["warehouseShelfId"]!=args.record_id for c in other["cells"]):
+            raise Denied("Kode slot rak bertabrakan")
+        return SHELF_ROOT+"saveWarehouseShelf",{"warehouseId":args.warehouse_id,"warehouseShelfId":args.record_id,
+            "shelfName":name,"shelfPrefix":prefix,"shelfRows":args.rows,"shelfColumns":args.columns,
+            "shelfConnector":connector,"cellType":str(cell_type)},{**target,"shelves_digest":fingerprint(shelves),"additional_cells":len(new_codes-old_codes)}
     if action=="shelf_rename":
         if any(s["warehouseShelfId"]!=args.record_id and s.get("shelfName")==args.name for s in shelves):
             raise Denied("Nama rak sudah dipakai")
