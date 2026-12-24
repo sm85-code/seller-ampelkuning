@@ -25,12 +25,16 @@ def checked(result):
         raise BrokerError("Respons pengaturan promosi belum terverifikasi")
     return result
 
-def read_config(broker,cookies,args):
+def read_config(broker,cookies,args,upstream_id):
     raw=checked(request_json(broker,cookies,"GET",root(args)+"getAutoExtensionSetting?"+urlencode({"bizType":args.biz_type}),None)).get("autoExtensionSetting")
     if not isinstance(raw,dict) or not set(FIELDS+("shopList","bizList"))<=set(raw):
         raise BrokerError("Skema pengaturan promosi berubah")
     secrets=[c["value"] for c in cookies]
+    if not isinstance(raw["appAccountId"],str) or raw["appAccountId"]!=upstream_id:
+        raise Denied("Identitas akun pengaturan promosi tidak cocok")
     fields=project(raw,FIELDS,secrets)
+    # Verified accountId is an internal wire identifier; never project it into results.
+    fields["appAccountId"]=upstream_id
     if (fields["platform"]!=args.platform or fields["bizType"]!=args.biz_type
         or fields["toggle"] not in ("0","1") or not isinstance(fields["range"],str)
         or any(fields[k] is None and raw[k] is not None for k in FIELDS)):
@@ -46,15 +50,15 @@ def read_config(broker,cookies,args):
     biz_count=len(rows(raw,"bizList"))
     return raw,fields,shops,biz_count
 
-def status(broker,cookies,args):
-    raw,fields,shops,biz_count=read_config(broker,cookies,args)
+def status(broker,cookies,args,upstream_id):
+    raw,fields,shops,biz_count=read_config(broker,cookies,args,upstream_id)
     return {"platform":args.platform,"biz_type":args.biz_type,"enabled":fields["toggle"]=="1","range":fields["range"],
             "shops":[{"shopId":str(s["shopId"]),"shopName":s["shopName"]} for s in shops],
             "biz_count":biz_count,"config_sha256":digest(raw),
             "editable":fields["range"]=="shop" and not biz_count and set(raw)==set(FIELDS+("shopList","bizList"))}
 
-def plan(broker,cookies,args):
-    raw,fields,old_shops,biz_count=read_config(broker,cookies,args)
+def plan(broker,cookies,args,upstream_id):
+    raw,fields,old_shops,biz_count=read_config(broker,cookies,args,upstream_id)
     if (digest(raw)!=args.expected_config_sha256 or fields["range"]!="shop" or biz_count
         or set(raw)!=set(FIELDS+("shopList","bizList"))):
         raise Denied("Konfigurasi berubah atau memakai cakupan yang belum terverifikasi")

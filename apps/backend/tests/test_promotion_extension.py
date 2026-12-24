@@ -10,7 +10,7 @@ def test_promotion_extension_contract(mcp_env,monkeypatch):
     _,auth=login(env.client)
     access=auth["access_token"]
     original=env.broker._transport
-    base={"marketingAutoExtensionSettingId":"C","appAccountId":"A","subAppAccountId":"U","platform":"shopee","bizType":"voucher",
+    base={"marketingAutoExtensionSettingId":"C","appAccountId":"up-A","subAppAccountId":"U","platform":"shopee","bizType":"voucher",
         "toggle":"0","range":"shop","editLogId":None,"gmtCreate":"2026-12-24","gmtModified":"2026-12-24","shopList":[],"bizList":[]}
     shop={"shopId":"S","shopNick":"Synthetic","platformShopId":"P","isCnsc":"0","platform":"shopee","status":"normal"}
     selected={"shopId":"S","shopName":"Synthetic","platformShopId":"P","isCnsc":"0"}
@@ -33,7 +33,7 @@ def test_promotion_extension_contract(mcp_env,monkeypatch):
     assert status["editable"] and not status["enabled"]
     assert run(read,{"biz_type":"flashSale"})["isError"]
     state["result"]="fail";assert run(read,{})["isError"];state["result"]="success"
-    for bad in ([],{}, {**base,"toggle":"2"},{**base,"shopList":[{}]},{**base,"shopList":[selected,selected]}):
+    for bad in ([],{}, {**base,"appAccountId":"different"}, {**base,"toggle":"2"},{**base,"shopList":[{}]},{**base,"shopList":[selected,selected]}):
         state["config"]=bad
         assert run(read,{})["isError"]
     state["config"]=base

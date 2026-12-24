@@ -280,8 +280,6 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
-    if name==promotion.READ:
-        return promotion.status(broker,cookies,args)
     if name in price_move.READS:
         return price_move.status(broker,cookies,name,args)
     if name in retail_shelf.READS:
@@ -351,6 +349,8 @@ def execute_native(db,broker,user,name,args):
             raise Denied("Sesi tidak valid") from None
         broker._identity(context,cookies,"cookie")
         if not is_write:
+            if name==promotion.READ:
+                return promotion.status(broker,cookies,args,context.upstream_id)
             return status(broker,cookies,name,args)
         action=ACTIONS[name][0]
         target=None
@@ -363,7 +363,7 @@ def execute_native(db,broker,user,name,args):
         elif action in packaging.PATHS:
             path,fields,target=packaging.plan(broker,cookies,action,args)
         elif action==promotion.ACTION:
-            path,fields,target=promotion.plan(broker,cookies,args)
+            path,fields,target=promotion.plan(broker,cookies,args,context.upstream_id)
         elif action in price_move.ACTIONS:
             path,fields,target=price_move.plan(action,args)
         elif action in retail_shelf.ACTIONS:
