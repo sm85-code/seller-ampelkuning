@@ -40,6 +40,7 @@ export function display(input:unknown):string{
  return '—'
 }
 export function formatField(key:string,input:unknown,currency?:unknown){
+ if(/(?:Id|ID|SkuId|Channel)$/.test(key)&&input!=null&&(typeof input==='number'||typeof input==='string'))return String(input)
  if(/^(weight|packageWeight)$/.test(key)&&input!=null&&input!==''){
   const n=Number(input)
   return Number.isFinite(n)?n.toLocaleString('id-ID',{maximumFractionDigits:4})+' (satuan sumber belum tersedia)':display(input)
