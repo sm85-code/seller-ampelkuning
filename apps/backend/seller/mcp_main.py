@@ -103,6 +103,12 @@ SYNC_TOOLS = {SYNC_ORDERS, SYNC_PRODUCTS, SYNC_STORES, SYNC_TRACKING}
 
 
 TOOLS = {
+    "easyboss_native_create_purchase_draft": (NATIVE_ACTIONS["easyboss_native_create_purchase_draft"][1],"Buat draft PO satu SKU tunggal aktif, supplier dan gudang terverifikasi, IDR, nominal eksplisit. Tidak submit/approve otomatis. Dry run dan konfirmasi identik."),
+    "easyboss_native_review_purchase_order": (NATIVE_ACTIONS["easyboss_native_review_purchase_order"][1],"Submit draft atau approve PO waitAudit satu per satu, setelah verifikasi rincian dan konfirmasi eksplisit. Tidak membatalkan PO. Dry run dan konfirmasi identik."),
+    "easyboss_native_receive_purchase_order": (NATIVE_ACTIONS["easyboss_native_receive_purchase_order"][1],"Terima sebagian atau seluruh sisa satu SKU PO hasSend ke satu slot baik, tanpa stock opname aktif. Tidak mencetak label. Dry run dan konfirmasi identik."),
+    "easyboss_native_change_auto_pack_rule": (NATIVE_ACTIONS["easyboss_native_change_auto_pack_rule"][1],"Nonaktifkan satu aturan auto pack aktif, atau hapus satu aturan yang sudah nonaktif; tidak mengaktifkan automation atau mengubah metode pengiriman. Dry run dan konfirmasi identik."),
+    "easyboss_native_delete_price_template": (NATIVE_ACTIONS["easyboss_native_delete_price_template"][1],"Hapus satu template harga Shopee terverifikasi; persetujuan dampak wajib. Dry run dan konfirmasi identik."),
+    "easyboss_native_toggle_shopee_boost": (NATIVE_ACTIONS["easyboss_native_toggle_shopee_boost"][1],"Aktif/nonaktif boost Shopee tingkat akun; pertahankan pengaturan range dan pilihan produk tetap. Bukan iklan berbayar. Dry run dan konfirmasi identik."),
     "easyboss_native_lifecycle_products": (NATIVE_STATUS["easyboss_native_lifecycle_products"],"Daftar produk satu toko domestik aktif dengan status native onsale/forsale. 20 per halaman, termasuk kelayakan aksi siklus produk."),
     "easyboss_native_change_product_lifecycle": (NATIVE_ACTIONS["easyboss_native_change_product_lifecycle"][1],"List ulang, delist, atau hapus satu produk Shopee/TikTok/Lazada dari daftar native. Hapus hanya forsale dan acknowledge_delete wajib; tolak produk promosi/global. Dry run dan konfirmasi identik."),
     "easyboss_native_create_shelf_slot": (NATIVE_ACTIONS["easyboss_native_create_shelf_slot"][1],"Tambah satu slot pada rak terverifikasi; kode unik, tanpa stock opname aktif. Dry run dan konfirmasi identik."),
