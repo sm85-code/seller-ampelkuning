@@ -251,6 +251,13 @@ class NativeStocktakeCreate(NativeWarehouseSlotAccount,NativeConfirmation):
     name: str = Field(min_length=1,max_length=50,pattern=r"^\S(?:.*\S)?$")
     acknowledge_full_warehouse: bool = False
 
+class NativeStocktakeCount(NativeWarehouseAction):
+    goods_sku_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    slot_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    counted_quantity: int = Field(ge=0,le=1000000000,strict=True)
+    note: str = Field("",max_length=200)
+    acknowledge_physical_count: bool = False
+
 class NativeStocktakeFinish(NativeWarehouseAction):
     acknowledge_stock_adjustment: bool = False
 
@@ -383,6 +390,7 @@ ACTIONS = {
     "easyboss_native_delete_shelf_slot": ("slot_delete",NativeSlotRemoval),
     "easyboss_native_recycle_shelf_slot": ("slot_recycle",NativeSlotRemoval),
     "easyboss_native_create_stocktake": ("stocktake_create",NativeStocktakeCreate),
+    "easyboss_native_save_stocktake_count": ("stocktake_count",NativeStocktakeCount),
     "easyboss_native_submit_stocktake": ("stocktake_submit",NativeStocktakeFinish),
     "easyboss_native_complete_stocktake": ("stocktake_complete",NativeStocktakeFinish),
     "easyboss_native_update_promotion_extension": (promotion.ACTION,NativePromotionExtensionUpdate),
@@ -418,6 +426,7 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    followup.COUNT_READ: NativeWarehouseRecord,
     promo_details.DETAIL: NativeTikTokPromotion,
     promo_details.ITEMS: NativeTikTokPromotionItems,
     operations.PO_DETAIL: NativePurchaseDetail,
@@ -470,6 +479,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name==followup.COUNT_READ:
+        return followup.stocktake_items(broker,cookies,args)
     if name in (promo_details.DETAIL,promo_details.ITEMS):
         return promo_details.status(broker,cookies,name,args)
     if name==operations.PO_DETAIL:
@@ -632,10 +643,12 @@ def execute_native(db,broker,user,name,args):
                 lifecycle.check_response(response,fields)
             if action in followup.ACTIONS:
                 followup.check_response(action,response)
+                if action=="stocktake_count":
+                    followup.verify_count(broker,cookies,args)
             if action=="collect_claim":
                 collect.check_claim_response(response)
             result_status="accepted"
-            return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":action=="po_edit_draft" or action in promo_details.ACTIONS,
+            return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":action in ("po_edit_draft","stocktake_count") or action in promo_details.ACTIONS,
                     "parameters":parameters,"upstream_dispatched":True,**extra}
         finally:
             db.get(NativeDispatch,key).status=result_status

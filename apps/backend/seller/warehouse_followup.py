@@ -3,14 +3,15 @@
 No arbitrary request body, implicit stock adjustments or automatic submission.
 """
 from seller.easyboss import BrokerError, Denied
-from seller.mcp_read import xhr, request_json, project
+from seller.mcp_read import xhr, request_json, project, rows, string_ids
 from seller.retail_shelf_actions import shelf_list, fingerprint, one
 from seller.warehouse_catalog_extra import slot_query
 from types import SimpleNamespace
 
 ROOT="/api/warehouse/setting/"
 TAKE="/api/warehouse/warehouse_take_stock/"
-ACTIONS={"slot_create","slot_rename","slot_delete","slot_recycle","stocktake_create","stocktake_submit","stocktake_complete"}
+ACTIONS={"slot_create","slot_rename","slot_delete","slot_recycle","stocktake_create","stocktake_submit","stocktake_complete","stocktake_count"}
+COUNT_READ="easyboss_native_stocktake_items"
 
 def stocktake_counts(broker,cookies):
     return xhr(broker,cookies,"warehouse_stocktake_counts",{})["counts"]
@@ -41,7 +42,58 @@ def empty_slot(row):
     if any(type(row.get(k)) not in (int,str) or str(row[k])!="0" for k in ("stockNum","stuffCount")) or row.get("useStatus") not in ("normal","stock_empty"):
         raise Denied("Slot masih berisi stok/barang atau status belum terverifikasi")
 
+def stocktake_items(broker,cookies,args):
+    result=request_json(broker,cookies,"POST",TAKE+"getTaskDetail",{"warehouseTakeStockTaskId":args.record_id})
+    task=result.get("taskDetail")
+    if result.get("result") not in ("success",True) or not isinstance(task,dict) or str(task.get("warehouseTakeStockTaskId"))!=args.record_id or task.get("status") not in ("wait","taking","wait_confirm","complete","cancel"):
+        raise Denied("Tugas stock opname tidak terverifikasi")
+    result=request_json(broker,cookies,"POST",TAKE+"searchTaskGoodsSkuList",{
+        "warehouseTakeStockTaskId":args.record_id,"page":args.page,"pageSize":20,"sortField":"goodsName","sortType":"asc",
+        "goodsSkuOuterIdRp":"ss","goodsNameRp":"ss","foreignGoodsNameRp":"ss","warehouseShelfCellCodeRp":"ss"})
+    if result.get("result") not in ("success",True):
+        raise BrokerError("Baris stock opname tidak tersedia")
+    items=[]
+    secrets=[c["value"] for c in cookies]
+    for row in rows(result,"list"):
+        goods=row.get("goodsSkuInfo")
+        if not isinstance(goods,dict) or not goods.get("goodsSkuId") or not goods.get("goodsSkuOuterId") or row.get("warehouseShelfCellId") in (None,"","0"):
+            raise BrokerError("Identitas SKU/slot stock opname belum terverifikasi")
+        value=string_ids(project(row,("warehouseShelfCellId","warehouseShelfCellCode","cellType","currentStockNum","takeStockNum","appNote","takeResult","adjustResult"),secrets),("warehouseShelfCellId",))
+        value["goodsSkuInfo"]=string_ids(project(goods,("goodsSkuId","goodsSkuOuterId","goodsName","goodsSkuSubName"),secrets),("goodsSkuId",))
+        items.append(value)
+    total=result.get("total")
+    keys={(r["warehouseShelfCellId"],r["goodsSkuInfo"]["goodsSkuId"]) for r in items}
+    if type(total) is not int or total<0 or len(items)!=min(20,max(0,total-(args.page-1)*20)) or len(keys)!=len(items):
+        raise BrokerError("Pagination atau identitas baris stock opname berubah")
+    return {"record_id":args.record_id,"status":task["status"],"rows":items,"total":total,"page":args.page,"page_size":20,
+        "complete":args.page*20>=total,"task_digest":fingerprint(task),"evidence":"native_ui_contract_empty_live_account"}
+
+def count_plan(broker,cookies,args):
+    data=stocktake_items(broker,cookies,args)
+    if data["status"]!="taking" or not args.acknowledge_physical_count:
+        raise Denied("Hanya tugas sedang dihitung dengan konfirmasi hasil hitung fisik")
+    matches=[r for r in data["rows"] if r["warehouseShelfCellId"]==args.slot_id and r["goodsSkuInfo"]["goodsSkuId"]==args.goods_sku_id]
+    if len(matches)!=1:
+        raise Denied("Baris SKU dan slot tidak ditemukan atau ambigu")
+    row=matches[0]
+    if type(row.get("currentStockNum")) not in (int,str) or not str(row["currentStockNum"]).isdigit():
+        raise Denied("Jumlah stok sistem belum terverifikasi")
+    return TAKE+"saveTakeTakeStorage",{"warehouseTakeStockTaskId":args.record_id,"dataList":[{
+        "goodsSkuId":args.goods_sku_id,"goodsSkuOuterId":row["goodsSkuInfo"]["goodsSkuOuterId"],
+        "warehouseShelfCellId":args.slot_id,"takeStockNum":args.counted_quantity,"appNote":args.note}]},{
+        "record_id":args.record_id,"row":row,"task_digest":data["task_digest"],"counted_quantity":args.counted_quantity,
+        "difference":args.counted_quantity-int(row["currentStockNum"]),"submit":False,"stock_adjustment":False}
+
+def verify_count(broker,cookies,args):
+    data=stocktake_items(broker,cookies,args)
+    matches=[r for r in data["rows"] if r["warehouseShelfCellId"]==args.slot_id and r["goodsSkuInfo"]["goodsSkuId"]==args.goods_sku_id]
+    if data["status"]!="taking" or len(matches)!=1 or str(matches[0].get("takeStockNum"))!=str(args.counted_quantity) or (matches[0].get("appNote") or "")!=args.note:
+        raise BrokerError("Hasil hitung belum terverifikasi; periksa tugas sebelum mencoba ulang")
+    return True
+
 def plan(broker,cookies,action,args):
+    if action=="stocktake_count":
+        return count_plan(broker,cookies,args)
     if action=="stocktake_create":
         warehouses=xhr(broker,cookies,"warehouse_list",{})["warehouses"]
         if sum(str(r.get("warehouseId"))==args.warehouse_id for r in warehouses)!=1:

@@ -87,3 +87,61 @@ def test_slot_and_stocktake_followup(mcp_env,monkeypatch):
     state["response"]={"result":"success","takeNumLessLockNumSkuList":[{}]}
     preview=run("complete_stocktake",finish)["structuredContent"]
     assert run("complete_stocktake",{**finish,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]})["isError"]
+
+def test_stocktake_single_count(mcp_env,monkeypatch):
+    env=mcp_env
+    _,auth=login(env.client)
+    access=auth["access_token"]
+    original=env.broker._transport
+    task={"warehouseTakeStockTaskId":"T","status":"taking"}
+    row={"warehouseShelfCellId":"C","warehouseShelfCellCode":"A1","currentStockNum":10,"takeStockNum":None,"appNote":"","goodsSkuInfo":{"goodsSkuId":"I","goodsSkuOuterId":"SKU"}}
+    state={"task":task,"rows":[row],"total":1,"read_ok":True,"readback":True}
+    writes=[]
+    def handler(req):
+        path=req.url.path
+        if path==TAKE+"getTaskDetail":
+            return httpx.Response(200,json={"result":"success","taskDetail":state["task"]})
+        if path==TAKE+"searchTaskGoodsSkuList":
+            return httpx.Response(200,json={"result":"success" if state["read_ok"] else "failure","list":state["rows"],"total":state["total"]})
+        if path==TAKE+"saveTakeTakeStorage":
+            fields=parse_qs(req.content.decode(),keep_blank_values=True)
+            writes.append(fields)
+            if state["readback"]:
+                row["takeStockNum"]=int(fields["dataList[0][takeStockNum]"][0])
+                row["appNote"]=fields["dataList[0][appNote]"][0]
+            return httpx.Response(200,json={"result":"success"})
+        return original.handle_request(req)
+    monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
+    def run(name,args):
+        return call(env.client,access,"easyboss_native_"+name,{"account_id":"A",**args})
+    read={"record_id":"T"}
+    args={**read,"goods_sku_id":"I","slot_id":"C","counted_quantity":7,"note":"Counted","acknowledge_physical_count":True}
+    assert run("stocktake_items",read)["structuredContent"]["rows"][0]["goodsSkuInfo"]["goodsSkuId"]=="I"
+    assert run("stocktake_items",{"record_id":"X"})["isError"]
+    state["read_ok"]=False
+    assert run("stocktake_items",read)["isError"]
+    state["read_ok"]=True
+    state["rows"]=[{**row,"goodsSkuInfo":None}]
+    assert run("stocktake_items",read)["isError"]
+    state["rows"]=[row]
+    state["total"]=2
+    assert run("stocktake_items",read)["isError"]
+    state["total"]=1
+    task["status"]="wait"
+    assert run("save_stocktake_count",args)["isError"]
+    task["status"]="taking"
+    assert run("save_stocktake_count",{**args,"acknowledge_physical_count":False})["isError"]
+    assert run("save_stocktake_count",{**args,"slot_id":"X"})["isError"]
+    row["currentStockNum"]=None
+    assert run("save_stocktake_count",args)["isError"]
+    row["currentStockNum"]=10
+    preview=run("save_stocktake_count",args)["structuredContent"]
+    assert preview["target"]["difference"]==-3 and not preview["upstream_dispatched"] and not writes
+    confirmed={**args,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]}
+    assert run("save_stocktake_count",confirmed)["structuredContent"]["completion_verified"]
+    assert len(writes)==1 and writes[0]["dataList[0][goodsSkuOuterId]"]==["SKU"]
+    assert run("save_stocktake_count",confirmed)["isError"]
+    state["readback"]=False
+    args["counted_quantity"]=4
+    preview=run("save_stocktake_count",args)["structuredContent"]
+    assert run("save_stocktake_count",{**args,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]})["isError"]
