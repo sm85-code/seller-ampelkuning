@@ -3,6 +3,8 @@ from seller.easyboss import BrokerError
 
 # path, response key, mode, allowlisted scalar fields, identity, description
 CONFIG_READS = {
+    "system_tax_settings": ("/api/logistics/tax_setting/getShopTaxSetting","settingGroupList","tax",
+        (),None,"Grup pengaturan pajak toko dan opsi negara/jenis pajak; tanpa nomor pajak atau data pribadi"),
     "order_process_settings": ("/api/order/op_setting/getOpSetting","opSetting","settings",
         ("useOldOpVersion","notMatchAuditRuleActionNextStep","isOpenPackageWaitAudit","isShowPurchaseTab",
          "isForceUseStorage","isPushStockOutPackageItemToThirdWarehouse","isUnpaidAutoUseStorage",
@@ -54,6 +56,23 @@ def config_payload(key,args):
 def output_config(key,result,args,secrets):
     from seller.mcp_read import project,rows,string_ids,safe_value,page_info
     path,group,mode,fields,identity,_=CONFIG_READS[key]
+    if mode=="tax":
+        groups=[]
+        for raw in rows(result,group):
+            entry=project(raw,("key","name"),secrets)
+            settings=raw.get("shopSettingMap")
+            if set(entry)!={"key","name"} or any(not isinstance(v,str) or not v for v in entry.values()):
+                raise BrokerError("Skema grup pajak berubah")
+            if not isinstance(settings,(dict,list)) or len(settings)>1000:
+                raise BrokerError("Skema daftar pengaturan pajak berubah")
+            groups.append({**entry,"setting_entry_count":len(settings)})
+        options={}
+        for field in ("countryOptions","taxTypeOptions"):
+            values=[project(raw,("value","label"),secrets) for raw in rows(result,field)]
+            if any(set(v)!={"value","label"} or any(not isinstance(x,str) or not x for x in v.values()) for v in values):
+                raise BrokerError("Skema opsi pajak berubah")
+            options[field]=values
+        return {"operation":key,"groups":groups,**options,"tax_identifiers_omitted":True}
     if mode=="settings":
         data=project(result.get(group),fields,secrets)
         if set(data)!=set(fields) or any(type(v) not in (str,int,bool) for v in data.values()):
