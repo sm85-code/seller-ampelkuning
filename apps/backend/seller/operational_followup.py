@@ -65,9 +65,21 @@ def plan(broker,cookies,action,args):
             raise Denied("Konfirmasi pembuatan draft PO diperlukan")
         supplier=one(xhr(broker,cookies,"purchase_suppliers",{"page":args.supplier_page})["rows"],"goodsSupplierId",args.supplier_id)
         wh=warehouse(broker,cookies,args.warehouse_id)
-        sku=one(xhr(broker,cookies,"warehouse_goods_single",{"page":args.sku_page})["goods"],"goodsSkuId",args.goods_sku_id)
-        if sku.get("goodsMode")!="single" or sku.get("goodsStatus") not in ("normal","1"):
-            raise Denied("SKU tunggal aktif belum terverifikasi")
+        lines=getattr(args,"lines",None) or [args]
+        if len({line.goods_sku_id for line in lines})!=len(lines):
+            raise Denied("SKU PO tidak boleh duplikat")
+        pages={}
+        verified_skus=[]
+        purchase_lines=[]
+        for line in lines:
+            if line.sku_page not in pages:
+                pages[line.sku_page]=xhr(broker,cookies,"warehouse_goods_single",{"page":line.sku_page})["goods"]
+            sku=one(pages[line.sku_page],"goodsSkuId",line.goods_sku_id)
+            if sku.get("goodsMode")!="single" or sku.get("goodsStatus") not in ("normal","1"):
+                raise Denied("SKU tunggal aktif belum terverifikasi")
+            verified_skus.append(sku)
+            purchase_lines.append({"goodsSkuId":line.goods_sku_id,"purchaseNum":line.quantity,"purchasePrice":line.unit_price,
+                "customPurchasePrice":line.unit_price,"totalPurchasePrice":line.quantity*line.unit_price})
         account=checked(request_json(broker,cookies,"GET","/api/auth/account/getAccountInfo",None))
         if not isinstance(account.get("extConfig"),dict) or account["extConfig"].get("currency")!=args.currency:
             raise Denied("Gunakan mata uang akun native")
@@ -79,17 +91,20 @@ def plan(broker,cookies,action,args):
                 raise ValueError
         except ValueError:
             raise Denied("Tanggal PO/estimasi tiba tidak valid") from None
-        line_total=args.quantity*args.unit_price
-        total=line_total+args.shipping_fee+args.other_fee
+        total=sum(line["totalPurchasePrice"] for line in purchase_lines)+args.shipping_fee+args.other_fee
         fields={"supplierId":args.supplier_id,"warehouseId":args.warehouse_id,"shippingFee":args.shipping_fee,"otherFee":args.other_fee,
             "gmtPredictArrival":args.arrival_at,"accountNote":args.note,"modifyNote":"","customCurrency":args.currency,
             "customShippingFeeCurrency":args.currency,"customOtherFeeCurrency":args.currency,"goodsShareFeeType":"1",
             "updateShippingInformationType":"0","shippingInfoList":[{"platformOrderSn":"","waybillCode":"","logisticsName":""}],
             "createType":"sku","gmtCustomCreate":args.created_at,"isFromGoodsSuggest":0,"saveOption":"save",
-            "goodsSkuList":[{"goodsSkuId":args.goods_sku_id,"purchaseNum":args.quantity,"purchasePrice":args.unit_price,
-                "customPurchasePrice":args.unit_price,"totalPurchasePrice":line_total}],
+            "goodsSkuList":purchase_lines,
             "customOtherFeeCurrencyPrice":args.other_fee,"customShippingFeeCurrencyPrice":args.shipping_fee,"customCurrencyPrice":total}
-        return PO+"addGoodsPurchaseOrder",fields,{"supplier":supplier,"warehouse":wh,"sku":sku,"total":total,"currency":args.currency,"draft_only":True}
+        target={"supplier":supplier,"warehouse":wh,"total":total,"currency":args.currency,"draft_only":True}
+        if getattr(args,"lines",None):
+            target["skus"]=verified_skus
+        else:
+            target["sku"]=verified_skus[0]
+        return PO+"addGoodsPurchaseOrder",fields,target
     if action in ("po_submit","po_approve"):
         row,expected=po_row(broker,cookies,args)
         if not args.acknowledge_purchase:
@@ -110,17 +125,31 @@ def plan(broker,cookies,action,args):
         row=one(candidates,"goodsPurchaseOrderId",args.record_id)
         if row.get("status")!="hasSend" or row.get("createType")!="sku" or str(row.get("warehouse",{}).get("warehouseId"))!=args.warehouse_id:
             raise Denied("PO belum dikirim, bukan SKU biasa, atau gudang berbeda")
-        item=one(rows(row,"goodsPurchaseOrderSkuList"),"goodsSkuId",args.goods_sku_id)
-        remaining=quantity(item.get("purchaseNum"))-quantity(item.get("receiveNum"))-quantity(item.get("returnNum"))
-        if item.get("boxSn") not in (None,"") or remaining<args.quantity:
-            raise Denied("Penerimaan melebihi sisa atau SKU memakai nomor boks")
-        slot=one(all_slots(broker,cookies,args.warehouse_id),"warehouseShelfCellId",args.slot_id)
-        if str(slot.get("cellType"))!="1" or slot.get("useStatus") not in ("normal","used","stock_empty"):
-            raise Denied("Slot penerimaan tidak terverifikasi atau rusak")
+        lines=getattr(args,"lines",None) or [args]
+        if len({line.goods_sku_id for line in lines})!=len(lines):
+            raise Denied("SKU penerimaan tidak boleh duplikat")
+        items=rows(row,"goodsPurchaseOrderSkuList")
+        slots=all_slots(broker,cookies,args.warehouse_id)
+        receipt_lines=[]
+        verified_lines=[]
+        for line in lines:
+            item=one(items,"goodsSkuId",line.goods_sku_id)
+            remaining=quantity(item.get("purchaseNum"))-quantity(item.get("receiveNum"))-quantity(item.get("returnNum"))
+            if item.get("boxSn") not in (None,"") or remaining<line.quantity:
+                raise Denied("Penerimaan melebihi sisa atau SKU memakai nomor boks")
+            slot=one(slots,"warehouseShelfCellId",line.slot_id)
+            if str(slot.get("cellType"))!="1" or slot.get("useStatus") not in ("normal","used","stock_empty"):
+                raise Denied("Slot penerimaan tidak terverifikasi atau rusak")
+            receipt_lines.append({"goodsSkuId":line.goods_sku_id,"storageList":[{"warehouseShelfCellId":line.slot_id,"receiveNum":line.quantity,"boxSn":""}]})
+            verified_lines.append({"sku_id":line.goods_sku_id,"remaining":remaining,"receive":line.quantity,"slot":slot})
+        target={"po_sha256":fingerprint(row)}
+        if getattr(args,"lines",None):
+            target["lines"]=verified_lines
+        else:
+            target.update(verified_lines[0])
         return PO+"batchReceiveGoodsPurchaseOrder",{"receiveGoodsPurchaseOrderList":[{
             "goodsPurchaseOrderId":args.record_id,"goodsPurchaseOrderInternalSn":args.order_number,
-            "receiveSkuList":[{"goodsSkuId":args.goods_sku_id,"storageList":[{"warehouseShelfCellId":args.slot_id,"receiveNum":args.quantity,"boxSn":""}]}],
-            "isPrintGoodsBarCode":"0"}]},{"po_sha256":fingerprint(row),"sku_id":args.goods_sku_id,"remaining":remaining,"receive":args.quantity,"slot":slot}
+            "receiveSkuList":receipt_lines,"isPrintGoodsBarCode":"0"}]},target
     if action in ("pack_disable","pack_delete"):
         raw=checked(request_json(broker,cookies,"GET",PACK+"searchRuleList",None))
         data=rows(raw,"opOrderPackageAutoArrangeRuleList")

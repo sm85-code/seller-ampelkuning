@@ -36,6 +36,17 @@ def test_operational_contract(monkeypatch):
     sku["goodsStatus"]="normal";account["extConfig"]["currency"]="USD"
     with pytest.raises(Denied):plan("po_create_draft",**create)
     account["extConfig"]["currency"]="IDR"
+    sku2={**sku,"goodsSkuId":"J"}
+    reads["warehouse_goods_single"]["goods"].append(sku2)
+    line1=SimpleNamespace(goods_sku_id="I",sku_page=1,quantity=2,unit_price=10)
+    line2=SimpleNamespace(goods_sku_id="J",sku_page=1,quantity=3,unit_price=20)
+    _,multi_fields,multi_target=plan("po_create_draft",**{**create,"lines":[line1,line2]})
+    assert multi_fields["customCurrencyPrice"]==86 and multi_fields["saveOption"]=="save"
+    assert [item["goodsSkuId"] for item in multi_fields["goodsSkuList"]]==["I","J"]
+    assert multi_target["skus"]==[sku,sku2]
+    with pytest.raises(Denied):plan("po_create_draft",**{**create,"lines":[line1,line1]})
+    line2.sku_page=2
+    assert plan("po_create_draft",**{**create,"lines":[line1,line2]})[1]["customCurrencyPrice"]==86
     review=dict(operation="submit",page=1,record_id="P",acknowledge_purchase=True)
     assert plan("po_submit",**review)[0].endswith("batchSubmitAuditGoodsPurchaseOrder")
     for bad in ({"acknowledge_purchase":False},{"operation":"approve"}):
@@ -54,6 +65,15 @@ def test_operational_contract(monkeypatch):
     slot["cellType"]="2"
     with pytest.raises(Denied):plan("po_receive",**receive)
     slot["cellType"]="1"
+    order["goodsPurchaseOrderSkuList"].append({"goodsSkuId":"J","purchaseNum":"8","receiveNum":"2","returnNum":"1","boxSn":""})
+    receive1=SimpleNamespace(goods_sku_id="I",slot_id="C",quantity=3)
+    receive2=SimpleNamespace(goods_sku_id="J",slot_id="C",quantity=5)
+    _,multi_fields,multi_target=plan("po_receive",**{**receive,"lines":[receive1,receive2]})
+    assert [row["goodsSkuId"] for row in multi_fields["receiveGoodsPurchaseOrderList"][0]["receiveSkuList"]]==["I","J"]
+    assert [row["remaining"] for row in multi_target["lines"]]==[3,5]
+    with pytest.raises(Denied):plan("po_receive",**{**receive,"lines":[receive1,receive1]})
+    receive2.quantity=6
+    with pytest.raises(Denied):plan("po_receive",**{**receive,"lines":[receive1,receive2]})
     packargs=dict(record_id="R",acknowledge_rule_change=True)
     assert plan("pack_disable",**packargs)[1]["isEnabled"]=="0"
     with pytest.raises(Denied):plan("pack_delete",**packargs)

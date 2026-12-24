@@ -1,0 +1,3 @@
+# Native multi-SKU purchase workflow
+
+The authenticated EasyBoss UI module index-113ae109.js maps every selected SKU to goodsSkuList, and index-d38e0046.js builds receiveSkuList grouped by goodsSkuId/storageList. Extend the already bounded PO operations using two distinct tools and 2–10 distinct active SKUs. IDR only; draft only; no automatic submission or approval. Each receipt line must belong to the same hasSend SKU PO and use a verified non-defective slot; quantity cannot exceed remaining purchase less receipts and returns; active stocktake and box-based entries are blocked. Preserve the previous single-SKU arguments and confirmation target. No live PO or stock changes. Populated account and actual write read-back remain unverified.
