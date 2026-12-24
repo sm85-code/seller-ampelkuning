@@ -20,6 +20,7 @@ from seller import warehouse_details as warehouse
 from seller import warehouse_transaction_actions as transactions
 from seller import supplier_actions as suppliers
 from seller.warehouse_catalog_extra import slot_query
+from seller.order_work_stats import work_query, outbound_options
 import json
 
 ORDER_SYNC = "/api/order/purchase/rsyncOpOrderByRange"
@@ -147,6 +148,8 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    "easyboss_native_order_work_statistics": NativeWarehouseSlots,
+    "easyboss_native_outbound_business_options": NativeAccount,
     "easyboss_native_warehouse_slots": NativeWarehouseSlots,
     "easyboss_native_warehouse_slot_counts": NativeWarehouseSlotAccount,
     "easyboss_native_warehouse_transaction_detail": NativeWarehouseTransactionDetail,
@@ -187,6 +190,10 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name=="easyboss_native_order_work_statistics":
+        return work_query(broker,cookies,args)
+    if name=="easyboss_native_outbound_business_options":
+        return outbound_options(broker,cookies)
     if name in ("easyboss_native_warehouse_slots","easyboss_native_warehouse_slot_counts"):
         return slot_query(broker,cookies,args,counts=name.endswith("_counts"))
     if name=="easyboss_native_warehouse_transaction_detail":
