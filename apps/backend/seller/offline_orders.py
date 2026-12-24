@@ -61,7 +61,7 @@ def plan(b,c,action,a):
     if total<0:
         raise Denied("Diskon melebihi nilai barang")
     item={"goodsSkuId":a.goods_sku_id,"goodsSkuOuterId":sku["goodsSkuOuterId"],"goodsName":sku["goodsName"],"quantity":a.quantity,"price":price}
-    fields={"shopId":a.store_id,"warehouseId":a.warehouse_id,"currency":"IDR","goodsSkuList":[item],"discountAmount":a.discount,"paymentMethod":a.payment_method,"automaticMoveInShipped":0}
+    fields={"shopId":a.store_id,"warehouseId":a.warehouse_id,"currency":"IDR","goodsSkuList":[item],"discountAmount":a.discount,"paymentMethod":a.payment_method,"isAutomatic":"0","printTicket":False,"automaticMoveInShipped":0}
     target={"shop_id":a.store_id,"warehouse_id":a.warehouse_id,"sku":item,"available_stock":quantity(matches[0]["availableStockNum"]),"counts":counts,"auto_ship":False,"auto_finish":False}
     if kind=="manual":
         try: datetime.strptime(a.order_time,"%Y-%m-%d %H:%M:%S")

@@ -26,3 +26,9 @@ Production stays on GIO, seller.ampelkuning.com, easyboss-mcp.ampelkuning.com. E
 3. Check Sync menu for stale/failed datasets; manually queue read-only local refresh if eligible. Do not repeat uncertain write operations; use audit/readback to reconcile. For shipment choose drop-off if offered, Lazada follows native contract, pickup explicit if no drop-off.
 4. Check five container health states, public /api/health and MCP /health, database revision, snapshot freshness, and audit logs. Failed release: restore previous image tags and runtime; avoid destructive downgrade after real billing data. Back up before any merge/deploy. Restore into isolated database before restoring production; require owner authorization for replacing production data.
 5. PWA shell does not cache API/OAuth/MCP. Keep browser session secure; use logout, restrict access, rotate credentials per operational procedure. Actual customer acceptance, peak concurrency capacity, long-term recovery and full native EasyBoss parity are separate limits; do not market unverified capabilities.
+
+## Langkah 3 follow-up — bounded native capabilities
+
+PR #99–#106 extend manual/retail orders, scan inspection and warehouse returns, SKU matching, TikTok/Lazada draft editors, marketing campaign lifecycle, aftersales bookkeeping and shelf inventory/transfer. Retail creation explicitly disables native automation and ticket printing. These tools retain Super Admin authorization, typed input, verified ownership/state, dry run and one-time confirmation. The three paid Hot Sale features remain excluded. No automatic cancellation or ERP connection.
+
+Empty upstream inventories, drafts and returns are not populated with fictitious transactions. CI uses isolated fixtures; successful reads and mocked write contracts are not evidence of a completed real transaction. The per-page inventory continues to identify operations without verified contracts; do not claim full native parity.

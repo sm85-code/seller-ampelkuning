@@ -9,7 +9,7 @@ from seller.store_operations import require_tiktok_active
 from seller.retail_shelf_actions import one,fingerprint
 
 OPTIONS="easyboss_native_other_draft_options"
-ACTIONS={"other_draft_create","other_draft_publish"}
+ACTIONS={"other_draft_create","other_draft_publish","other_draft_edit"}
 require=d.require
 
 def root(a): return "/api/platform/"+a.platform+"/move/collect_box/"
@@ -105,7 +105,6 @@ def tiktok_item(a,raw,warehouses,brands,item):
     return item
 
 def lazada_item(a,raw,item):
-    require(not a.variant_axes and not a.variants,"Pembuatan varian Lazada masih memerlukan editor native")
     rules={r["name"]:r for r in raw["rules"]}
     require("brand" in rules,"Pilihan merek belum terverifikasi")
     brand=one(rules["brand"]["options"],"brandId",a.brand_id)
@@ -115,8 +114,15 @@ def lazada_item(a,raw,item):
     known_base={"title","notes","shortNotes","packageHeight","packageLength","packageWidth","weight"}
     known_sku={"price","stock","itemNum"}
     require(set(supplied)<=set(rules),"Atribut Lazada tidak tersedia")
+    axes=a.variant_axes
+    require(bool(axes)==bool(a.variants),"Varian harus lengkap")
+    sale_rules={k:r for k,r in rules.items() if r["group"]=="saleProp"}
+    axis_names={x.name for x in axes}
+    require(len(axis_names)==len(axes) and axis_names<=set(sale_rules),"Dimensi variasi tidak sesuai kategori")
     for k,r in rules.items():
-        if r["group"]=="subProp":
+        if r["group"]=="saleProp":
+            require(k not in supplied and (not r["isMandatory"] or k in axis_names),"Atribut variasi wajib belum terisi")
+        elif r["group"]=="subProp":
             values=supplied.get(k,[])
             require(not (r["isMandatory"] or (r.get("isKeyProp") and r["options"])) or values,"Isi atribut wajib/key prop")
             if not values:continue
@@ -127,7 +133,24 @@ def lazada_item(a,raw,item):
             sub[k]=values if multi else values[0]
         else:require(k not in supplied and (not r["isMandatory"] or k in known_base|known_sku),"Kategori memerlukan isian tambahan")
     sku={"itemNum":a.sku,"originPrice":"","price":a.price,"stock":a.stock,"systemPrice":a.price,"specialFromDate":"","specialToDate":"","specialPrice":"","weight":a.weight_kg,"packageHeight":a.height_cm,"packageLength":a.length_cm,"packageWidth":a.width_cm}
-    item.update(notes=a.description,shortNotes=a.description,skuMap={";;;":sku},singleSkuMap={";;;":sku},salePropType="singleItem",saleAttributeConfigList=[],saleAttributeValueMap={},subAttributeValueMap=sub,dangers=[],originPrice="",originSalePrice="",packageContent="",preorderDays="",preorderEnable="No",thumbnail="",video="",warranty="",warrantyProduct="",warrantyType="",sizeChart="",sourceItemMetaInfo={},packageHeight=a.height_cm,packageLength=a.length_cm,packageWidth=a.width_cm,weight=a.weight_kg)
+    config=[]; value_map={}; skus={";;;":sku}
+    if axes:
+        combinations=set(product(*(x.options for x in axes)))
+        require(len(combinations)==len(a.variants) and combinations=={tuple(v.options) for v in a.variants} and len({v.sku for v in a.variants})==len(a.variants),"Kombinasi SKU belum lengkap atau duplikat")
+        keys={}
+        for i,x in enumerate(axes):
+            rule=sale_rules[x.name]; kind=rule["inputType"]
+            allowed={v["name"] for v in rule["options"]}
+            require(kind in ("text","enumInput","multiEnumInput","singleSelect","multiSelect") and len(set(x.options))==len(x.options) and (kind=="text" or set(x.options)<=allowed),"Opsi variasi Lazada belum terverifikasi")
+            has_image=int(i==0 and x.name!="size")
+            config.append({"name":x.name,"customize":0,"hasImage":has_image})
+            value_map[x.name]={}
+            for j,value in enumerate(x.options):
+                key=value if kind in ("singleSelect","multiSelect") else x.name+str(1700000000000+i*100+j)
+                keys[i,value]=key
+                value_map[x.name][key]={"name":value,"imgUrls":[]}
+        skus={";"+";".join(keys[i,v] for i,v in enumerate(line.options))+";":{**sku,"itemNum":line.sku,"price":line.price,"systemPrice":line.price,"stock":line.stock} for line in a.variants}
+    item.update(notes=a.description,shortNotes=a.description,skuMap=skus,salePropType="multiple" if axes else "singleItem",saleAttributeConfigList=config,saleAttributeValueMap=value_map,subAttributeValueMap=sub,dangers=[],originPrice="",originSalePrice="",packageContent="",preorderDays="",preorderEnable="No",thumbnail="",video="",warranty="",warrantyProduct="",warrantyType="",sizeChart="",sourceItemMetaInfo={},packageHeight=a.height_cm,packageLength=a.length_cm,packageWidth=a.width_cm,weight=a.weight_kg)
     return item
 
 def create_plan(b,c,a):
@@ -139,14 +162,18 @@ def create_plan(b,c,a):
     if a.platform=="lazada":fields["collectBoxDetailId"]=""
     return root(a)+"createCollectBoxItem",fields,{"draft_only":True,"platform":a.platform,"store_id":a.store_id,"title":a.title,"category":category,"sku_count":len(item["skuMap"]),"currency":"IDR","snapshot_sha256":fingerprint(item)}
 
-def publish_plan(b,c,a):
-    require(a.acknowledge_publish,"Publikasi memerlukan persetujuan eksplisit")
+def existing_detail(b,c,a):
     require(product_lifecycle.shop(b,c,a).get("site")=="ID","Hanya toko Indonesia")
     data=xhr(b,c,"drafts_"+a.platform,{"platform":a.platform,"status":"unpublished","page":a.page,"page_size":20},[a.store_id])
     r=one(data["drafts"],"collectBoxDetailId",a.record_id)
     require(r["shopId"]==a.store_id and r["title"]==a.expected_title,"Identitas draft berubah")
     detail=d.checked(b,c,"GET",root(a)+"getCollectItemInfo?"+urlencode({"detailId":a.record_id}),None).get("collectItemInfo")
     require(isinstance(detail,dict) and str(detail.get("collectBoxDetailId"))==a.record_id and str(detail.get("shopId"))==a.store_id and detail.get("title")==a.expected_title and detail.get("site")=="ID","Detail draft berubah")
+    return detail
+
+def publish_plan(b,c,a):
+    require(a.acknowledge_publish,"Publikasi memerlukan persetujuan eksplisit")
+    detail=existing_detail(b,c,a)
     settings=d.checked(b,c,"GET",move(a)+"getMoveCollectSetting",None).get("moveCollectSetting")
     require(isinstance(settings,dict) and settings.get("isTiming")=="0" and str(settings.get("intervalMinute"))=="0","Pengaturan publikasi tidak langsung")
     quota=d.checked(b,c,"GET","/api/auth/account/getCurrMonthPublishInfo",None)
@@ -157,7 +184,17 @@ def publish_plan(b,c,a):
     require(warn.get("priceWarningMoveCollectBoxDetailList")==[],"Peringatan harga belum diselesaikan")
     return move(a)+"saveMoveCollectTask",{"detailIds":[a.record_id],"isCheckPriceWarning":"1","isPublishRemainNum":0},{"draft_id":a.record_id,"platform":a.platform,"store_id":a.store_id,"title":a.expected_title,"snapshot_sha256":fingerprint(detail),"settings_sha256":fingerprint(settings),"publishes_to_marketplace":True}
 
+def edit_plan(b,c,a):
+    require(a.acknowledge_draft and (a.title is not None or a.description is not None),"Pilih perubahan draft dan persetujuan eksplisit")
+    detail=existing_detail(b,c,a)
+    old=fingerprint(detail)
+    if a.title is not None:detail["title"]=a.title
+    if a.description is not None:detail["notes"]=a.description
+    fields={"collectBoxDetailId":a.record_id,("collectItemInfoJson" if a.platform=="tiktok" else "collectItemInfo"):json.dumps(detail,separators=(",",":"),ensure_ascii=False)}
+    return root(a)+"saveCollectItemInfo",fields,{"draft_id":a.record_id,"platform":a.platform,"store_id":a.store_id,"snapshot_sha256":old,"draft_only":True,"changes":{k:v for k,v in (("title",a.title),("notes",a.description)) if v is not None}}
+
 def plan(b,c,action,a):
+    if action=="other_draft_edit":return edit_plan(b,c,a)
     return create_plan(b,c,a) if action=="other_draft_create" else publish_plan(b,c,a)
 
 def check_response(action,result):

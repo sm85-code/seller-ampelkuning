@@ -482,6 +482,15 @@ class NativeOtherDraftCreate(NativeShopeeDraftCreate):
 class NativeOtherDraftPublish(NativeShopeeDraftPublish):
     platform: Literal["tiktok","lazada"]
 
+class NativeOtherDraftEdit(NativeStore,NativeConfirmation):
+    platform: Literal["tiktok","lazada"]
+    record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    page: int = Field(1,ge=1,le=1000)
+    expected_title: str = Field(min_length=1,max_length=100)
+    title: str | None = Field(None,min_length=10,max_length=100)
+    description: str | None = Field(None,min_length=20,max_length=3000)
+    acknowledge_draft: bool = False
+
 class NativeCrossPlatformDraftCopy(NativeLifecycleList,NativeConfirmation):
     target_platform: Platform
     target_store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
@@ -595,6 +604,7 @@ ACTIONS = {
     "easyboss_native_update_return_tracking": ("return_tracking",NativeReturnTracking),
     "easyboss_native_change_marketing_campaign": ("marketing_campaign_change",NativeMarketingChange),
     "easyboss_native_create_other_product_draft": ("other_draft_create",NativeOtherDraftCreate),
+    "easyboss_native_edit_other_product_draft": ("other_draft_edit",NativeOtherDraftEdit),
     "easyboss_native_publish_other_product_draft": ("other_draft_publish",NativeOtherDraftPublish),
     "easyboss_native_match_sku": ("sku_match",NativeSkuMatch),
     "easyboss_native_unmatch_sku": ("sku_unmatch",NativeSkuUnmatch),

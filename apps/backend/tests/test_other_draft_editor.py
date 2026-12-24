@@ -33,7 +33,7 @@ def test_other_draft_editor(mcp_env,monkeypatch):
         if n=="getCurrMonthPublishInfo":return httpx.Response(200,json={"result":"success","totalNum":state["quota"],"usedNum":0})
         if n=="checkRepeatMoveCollectBoxDetail":return httpx.Response(200,json={"result":"success","repeatMoveCollectBoxDetailList":state["repeat"]})
         if n=="checkMoveCollectBoxDetailByPriceWarning":return httpx.Response(200,json={"result":"success","priceWarningMoveCollectBoxDetailList":state["warning"]})
-        if n in ("createCollectBoxItem","saveMoveCollectTask"):
+        if n in ("createCollectBoxItem","saveMoveCollectTask","saveCollectItemInfo"):
             sent.append((n,parse_qs(req.content.decode())))
             return httpx.Response(200,json={"result":"success","collectBoxDetailId":"D"})
         return original.handle_request(req)
@@ -60,6 +60,17 @@ def test_other_draft_editor(mcp_env,monkeypatch):
     assert run(name,{**laz,"variant_axes":axes,"variants":variants})["isError"]
     assert run(name,{**laz,"attribute_values":{}})["isError"]
     execute(name,laz)
+    rules.append({"name":"Color","group":"saleProp","inputType":"enumInput","isMandatory":0,"options":[{"name":"A"},{"name":"B"}]})
+    assert run(name,{**laz,"variant_axes":axes,"variants":variants[:1]})["isError"]
+    assert run(name,{**laz,"variant_axes":[{"name":"Color","options":["A","C"]}],"variants":[variants[0],{**variants[1],"options":["C"]}]})["isError"]
+    execute(name,{**laz,"variant_axes":axes,"variants":variants})
+    payload=json.loads(sent[-1][1]["collectItemInfo"][0])
+    assert len(payload["skuMap"])==2 and payload["saleAttributeConfigList"][0]["name"]=="Color"
+    edit={"record_id":"D","expected_title":"Example product","title":"Updated example product","description":"Updated description for mock test","acknowledge_draft":True}
+    assert run("edit_other_product_draft",{**edit,"platform":"tiktok","acknowledge_draft":False})["isError"]
+    for platform,key in (("tiktok","collectItemInfoJson"),("lazada","collectItemInfo")):
+        execute("edit_other_product_draft",{**edit,"platform":platform})
+        assert sent[-1][0]=="saveCollectItemInfo" and json.loads(sent[-1][1][key][0])["title"]==edit["title"]
     pub={"platform":"lazada","record_id":"D","expected_title":"Example product","acknowledge_publish":True}
     for field,value,restore in (("repeat",[{}],[]),("warning",[{}],[]),("timing","1","0"),("quota",0,10)):
         state[field]=value;assert run("publish_other_product_draft",pub)["isError"];state[field]=restore
