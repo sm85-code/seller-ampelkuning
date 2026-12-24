@@ -272,6 +272,16 @@ class NativePurchaseDraftMulti(NativePurchaseDraftBase):
     lines: list[PurchaseDraftLine] = Field(min_length=2,max_length=10)
     intent_token: str | None = Field(None,max_length=16384)
 
+class NativePurchaseDetail(NativeWarehouseRecord):
+    tab: Literal["all","inDraft","waitAudit","hasSend","finish","cancelAndReturn"] = "all"
+
+class NativePurchaseDraftEdit(NativeWarehouseAction):
+    supplier_page: int = Field(1,ge=1,le=1000)
+    lines: list[PurchaseDraftLine] = Field(min_length=1,max_length=10)
+    note: str | None = Field(None,max_length=200)
+    acknowledge_draft: bool = False
+    intent_token: str | None = Field(None,max_length=16384)
+
 class NativePurchaseReview(NativeWarehouseAction):
     operation: Literal["submit","approve"]
     acknowledge_purchase: bool = False
@@ -339,6 +349,7 @@ ACTIONS = {
     "easyboss_native_create_shopee_price_template": ("price_template_create",NativeShopeeTemplateCreate),
     "easyboss_native_update_shopee_price_template": ("price_template_update",NativeShopeeTemplateUpdate),
     "easyboss_native_copy_shopee_draft": ("draft_copy",NativeDraftCopy),
+    "easyboss_native_edit_purchase_draft": ("po_edit_draft",NativePurchaseDraftEdit),
     "easyboss_native_create_purchase_draft_multi": ("po_create_draft",NativePurchaseDraftMulti),
     "easyboss_native_receive_purchase_order_multi": ("po_receive",NativePurchaseReceiveMulti),
     "easyboss_native_create_purchase_draft": ("po_create_draft",NativePurchaseDraft),
@@ -388,6 +399,7 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    operations.PO_DETAIL: NativePurchaseDetail,
     shopee_template.READ: NativeShopeeTemplateCalculate,
     lifecycle.READ: NativeLifecycleList,
     promotion.READ: NativePromotionExtension,
@@ -437,6 +449,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name==operations.PO_DETAIL:
+        return operations.purchase_detail(broker,cookies,args)
     if name==shopee_template.READ:
         return shopee_template.calculate(broker,cookies,args)
     if name==lifecycle.READ:
@@ -585,6 +599,8 @@ def execute_native(db,broker,user,name,args):
             ensure_success(response)
             if action in operations.ACTIONS:
                 operations.check_response(action,response)
+            if action=="po_edit_draft":
+                operations.verify_draft_edit(broker,cookies,args,fields)
             if action==lifecycle.ACTION:
                 lifecycle.check_response(response,fields)
             if action in followup.ACTIONS:
@@ -592,7 +608,7 @@ def execute_native(db,broker,user,name,args):
             if action=="collect_claim":
                 collect.check_claim_response(response)
             result_status="accepted"
-            return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":False,
+            return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":action=="po_edit_draft",
                     "parameters":parameters,"upstream_dispatched":True,**extra}
         finally:
             db.get(NativeDispatch,key).status=result_status
