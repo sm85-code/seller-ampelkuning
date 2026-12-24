@@ -16,7 +16,7 @@ function DatasetRow({slot,superAdmin,online,busy,onQueue}:{slot:Slot;superAdmin:
  const [interval,setIntervalValue]=useState(slot.interval_minutes===null?'':String(slot.interval_minutes))
  useEffect(()=>{setIntervalValue(slot.interval_minutes===null?'':String(slot.interval_minutes))},[slot.interval_minutes])
  const [domain,platform,variant]=slot.dataset.split(':')
- const sub=domain==='tracking'?(platform==='normal'?'Normal':'Terhenti'):(platforms[platform]||platform)+(variant?' · '+(variant==='onsale'?'Aktif':variant==='waitProcess'?'Perlu diproses':'Kelompok offline'):'')
+ const sub=domain==='tracking'?(platform==='normal'?'Normal':'Terhenti'):(platforms[platform]||platform)+(variant?' · '+(variant==='onsale'?'Aktif':variant==='waitProcess'?'Perlu Diproses':'Kelompok Offline'):'')
  const active=slot.status==='queued'||slot.status==='running'
  return <section className="panel dataset-card" aria-label={slot.dataset}>
   <h3>{domains[domain]||domain} · {sub}</h3>
