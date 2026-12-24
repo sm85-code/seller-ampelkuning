@@ -151,13 +151,25 @@ def account_ids(user):
     return select(EasyBossAccount.id).where(EasyBossAccount.owner_id == user.id)
 
 
+def private_channel():
+    # Explicit MCP and legacy MCP operations are privileged regardless of account.
+    return or_(func.lower(AuditLog.channel).in_(("mcp", "chatgpt", "super_admin")),
+               func.lower(AuditLog.operation).like("easyboss\\_%", escape="\\"),
+               func.lower(AuditLog.operation).like("mcp\\_%", escape="\\"))
+
+
 def scoped(user):
     if user.role == "super_admin":
         return literal(True)
+    actors = select(User.id).where(User.role.in_(("account_admin", "staff")), User.id == user.id)
     if user.role == "account_admin":
-        actors = select(User.id).where(or_(User.id == user.id, User.staff_owner_id == user.id))
-        return or_(AuditLog.account_id.in_(account_ids(user)), and_(AuditLog.account_id.is_(None), AuditLog.actor_id.in_(actors)))
-    return AuditLog.actor_id == user.id
+        actors = select(User.id).where(or_(
+            and_(User.id == user.id, User.role == "account_admin"),
+            and_(User.staff_owner_id == user.id, User.role == "staff")))
+    scope = and_(AuditLog.actor_id.in_(actors), ~func.coalesce(private_channel(), False))
+    if user.role == "account_admin":
+        scope = and_(scope, or_(AuditLog.account_id.is_(None), AuditLog.account_id.in_(account_ids(user))))
+    return scope
 
 
 def labels(operation):
@@ -259,14 +271,17 @@ def activity(actor_id: str | None = None, account_id: str | None = None,
 def intent_scope(model, target, user):
     if user.role == "super_admin":
         return literal(True)
-    if user.role == "account_admin":
-        return model.account_id.in_(account_ids(user))
-    # Old intents have no actor: staff must have a matching own write audit and current account/store grant.
-    return and_(model.account_id.in_(select(StaffScope.account_id).where(StaffScope.user_id == user.id)),
-                select(AuditLog.id).where(AuditLog.actor_id == user.id, AuditLog.account_id == model.account_id,
-                    AuditLog.store_id == model.store_id, AuditLog.target_id == target,
-                    AuditLog.outcome == "started", AuditLog.created_at == model.created_at,
-                    AuditLog.operation == ("order_arrange" if model is OrderWriteIntent else literal("product_") + model.kind)).exists())
+    # An intent does not store its actor. Require the exact originating audit;
+    # unlinked legacy intents and ambiguous origins must fail closed.
+    origin = select(AuditLog.id).where(
+        AuditLog.account_id == model.account_id, AuditLog.store_id == model.store_id,
+        AuditLog.target_id == target, AuditLog.outcome == "started",
+        AuditLog.created_at == model.created_at,
+        AuditLog.operation == ("order_arrange" if model is OrderWriteIntent else literal("product_") + model.kind))
+    visible = scoped(user)
+    accounts = account_ids(user) if user.role == "account_admin" else select(StaffScope.account_id).where(StaffScope.user_id == user.id)
+    return and_(model.account_id.in_(accounts), origin.where(visible).exists(),
+                ~origin.where(~func.coalesce(visible, False)).exists())
 
 
 @router.get("/changes")

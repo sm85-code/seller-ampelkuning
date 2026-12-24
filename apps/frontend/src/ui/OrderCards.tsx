@@ -1,4 +1,4 @@
-import {useState,type ReactNode} from 'react'
+import {useState,type ReactNode,type CSSProperties} from 'react'
 import type {Row} from '../api'
 import {display,formatField,formatRupiah,formatWib,sourceDate} from '../format'
 import {ProductPhoto} from './ProductPhoto'
@@ -25,7 +25,7 @@ function CopyNumber({value,label}:{value:unknown;label:string}){
  const [copied,setCopied]=useState(false)
  const sn=String(value??'')
  async function copy(){try{await navigator.clipboard.writeText(sn);setCopied(true);notify(label+' disalin.')}catch{notify('Tidak dapat menyalin '+label.toLowerCase()+'.',true)}}
- return <div className="copy-number"><strong>{sn||'—'}</strong>{sn&&<button type="button" className="icon-button" aria-label={'Salin '+label.toLowerCase()+' '+sn} onClick={()=>void copy()}>{copied?'✓':<svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>}</button>}</div>
+ return <div className="copy-number" style={{'--identifier-chars':Math.max(1,sn.length)} as CSSProperties}><strong title={sn||undefined}>{sn||'—'}</strong>{sn&&<button type="button" className="icon-button" aria-label={'Salin '+label.toLowerCase()+' '+sn} onClick={()=>void copy()}>{copied?'✓':<svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>}</button>}</div>
 }
 export function Marketplace({platform}:{platform:unknown}){
  const p=String(platform??'unknown').toLowerCase()

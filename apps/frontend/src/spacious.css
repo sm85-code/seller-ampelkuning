@@ -180,7 +180,8 @@
  .page-title{margin-bottom:6px}
  .content[data-page="orders"] .page-title h1{font-size:1.25rem}
  .content[data-page="orders"] .page-title .muted{margin-top:1px}
- .mobile-filter-bar{gap:4px;margin-bottom:6px}
+ .mobile-filter-bar{grid-template-columns:minmax(0,1fr);width:100%;max-width:100%;gap:4px;margin-bottom:6px}
+ .mobile-filter-bar>*{min-width:0;max-width:100%}
  .primary-choice-strip{padding:0 0 4px;gap:4px}
  .primary-choice-strip .chip{min-height:36px;padding:6px 10px}
  .primary-choices.order-select{display:block}
@@ -188,7 +189,7 @@
  .primary-only-bar>.primary-choices{flex:1;min-width:0}
  .primary-only-bar>.refresh-icon{flex:none;min-width:38px;width:38px;min-height:38px;padding:3px}
  .automation-marketplace{grid-column:1/-1}
- .compact-order-summary{padding:5px 7px;margin:0;border-radius:9px}
+ .compact-order-summary{min-width:0;width:100%;max-width:100%;padding:5px 7px;margin:0;border-radius:9px}
  .compact-order-summary .summary-heading{margin:0 0 4px;gap:4px}
  .compact-order-summary .summary-heading small{font-size:.625rem}
  .compact-order-summary .order-status-strip{padding:0 0 3px}
@@ -201,13 +202,14 @@
  .content[data-page="orders"] .bulk-resi .bulk-select{min-height:34px}
  .content[data-page="orders"] .bulk-resi button{min-height:36px}
  .order-card{padding:8px}
- .order-identities,.order-identities.has-selection{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);grid-template-areas:"number tracking" "meta courier";gap:1px 8px;align-items:center}
+ .order-identities,.order-identities.has-selection{grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);grid-template-areas:"number tracking" "meta courier";gap:1px 8px;align-items:center}
  .order-identities .order-number-row{flex-wrap:nowrap;align-self:start;gap:4px}
  .order-identities .order-selection .select-order{min-height:30px;gap:0!important}
  .order-identities .order-selection input[type=checkbox]{width:17px!important;height:17px!important;min-height:17px!important;flex-basis:17px!important}
  .order-identities .select-order-text{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
- .order-identities .order-number .copy-number,.order-identities .order-tracking .copy-number{justify-content:flex-start;gap:2px;min-height:30px}
- .order-identities .copy-number strong{font-size:.75rem;line-height:1.2;letter-spacing:-.025em;min-width:0;overflow-wrap:anywhere;word-break:normal;font-variant-numeric:tabular-nums}
+ .order-identities .order-number{display:block}
+ .order-identities .order-number .copy-number,.order-identities .order-tracking .copy-number{justify-content:flex-start;gap:2px;min-height:30px;width:100%;container-type:inline-size}
+ .order-identities .copy-number strong{font-size:clamp(.625rem,calc((100cqi - 26px) / var(--identifier-chars) * 1.48),.75rem);line-height:1.2;letter-spacing:-.025em;min-width:0;white-space:nowrap;overflow-x:auto;overflow-wrap:normal;word-break:normal;font-variant-numeric:tabular-nums}
  .order-identities .copy-number .icon-button{width:24px;min-width:24px;height:30px;min-height:30px;padding:2px}
  .order-identities .order-meta-row{gap:3px;flex-wrap:nowrap;align-items:center}
  .order-identities .order-marketplace{flex:none}
