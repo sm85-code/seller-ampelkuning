@@ -4,6 +4,7 @@ Native EasyBoss tabs are workflow queues, not marketplace lifecycle states.
 This is a dashboard-only read; native MCP tools and automation remain unchanged.
 """
 from seller.easyboss import BrokerError
+from concurrent.futures import ThreadPoolExecutor
 
 ACTIVE_TABS={"waitProcess":"to_process","waitShip":"to_ship"}
 NATIVE_TABS=("waitProcess","waitShip","submitPlatform")
@@ -14,9 +15,9 @@ def active_status(row):
     return "hold" if row.get("order_phase")=="hold" else row.get("order_status")
 
 def collect_shopee_active(read):
-    merged={}
-    for tab in NATIVE_TABS:
+    def collect_tab(tab):
         seen=set()
+        rows=[]
         expected=None
         for page in range(1,MAX_PAGES+1):
             result=read({"platform":"shopee","tab":tab,"page":page,"page_size":PAGE_SIZE})
@@ -35,11 +36,7 @@ def collect_shopee_active(read):
                 if key in seen:
                     raise BrokerError("Paket duplikat dalam antrean")
                 seen.add(key)
-                old=merged.get(key)
-                if old is not None and (active_status(old)!=active_status(row) or
-                    old.get("platformOrderSn")!=row.get("platformOrderSn") or old.get("logisticsNo")!=row.get("logisticsNo")):
-                    raise BrokerError("Status paket berubah selama pemeriksaan")
-                merged[key]=row
+                rows.append((key,row))
             if result.get("complete") is True:
                 if len(seen)!=expected:
                     raise BrokerError("Antrean pesanan belum lengkap")
@@ -48,6 +45,18 @@ def collect_shopee_active(read):
                 raise BrokerError("Antrean pesanan belum lengkap")
         else:
             raise BrokerError("Antrean pesanan melampaui batas pemeriksaan")
+        return rows
+    merged={}
+    # The independent native queues use the same verified account and no writes.
+    # Concurrent reads avoid holding the account lock for three serial round trips.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for rows in pool.map(collect_tab,NATIVE_TABS):
+            for key,row in rows:
+                old=merged.get(key)
+                if old is not None and (active_status(old)!=active_status(row) or
+                    old.get("platformOrderSn")!=row.get("platformOrderSn") or old.get("logisticsNo")!=row.get("logisticsNo")):
+                    raise BrokerError("Status paket berubah selama pemeriksaan")
+                merged[key]=row
     return sorted(merged.values(),key=lambda row:(str(row.get("gmtOrderStart") or ""),str(row["opOrderPackageId"])),reverse=True)
 
 def scoped_rows(rows,allowed):
@@ -58,6 +67,10 @@ def active_counts(rows):
 
 def active_page(rows,tab,page,page_size):
     matching=[row for row in rows if active_status(row)==ACTIVE_TABS[tab]]
+    if tab=="waitShip":
+        # EasyBoss returns UTC+8 ISO wall-clock deadlines. Earliest known deadline
+        # first, including overdue packages; absent deadlines come last.
+        matching.sort(key=lambda row:(not bool(row.get("gmtLastDelivery")),str(row.get("gmtLastDelivery") or ""),str(row.get("gmtOrderStart") or ""),str(row["opOrderPackageId"])))
     total=len(matching)
     complete=page*page_size>=total
     return {"orders":matching[(page-1)*page_size:page*page_size],"total":total,

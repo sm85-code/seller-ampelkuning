@@ -165,6 +165,31 @@ def test_xhr_failure(mcp_env,error,exception):
     with pytest.raises(exception):
         xhr(mcp_env.broker,cookies("synthetic-A"),"search","ORDER-A")
 
+def test_label_recovery_only_retries_read(dashboard,monkeypatch):
+    from seller import dashboard as route
+    env,session=dashboard
+    original=route.execute
+    calls=[]
+    def flaky(*args,**kwargs):
+        calls.append(args[3])
+        if len(calls)==1:
+            raise BrokerError("Resi tidak tersedia")
+        return original(*args,**kwargs)
+    env.mode["shopee_booked"]=True
+    c=session("admin")
+    monkeypatch.setattr(route,"execute",flaky)
+    assert c.post("/api/dashboard/order-actions/label",json=TARGET).status_code==200
+    assert calls==["label","label"]
+    def unavailable(*args,**kwargs):
+        raise BrokerError("Resi tidak tersedia")
+    monkeypatch.setattr(route,"execute",unavailable)
+    assert c.post("/api/dashboard/order-actions/label",json=TARGET).status_code==503
+    def expired(*args,**kwargs):
+        raise SessionExpired("Sesi tidak tersedia")
+    monkeypatch.setattr(route,"execute",expired)
+    assert c.post("/api/dashboard/order-actions/label",json=TARGET).status_code==503
+    assert not any(x[2]==ARRANGE for x in env.seen)
+
 def test_unsupported_and_expired(dashboard):
     env, session=dashboard
     c=session("admin")

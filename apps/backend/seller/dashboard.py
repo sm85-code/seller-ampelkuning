@@ -1,5 +1,7 @@
 """Cookie-authenticated dashboard, strictly read-only upstream."""
 from datetime import date
+import logging
+import time
 from typing import Literal
 from fastapi import APIRouter, Depends, Request, HTTPException
 from sqlalchemy import select, func
@@ -7,7 +9,7 @@ from sqlalchemy.orm import Session as DB
 from seller.auth import (current, db_dep, me, authorize, fail, audit, super_admin,
                          Input, user_view, revoke)
 from seller.models import User, EasyBossAccount, StaffScope, MCPOAuthClient, MCPOAuthToken, AccountRequest, now
-from seller.easyboss import Denied, BrokerError
+from seller.easyboss import Denied, BrokerError, SessionExpired
 from seller.service import allowed as service_allowed
 from seller.mcp_read import run_account
 from seller.sync_engine import cached_read, cached_overview
@@ -18,6 +20,7 @@ from seller.order_actions import OrderTarget, ArrangeOrder, execute
 from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, PhotoUpload, ProductDenied, execute_product
 
 router = APIRouter(prefix="/api")
+logger = logging.getLogger(__name__)
 
 @router.get("/accounts")
 def accounts(user: User = Depends(current), db: DB = Depends(db_dep)):
@@ -290,7 +293,23 @@ def arrange_shipment(payload: ArrangeOrder, request: Request, user: User = Depen
 
 @router.post("/dashboard/order-actions/label")
 def shipping_label(payload: OrderTarget, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
-    return order_action(request, user, db, "label", payload)
+    # This endpoint only retrieves the already-issued PDF. Revalidate account,
+    # store, package and lifecycle on every attempt. Never replay arrange.
+    for attempt in range(2):
+        try:
+            return execute(db, request.app.state.broker, user, "label", payload)
+        except Denied:
+            logger.warning("Label rejected order=%s attempt=%s", payload.order_id, attempt+1)
+            fail(403, "Resi belum tersedia atau akses pesanan tidak diizinkan.")
+        except SessionExpired:
+            logger.warning("Label session recovery exhausted order=%s", payload.order_id)
+            fail(503, "Sesi EasyBoss belum pulih. Coba ambil resi lagi.")
+        except BrokerError as exc:
+            # Exceptions from this layer are fixed messages, never raw upstream bodies.
+            logger.warning("Label retrieval failed order=%s attempt=%s reason=%s", payload.order_id, attempt+1, str(exc))
+            if attempt == 1:
+                fail(503, "PDF resi belum berhasil diambil. Coba lagi tanpa mengatur pengiriman.")
+            time.sleep(0.35)
 
 
 def product_action(request,user,db,payload,write):

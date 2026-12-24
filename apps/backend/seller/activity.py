@@ -31,6 +31,9 @@ OPERATIONS = {
     "product_price": ("Ubah harga produk", "tulis"),
     "product_stock": ("Ubah stok produk", "tulis"),
     "product_price_stock": ("Ubah harga atau stok produk", "tulis"),
+    "easyboss_native_delete_supplier": ("Hapus pemasok", "tulis"),
+    "easyboss_native_shopee_shop_health": ("Lihat kesehatan toko Shopee", "baca"),
+    "easyboss_native_shopee_shop_health_sync_status": ("Status sinkronisasi kesehatan toko Shopee", "baca"),
     "easyboss_native_warehouse_transaction_detail": ("Detail transaksi gudang", "baca"),
     "easyboss_native_delete_transfer": ("Hapus transfer gudang", "tulis"),
     "easyboss_native_transfer_stock_out": ("Proses stok keluar transfer", "tulis"),
@@ -116,6 +119,21 @@ for name, label in {
     "order_get_shipping_label": "Ambil resi",
 }.items():
     OPERATIONS["easyboss_" + name] = (label, "baca")
+# Catalog descriptions are the verified Indonesian names of read-only native tools.
+from seller.mcp_catalog import CATALOG
+for key,binding in CATALOG.items():
+    OPERATIONS.setdefault("easyboss_native_"+key,(binding.description.split(";")[0],"baca"))
+OPERATIONS.update({
+    "easyboss_native_list_drafts": ("Daftar draf produk", "baca"),
+    "easyboss_native_draft_counts": ("Jumlah draf produk", "baca"),
+    "easyboss_native_product_report": ("Laporan produk", "baca"),
+    "easyboss_native_sales_distribution": ("Distribusi penjualan", "baca"),
+    "easyboss_native_product_sales": ("Laporan penjualan produk", "baca"),
+    "easyboss_native_store_report": ("Laporan penjualan toko", "baca"),
+    "easyboss_native_order_work_statistics": ("Statistik pekerjaan pesanan", "baca"),
+    "easyboss_native_outbound_business_options": ("Jenis transaksi barang keluar", "baca"),
+    "dashboard_shopee_active": ("Lihat antrean pesanan Shopee", "baca"),
+})
 OUTCOMES = {"ok":"Berhasil","failed":"Gagal","denied":"Ditolak","pending":"Menunggu",
             "approved":"Disetujui","rejected":"Ditolak","started":"Dimulai","unknown":"Belum pasti",
             "applied":"Diterapkan","not_applied":"Tidak diterapkan"}
@@ -147,7 +165,7 @@ def labels(operation):
         return OPERATIONS[operation]
     if operation.startswith("dashboard_"):
         return ("Baca data dashboard", "baca")
-    return ("Aksi lain (" + operation + ")", "lainnya")
+    return ("Aksi lainnya", "lainnya")
 
 
 def category_expression():

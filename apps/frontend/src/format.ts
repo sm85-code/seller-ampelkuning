@@ -41,11 +41,14 @@ export function display(input:unknown):string{
 }
 export function formatField(key:string,input:unknown,currency?:unknown){
  if(/(?:Id|ID|SkuId|Channel)$/.test(key)&&input!=null&&(typeof input==='number'||typeof input==='string'))return String(input)
+ if(key==='countryName')return display(input)
  if(/^(weight|packageWeight)$/.test(key)&&input!=null&&input!==''){
   const n=Number(input)
-  return Number.isFinite(n)?n.toLocaleString('id-ID',{maximumFractionDigits:4})+' (satuan sumber belum tersedia)':display(input)
+  return Number.isFinite(n)?n.toLocaleString('id-ID',{maximumFractionDigits:4}):display(input)
  }
  if(/^(gmt|created_at|last_login_at|reviewed_at|generated_at|createTime|updateTime)/.test(key))return formatWib(input)
+ if(key==='actualShippingCost'&&(!currency||currency==='IDR'))return formatRupiah(typeof input==='number'||typeof input==='string'&&/^-?\d+(\.\d+)?$/.test(input)?Math.abs(Number(input)):input)
+ if(/^(discountedAmount|finalShippingFee|sellerOrderProcessingFee|sellerReturnRefundAmount|sellerCoinCashBack|shippingFeeRebate|coin|voucher|voucherSeller|sellerRebate|insurancePremium|buyerServiceFee|vat|hasSettleAmount|shippingFee|actualProductPaidPrice)$/i.test(key)&&(!currency||currency==='IDR'))return formatRupiah(input)
  if(/^(price|salePrice|originalPrice|discountedPrice|currentPrice|orderAmount|productAmount|payAmount|escrowAmount|refundAmount|discountAmount|commissionFee|actualShippingCost|estimatedShippingFee|buyerPaidShippingFee|settlementAmount|totalAmount|buyerTotalAmount|sellerDiscount|platformDiscount|affiliateCommission|platformCommission|paymentFee|salesFee|flatFee|serviceFee|sellerTransactionFee|exchanged.*(?:Amount|Profit).*)$/i.test(key)&&(!currency||currency==='IDR'))return formatRupiah(input)
  return display(input)
 }
