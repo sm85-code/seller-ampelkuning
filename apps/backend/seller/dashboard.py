@@ -11,7 +11,8 @@ from seller.easyboss import Denied, BrokerError
 from seller.service import allowed as service_allowed
 from seller.mcp_read import run_account
 from seller.sync_engine import cached_read, cached_overview
-from seller.mcp_catalog import Platform
+from seller.mcp_catalog import Platform, resolve
+from seller.operational_orders import ACTIVE_TABS, active_counts, active_page, scoped_rows
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
 from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, PhotoUpload, ProductDenied, execute_product
@@ -96,7 +97,8 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
                 snapshot = run_account(db, request.app.state.broker, account_id, "_dashboard_overview", {})
             else:
                 # A cached metric is not a live health check.
-                run_account(db,request.app.state.broker,account_id,"status",{})
+                active = run_account(db,request.app.state.broker,account_id,"_dashboard_shopee_active",{})
+                snapshot[("shopee","orders")] = {**snapshot[("shopee","orders")],"total":active_counts(active)["to_process"]}
                 cached = True
         except Denied:
             fail(403, "Akun atau parameter tidak diizinkan.")
@@ -156,16 +158,45 @@ def stores(request: Request, account_id: str, platform: Platform = "shopee",
            user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False):
     return read(db, request, user, account_id, for_menu, "stores", {"platform": platform}, prefer_snapshot=prefer_snapshot)
 
+def shopee_active(request,db,user,aid,store_id):
+    """Scope the complete reconciled set before computing any count or page."""
+    scope_for(db,user,aid,"orders",store_id)
+    outcome="failed"
+    try:
+        rows=run_account(db,request.app.state.broker,aid,"_dashboard_shopee_active",{})
+        db.refresh(user)
+        db.flush()
+        db.expire_all()
+        allowed=scope_for(db,user,aid,"orders",store_id)
+        outcome="ok"
+        return scoped_rows(rows,allowed)
+    except Denied:
+        fail(403,"Akun atau parameter tidak diizinkan.")
+    except BrokerError:
+        fail(503,"Antrean pesanan belum dapat diverifikasi. Muat ulang untuk mencoba lagi.")
+    finally:
+        audit(db,user.id,"dashboard_shopee_active",outcome,account=aid)
+        db.commit()
+
 @router.get("/dashboard/orders")
 def orders(request: Request, account_id: str, platform: str = "", tab: str = "all",
            page: int = 1, page_size: int = 20, store_id: str | None = None,
            user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False):
+    if platform=="shopee" and tab in ACTIVE_TABS:
+        try:
+            resolve("orders",{"platform":platform,"tab":tab,"page":page,"page_size":page_size})
+        except Denied:
+            fail(403,"Akun atau parameter tidak diizinkan.")
+        return active_page(shopee_active(request,db,user,account_id,store_id),tab,page,page_size)
     return read(db, request, user, account_id, "orders", "orders",
                 {"platform": platform, "tab": tab, "page": page, "page_size": page_size}, store_id, prefer_snapshot=prefer_snapshot)
 
 @router.get("/dashboard/order-counts")
 def order_counts(request: Request, account_id: str, platform: Platform = "shopee", tab: str = "all",
                  store_id: str | None = None, user: User = Depends(current), db: DB = Depends(db_dep)):
+    if platform=="shopee" and tab in ACTIVE_TABS:
+        counts=active_counts(shopee_active(request,db,user,account_id,store_id))
+        return {"count":counts[ACTIVE_TABS[tab]],"tab":tab,"status_counts":counts}
     data = read(db, request, user, account_id, "orders", "order_counts",
                 {"platform": platform, "tab": tab}, store_id)
     return {"count": sum(row["orderCount"] for row in data["stores"]), "tab": tab}

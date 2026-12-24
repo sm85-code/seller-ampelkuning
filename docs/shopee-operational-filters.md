@@ -1,0 +1,3 @@
+# Shopee operational queues
+
+Seller's Perlu diproses and Menunggu kirim use the same normalized lifecycle as cards, not native EasyBoss queue totals. All three active EasyBoss queues (waitProcess, waitShip, submitPlatform) are read to completion, deduplicated by store and package, scoped, and filtered before pagination. An incomplete or changing source fails closed rather than presenting a false count. The separate Dikirim ke platform view remains an explicitly labeled native queue. Other marketplaces and native MCP/automation contracts are unchanged. The home pending count uses a fresh reconciled Shopee read even when other overview data comes from snapshot. No marketplace mutation is performed.

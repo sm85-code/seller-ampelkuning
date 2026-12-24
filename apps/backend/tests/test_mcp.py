@@ -139,6 +139,18 @@ def mcp_env(db,monkeypatch):
             if mode.get("shopee_booked"):
                 orders[0].update(isSplit=0,appPackageOperateStatus="wait_audit",platformPackageStatus="LOGISTICS_REQUEST_CREATED",logisticsNo="TEST-TRACK")
                 orders[0]["orderInfo"].update(platform="shopee",shopId=a,platformOrderStatus="PROCESSED")
+            params=parse_qs(req.content.decode())
+            tab=params.get("appPackageTab",["all"])[0]
+            if params.get("platform")==["shopee"] and tab in ("waitProcess","waitShip","submitPlatform"):
+                if "active_queues" in mode:
+                    orders=mode["active_queues"][tab]
+                elif not mode.get("shopee_booked"):
+                    if tab=="waitProcess":
+                        orders[0]["orderInfo"].update(platform="shopee",platformOrderStatus="READY_TO_SHIP")
+                    else:
+                        orders=[]
+                page=int(params["page"][0]);size=int(params["pageSize"][0])
+                return httpx.Response(200,json={"result":"success","packageList":orders[(page-1)*size:page*size],"total":len(orders)})
             if mode["error"]=="bad-order":
                 del orders[0]["shopId"]
             return httpx.Response(200,json={"result":"success","packageList":orders,"total":1})
