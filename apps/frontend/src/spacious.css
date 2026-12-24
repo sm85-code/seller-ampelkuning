@@ -150,11 +150,11 @@
 .order-identities .order-tracking .copy-number{justify-content:flex-start}
 .order-identities .order-tracking{text-align:left}
 @media(min-width:641px) and (max-width:849px){
- .content[data-page="orders"] .order-filters{grid-template-columns:repeat(3,minmax(0,1fr)) 44px}
+ .content[data-page="orders"] .order-filters{grid-template-columns:repeat(2,minmax(0,1fr)) 44px}
  .content[data-page="orders"] .order-filters .order-select{display:flex;grid-column:1;grid-row:1}
- .content[data-page="orders"] .order-filters .order-status-select{grid-column:2!important;grid-row:1}
- .content[data-page="orders"] .order-filters>label:not(.order-select):not(.order-status-select){grid-column:3;grid-row:1}
- .content[data-page="orders"] .order-filters .refresh-icon{grid-column:4;grid-row:1}
+ .content[data-page="orders"] .order-filters .order-status-select{grid-column:1!important;grid-row:1}
+ .content[data-page="orders"] .order-filters>label:not(.order-select):not(.order-status-select){grid-column:2;grid-row:1}
+ .content[data-page="orders"] .order-filters .refresh-icon{grid-column:3;grid-row:1}
 }
 @media(min-width:850px){
  .content[data-page="activity"] .desktop-table table,.content[data-page="products"] .desktop-table table{width:max-content;min-width:100%;table-layout:auto}
@@ -225,3 +225,9 @@
  .topbar .logout-mobile{font-size:.6875rem}
  .order-identities .copy-number strong{font-size:.6875rem}
 }
+
+/* Marketplace tabs stay above all secondary filters, on every viewport. */
+.marketplace-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;width:min(100%,480px);margin:0 0 14px;min-width:0}
+.marketplace-tabs .chip{width:100%;min-width:0;min-height:var(--filter-control-height,44px);padding:8px 4px;white-space:normal;border-radius:9px;font-size:.875rem;text-align:center;line-height:1.2}
+.marketplace-tabs .chip[aria-pressed=true]{background:var(--primary);color:var(--primary-text,#fff);border-color:var(--primary)}
+@media(max-width:640px){.marketplace-tabs{width:100%;gap:5px;margin-bottom:10px}.marketplace-tabs .chip{font-size:.75rem}}

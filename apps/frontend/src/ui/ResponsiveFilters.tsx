@@ -20,6 +20,13 @@ export function ResponsiveDetails({title,children}:{title:string;children:ReactN
 }
 
 /** Primary navigation stays outside the secondary-filter sheet at every size. */
+export const marketplaceOptions={'':'Semua',shopee:'Shopee',tiktok:'TikTok',lazada:'Lazada'}
+export const marketplaceIds=['shopee','tiktok','lazada'] as const
+
+/** Marketplace selection is a top-level tab group, never a secondary filter. */
+export function MarketplaceTabs({value,onChange}:{value:string;onChange:(v:string)=>void}){
+ return <div className="marketplace-tabs" role="group" aria-label="Platform">{Object.entries(marketplaceOptions).map(([id,name])=><button type="button" key={id} className="chip" aria-pressed={id===value} onClick={()=>onChange(id)}>{name}</button>)}</div>
+}
 export function PrimaryChoices({label,options,value,onChange,className=''}:{label:string;options:Record<string,string>;value:string;onChange:(v:string)=>void;className?:string}){
  const mobile=useCompactScreen()
  if(!mobile)return <label className={className}>{label}<select value={value} onChange={e=>onChange(e.target.value)}>{Object.entries(options).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>

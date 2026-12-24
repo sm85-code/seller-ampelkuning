@@ -4,7 +4,7 @@ import {Panel,Alert} from '../App'
 import {display,formatWib} from '../format'
 import {TrackingSheet,trackingLabel} from './Tracking'
 import {Marketplace} from '../ui/OrderCards'
-import {PrimaryChoices,ResponsiveDetails,ResponsiveFilters} from '../ui/ResponsiveFilters'
+import {MarketplaceTabs,PrimaryChoices,ResponsiveDetails,ResponsiveFilters} from '../ui/ResponsiveFilters'
 import {shopName} from '../ui/CommerceDetails'
 import {useOnline} from '../ui/Feedback'
 import {trackingText,courierText} from '../ui/trackingText'
@@ -37,7 +37,8 @@ export function TrackingMonitor({account}:{account:Account}){
   {(data?.partial||data?.stale)&&<p className="notice">Data pelacakan belum lengkap atau belum diperbarui. Jumlah paket mengikuti informasi terakhir yang tersedia.</p>}
   {message&&<p role="status">{message}</p>}
  </Panel>
- <ResponsiveFilters activeCount={[store,courier].filter(Boolean).length} summary={[store?shops.find(s=>s.id===store)?.name||store:'',courier?courierText(courier):''].filter(Boolean)} primary={<><PrimaryChoices label="Platform" options={{'':'Semua',shopee:'Shopee',tiktok:'TikTok',lazada:'Lazada'}} value={platform} onChange={v=>{setStore('');update(setPlatform,v)}}/><PrimaryChoices label="Status" options={{'':'Semua Status',...statuses}} value={status} onChange={v=>update(setStatus,v)}/></>} search={<form className="search-form" onSubmit={e=>{e.preventDefault();update(setSearch,keyword.trim())}}><label>Nomor Pesanan / Resi / Paket<input value={keyword} maxLength={100} onChange={e=>setKeyword(e.target.value)}/></label><button className="quiet">Cari</button></form>}>
+ <MarketplaceTabs value={platform} onChange={v=>{setStore('');update(setPlatform,v)}}/>
+ <ResponsiveFilters activeCount={[store,courier].filter(Boolean).length} summary={[store?shops.find(s=>s.id===store)?.name||store:'',courier?courierText(courier):''].filter(Boolean)} primary={<><PrimaryChoices label="Status" options={{'':'Semua Status',...statuses}} value={status} onChange={v=>update(setStatus,v)}/></>} search={<form className="search-form" onSubmit={e=>{e.preventDefault();update(setSearch,keyword.trim())}}><label>Nomor Pesanan / Resi / Paket<input value={keyword} maxLength={100} onChange={e=>setKeyword(e.target.value)}/></label><button className="quiet">Cari</button></form>}>
   <label className="tracking-store-filter">Toko<select value={store} onChange={e=>update(setStore,e.target.value)}><option value="">Semua toko yang diizinkan</option>{store&&!shops.some(s=>s.id===store)&&<option value={store}>{store}</option>}{shops.map(s=><option value={s.id} key={s.id}>{s.name}{s.platform?' · '+display(s.platform):''}</option>)}</select></label>
   <label>Kurir<select value={courier} onChange={e=>update(setCourier,e.target.value)}><option value="">Semua kurir</option>{courier&&!couriers.includes(courier)&&<option value={courier}>{courierText(courier)}</option>}{couriers.map(s=><option key={s} value={s}>{courierText(s)}</option>)}</select></label>
 
