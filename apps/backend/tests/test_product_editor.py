@@ -141,6 +141,7 @@ def test_native_variant_reorder_preserves_models(product_mock,monkeypatch):
     env,session,state=product_mock
     detail={"platformItemId":"PLATFORM","shopId":"A","site":"ID","isCnsc":False,"salePropType":"multiple","categoryId":"101175","promotionId":None,"itemName":"Exact title",
             "standardiseTierVariation":[{"variationId":0,"variationName":"Custom","variationGroupId":0,"variationOptionList":[{"variationOptionId":0,"variationOptionName":"One"},{"variationOptionId":0,"variationOptionName":"Two"}]}],
+            "logisticList":[{"logisticId":1,"enabled":True,"estimatedShippingFee":100}],
             "modelList":[{"modelId":i,"modelSku":i,"tierIndexList":[j],"priceInfo":{"originalPrice":100+j},"stockInfo":{"currentStock":8-j,"reservedStock":0}} for j,i in enumerate(("SKU","SKU2"))]}
     original=deepcopy(detail)
     transport=env.broker._transport
@@ -155,6 +156,7 @@ def test_native_variant_reorder_preserves_models(product_mock,monkeypatch):
             fresh=deepcopy(detail)
             if len(reads)%2:fresh["modelList"].reverse()
             fresh["backupOssPath"]="fresh-"+str(len(reads))
+            fresh["logisticList"][0]["estimatedShippingFee"]=len(reads)*100
             return httpx.Response(200,json={"result":"success","itemDetail":fresh})
         if path.endswith("getVariationTree"):
             return httpx.Response(200,json={"result":"success","standardiseVariationList":[{"variationName":"Standard"}]})
@@ -177,7 +179,8 @@ def test_native_variant_reorder_preserves_models(product_mock,monkeypatch):
     applied=post(c,"attribute",**args,dry_run=False,confirm=True,intent_token=dry.json()["intent_token"])
     assert applied.status_code==200 and applied.json()["applied"],applied.text
     assert len(writes)==1
-    assert {k:v for k,v in detail.items() if k not in ("modelList","standardiseTierVariation","backupOssPath")}=={k:v for k,v in original.items() if k not in ("modelList","standardiseTierVariation","backupOssPath")}
+    assert variants.stable(detail)["logisticList"]==variants.stable(original)["logisticList"]
+    assert {k:v for k,v in detail.items() if k not in ("modelList","standardiseTierVariation","backupOssPath","logisticList")}=={k:v for k,v in original.items() if k not in ("modelList","standardiseTierVariation","backupOssPath","logisticList")}
     assert {m["modelId"]:m["tierIndexList"] for m in detail["modelList"]}=={"SKU":[1],"SKU2":[0]}
     assert {m["modelId"]:{k:v for k,v in m.items() if k!="tierIndexList"} for m in detail["modelList"]}=={m["modelId"]:{k:v for k,v in m.items() if k!="tierIndexList"} for m in original["modelList"]}
     for bad in ({**original,"modelList":[]},{**original,"standardiseTierVariation":[]},{**original,"modelList":[original["modelList"][0]]*2}):

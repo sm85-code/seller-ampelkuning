@@ -35,6 +35,10 @@ def stable(d):
         items=value.get(key)
         if isinstance(items,list) and all(isinstance(x,dict) and x.get(identity) is not None for x in items):
             value[key]=sorted(items,key=lambda x:str(x[identity]))
+            if key=="logisticList":
+                # Quote estimates vary even when enabled/free/size settings do not.
+                for item in value[key]:
+                    item.pop("estimatedShippingFee",None)
     return value
 
 def snapshot(d,c):
