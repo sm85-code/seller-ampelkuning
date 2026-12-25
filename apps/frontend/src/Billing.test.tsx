@@ -102,7 +102,7 @@ it('requires explicit VIP package confirmation and displays the configured trans
   return json({commercial_settings:settings})
  }))
  const go=vi.fn()
- render(<Layanan user={{...customer,service:vip} as User} go={go}/>)
+ render(<Layanan user={{...customer,role:'account_admin',service:{...vip,started_at:null,trial_started_at:null,trial_ends_at:null}} as User} go={go}/>)
  fireEvent.click(await screen.findByRole('button',{name:'Pilih Paket'}))
  const dialog=screen.getByRole('dialog',{name:'Konfirmasi Pilihan Paket'})
  expect(within(dialog).getByText(/Akun VIP/)).toBeInTheDocument()
