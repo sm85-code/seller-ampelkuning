@@ -1,6 +1,8 @@
 import {render,screen,fireEvent,waitFor,cleanup,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import {BillingAdmin,BillingCustomer} from './pages/Billing'
+import {Layanan} from './pages/Layanan'
+import type {User} from './api'
 const service={status:'legacy',stored_status:'legacy',plan_id:'standard',ends_at:null,modules:['orders','products'],overrides:{}}
 const customer={id:'A',email:'synthetic@example.invalid',full_name:'Pelanggan Uji',active:true,role:'account_admin',accounts:[],service}
 const plan={id:'standard',name:'Standar',active:true}
@@ -86,4 +88,49 @@ it('copies exact commercial transfer amounts and confirms transfer without marki
  fireEvent.click(screen.getByRole('button',{name:'Saya Sudah Transfer'}))
  await waitFor(()=>expect(screen.getByRole('button',{name:'Menunggu Verifikasi'})).toBeDisabled())
  expect(writes).toEqual([{revision:1}])
+})
+
+it('requires explicit VIP package confirmation and displays the configured transfer account',async()=>{
+ const vip={...service,status:'vip',stored_status:'vip',plan_id:'vip'}
+ const settings={bank_name:'BCA',bank_account:'1234567890',bank_holder:'Uji',whatsapp:'081234567890',discount_3:10,discount_6:15,annual_free_months:2}
+ const catalog={plans:[{id:'starter',name:'Starter',modules:['orders'],staff_limit:0,monthly_idr:99000,totals:{'1':99000,'3':267300,'6':504900,'12':990000}}],trial_days:14,discount_3:10,discount_6:15,annual_free_months:2,bank_name:'BCA',whatsapp:'081234567890'}
+ const writes:unknown[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(path:string,init?:RequestInit)=>{
+  if(init?.method==='POST'){writes.push(JSON.parse(String(init.body)));return json({id:'test'},201)}
+  if(path.includes('/service/me'))return json(vip)
+  if(path.includes('/billing/catalog'))return json(catalog)
+  return json({commercial_settings:settings})
+ }))
+ const go=vi.fn()
+ render(<Layanan user={{...customer,service:vip} as User} go={go}/>)
+ fireEvent.click(await screen.findByRole('button',{name:'Pilih Paket'}))
+ const dialog=screen.getByRole('dialog',{name:'Konfirmasi Pilihan Paket'})
+ expect(within(dialog).getByText(/Akun VIP/)).toBeInTheDocument()
+ expect(within(dialog).getByText(/BCA · 1234567890/)).toBeInTheDocument()
+ expect(writes).toHaveLength(0)
+ fireEvent.click(within(dialog).getByRole('button',{name:'Batal'}))
+ expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Pilih Paket'}))
+ fireEvent.click(screen.getByRole('button',{name:'Konfirmasi & Buat Tagihan'}))
+ await waitFor(()=>expect(go).toHaveBeenCalledWith('billing'))
+ expect(writes).toEqual([{plan_id:'starter',duration_months:1}])
+})
+it('cancels only after confirmation and removes payment actions',async()=>{
+ const settings={bank_name:'BCA',bank_account:'1234567890',bank_holder:'Uji',whatsapp:'081234567890',discount_3:10,discount_6:15,annual_free_months:2}
+ const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+ const writes:unknown[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(path:string,init?:RequestInit)=>{
+  if(path.endsWith('/cancel')){writes.push(JSON.parse(String(init?.body)));return json({...invoice,status:'cancelled',payment_status:'cancelled',revision:2})}
+  return json({items:[invoice],total:1,page:1,page_size:20,commercial_settings:settings,service})
+ }))
+ render(<BillingCustomer/>)
+ const cancel=await screen.findByRole('button',{name:'Batalkan Tagihan'})
+ fireEvent.click(cancel)
+ expect(writes).toHaveLength(0)
+ fireEvent.click(cancel)
+ expect(await screen.findByText('Dibatalkan')).toBeInTheDocument()
+ expect(confirm).toHaveBeenCalledTimes(2)
+ expect(writes).toEqual([{revision:1}])
+ expect(screen.queryByRole('button',{name:'Saya Sudah Transfer'})).not.toBeInTheDocument()
+ expect(screen.queryByRole('button',{name:'Batalkan Tagihan'})).not.toBeInTheDocument()
 })

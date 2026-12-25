@@ -11,7 +11,7 @@ from test_dashboard import dashboard
 
 def payload(customer="admin",**changes):
     today=now().astimezone(WIB).date()
-    return {"id":str(uuid4()),"customer_id":customer,"plan_id":"standard","amount_idr":125000,
+    return {"id":str(uuid4()),"customer_id":customer,"plan_id":"starter","amount_idr":125000,
             "period_start":today.isoformat(),"period_end":(today+timedelta(days=30)).isoformat(),
             "due_date":(today-timedelta(days=1)).isoformat(),**changes}
 
@@ -27,9 +27,9 @@ def test_manual_billing_lifecycle(dashboard):
     assert initial["payment_instructions"]=="" and set(initial["rates"])=={"starter","bisnis","pro"}
     assert sa.put(base+"/config",json={"payment_instructions":"Transfer manual; konfirmasi ke pengurus."}).status_code==200
     assert sa.put(base+"/rates/missing",json={"amount_idr":10,"period_days":30}).status_code==404
-    assert sa.put(base+"/rates/standard",json={"amount_idr":125000,"period_days":30}).status_code==200
-    assert sa.put(base+"/rates/standard",json={"amount_idr":140000,"period_days":31}).status_code==200
-    assert sa.put(base+"/rates/standard",json={"amount_idr":-1,"period_days":30}).status_code==422
+    assert sa.put(base+"/rates/starter",json={"amount_idr":125000,"period_days":30}).status_code==200
+    assert sa.put(base+"/rates/starter",json={"amount_idr":140000,"period_days":31}).status_code==200
+    assert sa.put(base+"/rates/starter",json={"amount_idr":-1,"period_days":30}).status_code==422
     assert owner.get("/api/billing/me").json()["payment_instructions"].startswith("Transfer manual")
     assert owner.get("/api/billing/me").json()["items"]==[]
     args=payload()
