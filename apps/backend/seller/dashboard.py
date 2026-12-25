@@ -17,6 +17,7 @@ from seller.mcp_catalog import Platform, resolve
 from seller.operational_orders import ACTIVE_TABS, active_counts, active_page, scoped_rows
 from seller.order_period import Period, period_range
 from seller.order_totals import snapshot_orders, snapshot_data
+from seller.home_overview import read_home, permissions as home_permissions
 from seller.store_display import display_names, store_key
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
@@ -90,8 +91,23 @@ def summary(request: Request, account_id: str, platform: Platform = "shopee",
             "recent_orders": orders["orders"], "scope_filtered": allowed is not None}
 
 @router.get("/dashboard/overview")
-def overview(request: Request, account_id: str, user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False):
+def overview(request: Request, account_id: str, user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False, snapshot_only: bool = False, refresh_snapshot: bool = False):
     initial_scope = scope_for(db, user, account_id, "home")
+    if snapshot_only:
+        outcome="failed"
+        try:
+            permitted=home_permissions(db,user,db.get(EasyBossAccount,account_id))
+            result=read_home(db,user,account_id,initial_scope,permitted,refresh_snapshot)
+            db.refresh(user)
+            db.flush()
+            db.expire_all()
+            if scope_for(db,user,account_id,"home")!=initial_scope or home_permissions(db,user,db.get(EasyBossAccount,account_id))!=permitted:
+                fail(403,"Izin akun atau toko berubah. Muat ulang Beranda.")
+            outcome="ok"
+            return result
+        finally:
+            audit(db,user.id,"dashboard_overview",outcome,account=account_id)
+            db.commit()
     partial = True
     cached = False
     try:
