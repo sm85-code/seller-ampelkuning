@@ -16,12 +16,17 @@ def test_voucher_operations(mcp_env,monkeypatch):
     limits["usageQuantityLimit"]=limit
     row={"shopeeVoucherId":"V","shopId":"S","site":"ID","status":"success","activeStatus":"ongoing","voucherName":"Example"}
     writes=[]
+    edit_state={"save":True,"enabled":"0"}
+    monkeypatch.setattr(v.promotion_extension,"read_config",lambda *a:({"toggle":edit_state["enabled"]},{"toggle":edit_state["enabled"]},[],0))
     def handler(req):
         n=req.url.path.rsplit("/",1)[-1]
         if n=="getLimitInfo":return httpx.Response(200,json={"result":"success",**limits})
         if n=="getVoucherInfo":return httpx.Response(200,json={"result":"success","voucher":row})
-        if n in ("addMultiShopVoucher","batchEndVoucher","batchDelVoucher"):
-            writes.append((n,parse_qs(req.content.decode())))
+        if n in ("addMultiShopVoucher","batchEndVoucher","batchDelVoucher","updateVoucher"):
+            data=parse_qs(req.content.decode())
+            writes.append((n,data))
+            if n=="updateVoucher" and edit_state["save"]:
+                row.update(voucherName=data["voucherName"][0],gmtLocalEnd=data["gmtLocalEnd"][0])
             return httpx.Response(200,json={"result":"success","successCount":1,"failCount":0})
         return original.handle_request(req)
     monkeypatch.setattr(e.broker,"_transport",httpx.MockTransport(handler))
@@ -54,3 +59,32 @@ def test_voucher_operations(mcp_env,monkeypatch):
     from pytest import raises
     from seller.easyboss import BrokerError
     with raises(BrokerError):v.check_response({"successCount":0})
+    row.update(voucherCode="ABCDABC",voucherType="1",rewardType="1",platformItemIds=[],
+               gmtLocalStart=a["start_at"],gmtLocalEnd=a["end_at"],gmtLocalDisplayStart="",
+               displayChannelList=[1],discountAmount=5000,minBasketPrice=20000,usageQuantity=10,percentage="",maxPrice=0)
+    edit={"voucher_id":"V","new_name":"Updated Example","acknowledge_promotion":True}
+    name="edit_shopee_voucher"
+    assert run(name,{**edit,"acknowledge_promotion":False})["isError"]
+    assert run(name,{**edit,"new_name":None})["isError"]
+    assert run(name,{**edit,"new_name":" "})["isError"]
+    assert run(name,{**edit,"end_at":"2027-02-31 00:00:00"})["isError"]
+    assert run(name,{**edit,"end_at":a["start_at"]})["isError"]
+    edit_state["enabled"]="1"
+    assert run(name,edit)["isError"]
+    edit_state["enabled"]="0"
+    row["displayChannelList"]=[3]
+    assert run(name,edit)["isError"]
+    row["displayChannelList"]=[1];row["minBasketPrice"]=None
+    assert run(name,edit)["isError"]
+    row["minBasketPrice"]=20000
+    result=execute(name,{**edit,"end_at":(now+timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S")})["structuredContent"]
+    assert result["completion_verified"] and result["budget_unchanged"]
+    assert writes[-1][0]=="updateVoucher" and writes[-1][1]["voucherCode"]==["ABC"]
+    assert writes[-1][1]["discountAmount"]==["5000"] and writes[-1][1]["usageQuantity"]==["10"]
+    row.update(rewardType="2",percentage=10,maxPrice=5000,discountAmount="")
+    assert execute(name,{**edit,"new_name":"Percent Example"})["structuredContent"]["completion_verified"]
+    edit_state["save"]=False
+    assert execute(name,{**edit,"new_name":"Not Saved"})["isError"]
+    with raises(BrokerError):v.verify_edit(None,[],None,{},None,None,{"failCount":1})
+    from seller.easyboss import Denied
+    with raises(Denied):v.voucher_time("2027-1-1 00:00:00")

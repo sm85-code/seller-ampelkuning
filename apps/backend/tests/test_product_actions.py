@@ -539,7 +539,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_create_supplier","easyboss_native_rename_supplier","easyboss_native_delete_supplier",
         "easyboss_native_promotion_extension_settings","easyboss_native_update_promotion_extension","easyboss_native_price_warning_calculate","easyboss_native_price_warning_initialize","easyboss_native_price_warning_update","easyboss_native_move_goods_options","easyboss_native_move_goods_import",
         "easyboss_native_calculate_shopee_price_template","easyboss_native_create_shopee_price_template","easyboss_native_update_shopee_price_template",
-        "easyboss_native_shopee_voucher_limits","easyboss_native_shopee_voucher_detail","easyboss_native_create_shopee_voucher","easyboss_native_create_shopee_percentage_voucher","easyboss_native_change_shopee_voucher",
+        "easyboss_native_shopee_voucher_limits","easyboss_native_shopee_voucher_detail","easyboss_native_create_shopee_voucher","easyboss_native_create_shopee_percentage_voucher","easyboss_native_edit_shopee_voucher","easyboss_native_change_shopee_voucher",
         "easyboss_native_shelf_inventory","easyboss_native_shelf_move_task","easyboss_native_move_shelf_stock","easyboss_native_create_retail_order_multi",
         "easyboss_native_aftersales_list","easyboss_native_return_receipt_records","easyboss_native_update_return_note","easyboss_native_update_return_tracking",
         "easyboss_native_marketing_campaigns","easyboss_native_change_marketing_campaign",

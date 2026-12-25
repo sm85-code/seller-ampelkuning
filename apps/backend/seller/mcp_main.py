@@ -118,6 +118,7 @@ TOOLS = {
     "easyboss_native_shopee_voucher_detail": (NATIVE_STATUS["easyboss_native_shopee_voucher_detail"],"Detail voucher satu toko Shopee, tanpa kode privat."),
     "easyboss_native_create_shopee_percentage_voucher": (NATIVE_ACTIONS["easyboss_native_create_shopee_percentage_voucher"][1],"Buat voucher toko Shopee Indonesia berupa persentase, batas maksimum diskon wajib, kuota dan minimum belanja eksplisit, limit/ambang akun terverifikasi. Dry run dan konfirmasi; tanpa auto-extension."),
     "easyboss_native_create_shopee_voucher": (NATIVE_ACTIONS["easyboss_native_create_shopee_voucher"][1],"Buat voucher toko Shopee diskon nominal IDR, periode mendatang, anggaran maksimal eksplisit, tanpa auto-extension. Dry run dan konfirmasi."),
+    "easyboss_native_edit_shopee_voucher": (NATIVE_ACTIONS["easyboss_native_edit_shopee_voucher"][1],"Ubah nama dan/atau waktu berakhir voucher toko Shopee mendatang yang memakai form standar. Kode, minimum, jenis reward, kuota, dan budget dipertahankan; Auto Continue harus sudah nonaktif. Dry run, konfirmasi, readback."),
     "easyboss_native_change_shopee_voucher": (NATIVE_ACTIONS["easyboss_native_change_shopee_voucher"][1],"Hentikan voucher aktif atau hapus voucher mendatang pada satu toko terverifikasi. Dry run dan konfirmasi."),
     "easyboss_native_shelf_inventory": (NATIVE_STATUS["easyboss_native_shelf_inventory"],"Inventaris aktual dan stok terkunci satu slot gudang."),
     "easyboss_native_shelf_move_task": (NATIVE_STATUS["easyboss_native_shelf_move_task"],"Status task pindah stok antar slot native."),
