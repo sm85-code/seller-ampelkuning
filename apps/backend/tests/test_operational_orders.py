@@ -354,4 +354,3 @@ def test_mcp_order_export(mcp_env,monkeypatch):
     assert run(date_from="2026-01-01")["isError"]
     stores["complete"]=False
     assert run()["isError"]
-
