@@ -459,6 +459,18 @@ class NativeShopeeVoucherCreate(NativeShopeeVoucher,NativeConfirmation):
     quantity: int = Field(gt=0,le=200000)
     acknowledge_promotion: bool = False
 
+class NativeShopeePercentageVoucherCreate(NativeShopeeVoucher,NativeConfirmation):
+    name: str = Field(min_length=1,max_length=100)
+    code: str = Field(pattern=r"^[A-Z0-9]{1,5}$")
+    start_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+    end_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+    percentage: int = Field(ge=1,le=99)
+    max_price: int = Field(gt=0,le=1000000000)
+    min_basket: int = Field(gt=0,le=1000000000)
+    quantity: int = Field(gt=0,le=200000)
+    acknowledge_promotion: bool = False
+
+
 class NativeShopeeVoucherChange(NativeShopeeVoucherDetail,NativeConfirmation):
     operation: Literal["stop","delete"]
     acknowledge_promotion: bool = False
@@ -702,6 +714,7 @@ ACTIONS = {
     "easyboss_native_unmatch_sku": ("sku_unmatch",NativeSkuUnmatch),
     "easyboss_native_receive_return": ("return_receive",NativeReturnReceive),
     "easyboss_native_create_shopee_voucher": ("shopee_voucher_create",NativeShopeeVoucherCreate),
+    "easyboss_native_create_shopee_percentage_voucher": ("shopee_voucher_percentage_create",NativeShopeePercentageVoucherCreate),
     "easyboss_native_change_shopee_voucher": ("shopee_voucher_change",NativeShopeeVoucherChange),
     "easyboss_native_create_shopee_product_draft": ("shopee_draft_create",NativeShopeeDraftCreate),
     "easyboss_native_publish_shopee_product_draft": ("shopee_draft_publish",NativeShopeeDraftPublish),

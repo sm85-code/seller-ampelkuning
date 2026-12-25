@@ -41,6 +41,16 @@ def test_voucher_operations(mcp_env,monkeypatch):
     row["activeStatus"]="uncoming";b["operation"]="delete"
     assert execute("change_shopee_voucher",b)["structuredContent"]["dispatch_status"]=="accepted"
     assert [x[0] for x in writes]==["addMultiShopVoucher","batchEndVoucher","batchDelVoucher"]
+    percent={k:v for k,v in a.items() if k!="discount_amount"}
+    percent.update(percentage=10,max_price=5000)
+    assert run("create_shopee_percentage_voucher",{**percent,"percentage":61})["isError"]
+    assert run("create_shopee_percentage_voucher",{**percent,"max_price":1000})["isError"]
+    preview=run("create_shopee_percentage_voucher",percent)["structuredContent"]
+    assert preview["target"]["maximum_discount_budget"]==50000
+    assert execute("create_shopee_percentage_voucher",percent)["structuredContent"]["dispatch_status"]=="accepted"
+    assert writes[-1][0]=="addMultiShopVoucher" and writes[-1][1]["rewardType"]==["2"]
+    assert writes[-1][1]["percentage"]==["10"] and writes[-1][1]["maxPrice"]==["5000"]
+    assert run("create_shopee_voucher",{**a,"discount_amount":1000001})["isError"]
     from pytest import raises
     from seller.easyboss import BrokerError
     with raises(BrokerError):v.check_response({"successCount":0})
