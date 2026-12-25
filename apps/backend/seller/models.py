@@ -199,6 +199,7 @@ class ServicePlan(Base):
     name: Mapped[str] = mapped_column(String(100))
     modules: Mapped[list] = mapped_column(JSON)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    staff_limit: Mapped[int | None] = mapped_column(Integer)
 
 
 class ServiceConfig(Base):
@@ -257,6 +258,7 @@ class BillingConfig(Base):
     __tablename__ = "billing_config"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     payment_instructions: Mapped[str] = mapped_column(Text, default="")
+    commercial_settings: Mapped[dict] = mapped_column(JSON)
     __table_args__ = (CheckConstraint("id = 1", name="billing_config_singleton"),)
 
 
@@ -286,6 +288,10 @@ class BillingInvoice(Base):
     verified_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     payment_note: Mapped[str] = mapped_column(Text, default="")
     service_applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_months: Mapped[int | None] = mapped_column(Integer)
+    unique_code: Mapped[int | None] = mapped_column(Integer)
+    base_amount_idr: Mapped[int | None] = mapped_column(BigInteger)
+    customer_transferred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         CheckConstraint("status IN ('paid','unpaid') AND revision >= 1", name="billing_invoice_state"),
         CheckConstraint("amount_idr BETWEEN 0 AND 1000000000000 AND period_end >= period_start", name="billing_invoice_bounds"),

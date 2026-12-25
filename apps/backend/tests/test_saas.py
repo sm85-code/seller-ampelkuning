@@ -12,7 +12,7 @@ def test_service_trial_and_access(env):
     aid = approved(c,s)
     oid = approved(other,s,'other@example.invalid')
     own = c.get('/api/service/me').json()
-    assert own['status']=='trial' and own['plan_id']=='standard'
+    assert own['status']=='trial' and own['plan_id']=='bisnis'
     assert 'warehouse' not in own['modules'] and 'orders' in own['modules']
     assert c.get('/api/admin/customers').status_code == 403
     assert c.patch('/api/admin/service-config',json={'trial_days':3}).status_code == 403

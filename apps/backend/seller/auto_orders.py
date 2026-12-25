@@ -22,7 +22,8 @@ def managing_actor(db,rule):
     if (not actor or not actor.active or not account or account.state!="active"
             or not account.read_enabled or not account.write_enabled
             or not (actor.role=="super_admin" or (actor.role=="account_admin" and account.owner_id==actor.id))
-            or not allowed(db,actor,account.owner_id,"orders")):
+            or not allowed(db,actor,account.owner_id,"orders")
+            or not allowed(db,actor,account.owner_id,"automation")):
         raise Denied("Izin otomasi tidak aktif")
     return actor
 

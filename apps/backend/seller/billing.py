@@ -1,19 +1,70 @@
 """Manual invoices and discretionary Super Admin verification; no gateway."""
 from datetime import date,datetime,time,timedelta,timezone
+from calendar import monthrange
 from typing import Literal
 from fastapi import APIRouter,Depends,Query
 from pydantic import Field,model_validator
 from sqlalchemy import select,func
 from sqlalchemy.orm import Session as DB
 from seller.auth import Input,current,super_admin,db_dep,fail,audit
-from seller.models import BillingConfig,BillingRate,BillingInvoice,ServicePlan,User,now
-from seller.service import service_view
+from seller.models import BillingConfig,BillingRate,BillingInvoice,ServicePlan,ServiceConfig,User,now,uid
+from seller.service import service_view,COMMERCIAL_PLANS
 
 router=APIRouter(prefix="/api")
 WIB=timezone(timedelta(hours=7))
 
+class CommercialSettings(Input):
+    bank_name:str=Field(min_length=1,max_length=80)
+    bank_account:str=Field(pattern=r"^[0-9]{5,34}$")
+    bank_holder:str=Field(min_length=1,max_length=160)
+    whatsapp:str=Field(pattern=r"^(?:08[0-9]{8,13}|628[0-9]{8,13})$")
+    discount_3:int=Field(ge=0,le=90,strict=True)
+    discount_6:int=Field(ge=0,le=90,strict=True)
+    annual_free_months:int=Field(ge=0,le=11,strict=True)
+
 class ConfigInput(Input):
     payment_instructions:str=Field(max_length=2000)
+    commercial_settings:CommercialSettings|None=None
+
+class CheckoutInput(Input):
+    plan_id:Literal["starter","bisnis","pro"]
+    duration_months:Literal[1,3,6,12]
+
+DURATIONS=(1,3,6,12)
+CODE_RANGE=range(1,1000)
+
+def discounted_total(monthly,months,settings):
+    if months==12:
+        return monthly*(12-settings["annual_free_months"])
+    percent=settings["discount_3"] if months==3 else settings["discount_6"] if months==6 else 0
+    return monthly*months*(100-percent)//100
+
+def calendar_add(stamp,months):
+    month=stamp.month-1+months
+    year=stamp.year+month//12
+    month=month%12+1
+    return stamp.replace(year=year,month=month,day=min(stamp.day,monthrange(year,month)[1]))
+
+def catalog_view(db):
+    settings=db.get(BillingConfig,1).commercial_settings
+    plans=[]
+    for plan_id in COMMERCIAL_PLANS:
+        plan=db.get(ServicePlan,plan_id)
+        rate=db.get(BillingRate,plan_id)
+        if plan is None or not plan.active or rate is None or rate.amount_idr<=0:
+            continue
+        monthly=rate.amount_idr
+        plans.append({"id":plan.id,"name":plan.name,"modules":plan.modules,"staff_limit":plan.staff_limit,
+                      "monthly_idr":monthly,"totals":{str(m):discounted_total(monthly,m,settings) for m in DURATIONS}})
+    return {"plans":plans,"trial_days":db.get(ServiceConfig,1).trial_days,
+            "discount_3":settings["discount_3"],"discount_6":settings["discount_6"],
+            "annual_free_months":settings["annual_free_months"],
+            "bank_name":settings["bank_name"],"whatsapp":settings["whatsapp"]}
+
+@router.get("/billing/catalog")
+def catalog(db:DB=Depends(db_dep)):
+    # Deliberately public: only commercial plan data, never customer records or bank account.
+    return catalog_view(db)
 
 class RateInput(Input):
     amount_idr:int=Field(ge=0,le=10**12,strict=True)
@@ -44,8 +95,9 @@ class ApplyInput(Input):
 
 
 def invoice_view(row,admin=False):
-    data={k:getattr(row,k) for k in ("id","customer_id","plan_id","plan_name","amount_idr","period_start","period_end","due_date","status","revision","created_at","paid_at","payment_note","service_applied_at")}
+    data={k:getattr(row,k) for k in ("id","customer_id","plan_id","plan_name","amount_idr","period_start","period_end","due_date","status","revision","created_at","paid_at","payment_note","service_applied_at","duration_months","unique_code","base_amount_idr","customer_transferred_at")}
     data["number"]="INV-"+row.id.upper()
+    data["payment_status"]="paid" if row.status=="paid" else "verifying" if row.customer_transferred_at else "unpaid"
     data["overdue"]=row.status=="unpaid" and row.due_date<now().astimezone(WIB).date()
     if admin:
         data.update(created_by=row.created_by,verified_by=row.verified_by)
@@ -56,7 +108,9 @@ def invoices_page(db,customer_id,status,page,page_size,admin=False):
     q=select(BillingInvoice)
     if customer_id:
         q=q.where(BillingInvoice.customer_id==customer_id)
-    if status:
+    if status=="verifying":
+        q=q.where(BillingInvoice.status=="unpaid",BillingInvoice.customer_transferred_at.is_not(None))
+    elif status:
         q=q.where(BillingInvoice.status==status)
     total=db.scalar(select(func.count()).select_from(q.subquery()))
     rows=db.scalars(q.order_by(BillingInvoice.created_at.desc(),BillingInvoice.id).offset((page-1)*page_size).limit(page_size))
@@ -66,13 +120,16 @@ def invoices_page(db,customer_id,status,page,page_size,admin=False):
 @router.get("/admin/billing/config")
 def config(actor:User=Depends(super_admin),db:DB=Depends(db_dep)):
     rates={r.plan_id:{"amount_idr":r.amount_idr,"period_days":r.period_days} for r in db.scalars(select(BillingRate))}
-    return {"payment_instructions":db.get(BillingConfig,1).payment_instructions,"rates":rates}
+    row=db.get(BillingConfig,1)
+    return {"payment_instructions":row.payment_instructions,"commercial_settings":row.commercial_settings,"rates":rates}
 
 
 @router.put("/admin/billing/config")
 def save_config(payload:ConfigInput,actor:User=Depends(super_admin),db:DB=Depends(db_dep)):
     row=db.get(BillingConfig,1,with_for_update=True)
     row.payment_instructions=payload.payment_instructions
+    if payload.commercial_settings is not None:
+        row.commercial_settings=payload.commercial_settings.model_dump()
     audit(db,actor.id,"billing_config_update",detail={"configured":bool(row.payment_instructions)})
     db.commit()
     return config(actor,db)
@@ -95,7 +152,7 @@ def save_rate(plan_id:str,payload:RateInput,actor:User=Depends(super_admin),db:D
 
 
 @router.get("/admin/billing/invoices")
-def list_invoices(customer_id:str="",status:Literal["","paid","unpaid"]="",page:int=Query(1,ge=1,le=10000),
+def list_invoices(customer_id:str="",status:Literal["","paid","unpaid","verifying"]="",page:int=Query(1,ge=1,le=10000),
                   page_size:int=Query(20,ge=1,le=100),actor:User=Depends(super_admin),db:DB=Depends(db_dep)):
     return invoices_page(db,customer_id,status,page,page_size,True)
 
@@ -120,6 +177,80 @@ def create_invoice(payload:InvoiceInput,actor:User=Depends(super_admin),db:DB=De
     return invoice_view(row,True)
 
 
+@router.post("/billing/invoices",status_code=201)
+def checkout(payload:CheckoutInput,user:User=Depends(current),db:DB=Depends(db_dep)):
+    if user.role!="account_admin":
+        fail(403,"Hanya Admin Akun.")
+    cfg=db.get(BillingConfig,1,with_for_update=True,populate_existing=True)
+    owner=db.get(User,user.id,with_for_update=True,populate_existing=True)
+    if owner.service_status=="pending":
+        fail(409,"Pelanggan harus disetujui terlebih dahulu.")
+    plan=db.get(ServicePlan,payload.plan_id)
+    rate=db.get(BillingRate,payload.plan_id)
+    if not plan or not plan.active or not rate or rate.amount_idr<=0:
+        fail(422,"Paket belum tersedia.")
+    previous=db.scalar(select(BillingInvoice).where(BillingInvoice.customer_id==owner.id,
+        BillingInvoice.plan_id==plan.id,BillingInvoice.duration_months==payload.duration_months,
+        BillingInvoice.status=="unpaid",BillingInvoice.service_applied_at.is_(None)).order_by(BillingInvoice.created_at.desc()).limit(1))
+    if previous:
+        return invoice_view(previous)
+    base=discounted_total(rate.amount_idr,payload.duration_months,cfg.commercial_settings)
+    outstanding=list(db.execute(select(BillingInvoice.amount_idr,BillingInvoice.unique_code).where(BillingInvoice.status=="unpaid")))
+    amounts={r[0] for r in outstanding}
+    codes={r[1] for r in outstanding}
+    code=next((n for n in CODE_RANGE if n not in codes and base+n not in amounts),None)
+    if code is None:
+        fail(409,"Kode pembayaran sedang penuh. Hubungi Super Admin.")
+    if base+code>10**12:
+        fail(422,"Nominal tagihan melampaui batas.")
+    today=now().astimezone(WIB).date()
+    start=max(today,owner.service_ends_at.replace(tzinfo=timezone.utc).astimezone(WIB).date()) if owner.service_ends_at else today
+    end=calendar_add(start,payload.duration_months)-timedelta(days=1)
+    row=BillingInvoice(id=uid(),customer_id=owner.id,plan_id=plan.id,plan_name=plan.name,
+        amount_idr=base+code,base_amount_idr=base,unique_code=code,duration_months=payload.duration_months,
+        period_start=start,period_end=end,due_date=today+timedelta(days=7),created_by=owner.id)
+    db.add(row)
+    audit(db,owner.id,"billing_checkout",target_id=row.id,detail={"plan_id":plan.id,"amount_idr":row.amount_idr,"duration_months":row.duration_months})
+    db.commit()
+    return invoice_view(row)
+
+@router.post("/billing/invoices/{id}/transfer")
+def transfer(id:str,payload:ApplyInput,user:User=Depends(current),db:DB=Depends(db_dep)):
+    if user.role!="account_admin":
+        fail(403,"Hanya Admin Akun.")
+    row=db.get(BillingInvoice,id,with_for_update=True,populate_existing=True)
+    if not row or row.customer_id!=user.id:
+        fail(404,"Tagihan tidak ditemukan.")
+    if row.status!="unpaid":
+        fail(409,"Tagihan sudah lunas.")
+    if row.customer_transferred_at:
+        return invoice_view(row)
+    if row.revision!=payload.revision:
+        fail(409,"Tagihan telah berubah. Muat ulang.")
+    row.customer_transferred_at=now()
+    row.revision+=1
+    audit(db,user.id,"billing_transfer_confirm",target_id=id)
+    db.commit()
+    return invoice_view(row)
+
+def apply_checkout(db,row,actor):
+    owner=db.get(User,row.customer_id,with_for_update=True,populate_existing=True)
+    plan=db.get(ServicePlan,row.plan_id)
+    if not owner or not owner.active or owner.role!="account_admin" or owner.service_status=="pending" or not plan or not plan.active:
+        fail(409,"Pelanggan atau paket tidak aktif.")
+    stamp=now()
+    existing=owner.service_ends_at.replace(tzinfo=timezone.utc) if owner.service_ends_at else stamp
+    start=max(stamp,existing).astimezone(WIB)
+    end=calendar_add(start,row.duration_months)
+    owner.service_plan_id=plan.id
+    owner.service_status="active"
+    owner.service_started_at=owner.service_started_at or stamp
+    owner.service_ends_at=end.astimezone(timezone.utc)
+    row.period_start=start.date()
+    row.period_end=end.date()-timedelta(days=1)
+    row.service_applied_at=stamp
+    audit(db,actor.id,"billing_service_apply",target_id=row.id,detail={"customer_id":owner.id,"ends_at":end.isoformat(),"plan_id":plan.id})
+
 def invoice_lock(db,id,revision):
     row=db.get(BillingInvoice,id,with_for_update=True,populate_existing=True)
     if not row:
@@ -133,7 +264,7 @@ def invoice_lock(db,id,revision):
 def payment(id:str,payload:PaymentInput,actor:User=Depends(super_admin),db:DB=Depends(db_dep)):
     row=invoice_lock(db,id,payload.revision)
     before=row.status
-    if before==payload.status and row.payment_note==payload.payment_note:
+    if before==payload.status and row.payment_note==payload.payment_note and not (before=="unpaid" and row.customer_transferred_at):
         return invoice_view(row,True)
     row.status=payload.status
     row.payment_note=payload.payment_note
@@ -141,8 +272,11 @@ def payment(id:str,payload:PaymentInput,actor:User=Depends(super_admin),db:DB=De
         if before!="paid":
             row.paid_at=now()
             row.verified_by=actor.id
+            if row.duration_months is not None and row.service_applied_at is None:
+                apply_checkout(db,row,actor)
     else:
         row.paid_at=row.verified_by=None
+        row.customer_transferred_at=None
     row.revision+=1
     audit(db,actor.id,"billing_payment_update",target_id=id,detail={"customer_id":row.customer_id,"before":before,"after":row.status,"revision":row.revision})
     db.commit()
@@ -184,5 +318,6 @@ def own_billing(page:int=Query(1,ge=1,le=10000),page_size:int=Query(20,ge=1,le=1
                 user:User=Depends(current),db:DB=Depends(db_dep)):
     if user.role!="account_admin":
         fail(403,"Hanya Admin Akun.")
-    return {**invoices_page(db,user.id,"",page,page_size),"payment_instructions":db.get(BillingConfig,1).payment_instructions,
-            "service":service_view(db,user)}
+    cfg=db.get(BillingConfig,1)
+    return {**invoices_page(db,user.id,"",page,page_size),"payment_instructions":cfg.payment_instructions,
+            "commercial_settings":cfg.commercial_settings,"service":service_view(db,user),"customer_name":user.full_name}

@@ -16,6 +16,7 @@ class PlanInput(Input):
     name: str = Field(min_length=1,max_length=100)
     modules: list[str] = Field(min_length=1,max_length=len(MODULES))
     active: bool = True
+    staff_limit: int | None = Field(None,ge=0,le=100000)
 
     @model_validator(mode='after')
     def check(self):
@@ -44,7 +45,7 @@ class CustomerPatch(Input):
 
 
 def plan_view(plan):
-    return {'id':plan.id,'name':plan.name,'modules':plan.modules,'active':plan.active}
+    return {'id':plan.id,'name':plan.name,'modules':plan.modules,'active':plan.active,'staff_limit':plan.staff_limit}
 
 
 @router.get('/admin/service-config')
@@ -77,7 +78,7 @@ def save_plan(id: str, payload: PlanInput, actor: User = Depends(super_admin), d
         row = ServicePlan(id=id,**payload.model_dump())
         db.add(row)
     else:
-        for k,v in payload.model_dump().items():
+        for k,v in payload.model_dump(exclude_unset=True).items():
             setattr(row,k,v)
     audit(db,actor.id,'service_plan_update',target_id=id,detail=payload.model_dump())
     db.commit()

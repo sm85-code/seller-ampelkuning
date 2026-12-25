@@ -21,7 +21,7 @@ from seller.real_login import RealLoginBroker, LoginProblem
 from seller.models import (User, EasyBossAccount, AccountRequest, StaffPermission, StaffScope,
                            DashboardSession, Session, AuditLog, now, uid)
 
-from seller.service import allowed as service_allowed, user_allowed, start_trial, service_view
+from seller.service import allowed as service_allowed, user_allowed, start_trial, service_view, staff_limit_for, active_staff_ids
 
 router = APIRouter(prefix="/api")
 COOKIE = "__Host-seller_session"
@@ -596,6 +596,13 @@ def staff_list(actor: User = Depends(manager), db: DB = Depends(db_dep)):
         select(StaffScope.user_id).join(EasyBossAccount, EasyBossAccount.id == StaffScope.account_id)
         .where(StaffScope.user_id == u.id, EasyBossAccount.owner_id != actor.id))]
 
+def ensure_staff_capacity(db,owner_ids,staff_id=None):
+    for owner_id in sorted(owner_ids):
+        owner=db.get(User,owner_id,with_for_update=True,populate_existing=True)
+        limit=staff_limit_for(db,owner)
+        if limit is not None and len([id for id in active_staff_ids(db,owner_id) if id!=staff_id])>=limit:
+            fail(409,"Batas staf paket telah tercapai. Nonaktifkan staf atau ganti paket.")
+
 @router.post("/staff", status_code=201)
 def staff_create(payload: StaffCreate, actor: User = Depends(manager), db: DB = Depends(db_dep)):
     rows = grant_accounts(db, actor, payload)
@@ -604,6 +611,7 @@ def staff_create(payload: StaffCreate, actor: User = Depends(manager), db: DB = 
         or db.scalar(select(AccountRequest.id).where(AccountRequest.login_email == payload.email, AccountRequest.status == "pending"))):
         fail(409, "Email sudah digunakan.")
     owners = {a.owner_id for a in rows}
+    ensure_staff_capacity(db,owners)
     staff = User(email=payload.email, full_name=payload.full_name, role="staff", active=True,
                  password_hash=password_hash(payload.password.get_secret_value()), staff_owner_id=next(iter(owners)) if len(owners) == 1 else None)
     db.add(staff)
@@ -625,12 +633,17 @@ def staff_patch(id: str, payload: StaffPatch, actor: User = Depends(manager), db
     staff = staff_target(db, actor, id)
     if payload.grants:
         rows = grant_accounts(db, actor, payload.grants)
-        set_grants(db, staff, payload.grants, rows)
         owners = {a.owner_id for a in rows}
+        if payload.active is True or (payload.active is None and staff.active):
+            ensure_staff_capacity(db,owners,staff.id)
+        set_grants(db, staff, payload.grants, rows)
         staff.staff_owner_id = next(iter(owners)) if len(owners) == 1 else None
     if payload.full_name is not None:
         staff.full_name = payload.full_name
     if payload.active is not None:
+        if payload.active and not payload.grants:
+            owners=set(db.scalars(select(EasyBossAccount.owner_id).join(StaffScope,StaffScope.account_id==EasyBossAccount.id).where(StaffScope.user_id==staff.id)))
+            ensure_staff_capacity(db,owners,staff.id)
         if payload.active and not staff.password_hash:
             fail(409, "Reset password staf sebelum mengaktifkan kembali.")
         staff.active = payload.active

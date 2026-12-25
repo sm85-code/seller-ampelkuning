@@ -6,6 +6,7 @@ from seller.models import User, ServicePlan, ServiceConfig, EasyBossAccount, Sta
 CORE = ('home','stores','orders','products','reports','collect_box','staff','activity','sync')
 OPTIONAL = ('warehouse','inventory','purchases','finance','erp','automation')
 MODULES = CORE + OPTIONAL
+COMMERCIAL_PLANS = ("starter","bisnis","pro")
 
 
 def effective_status(owner):
@@ -22,6 +23,9 @@ def modules_for(db, owner):
         return set()
     plan = db.get(ServicePlan, owner.service_plan_id) if owner.service_plan_id else None
     base = set(plan.modules) if plan else (set(CORE) if owner.service_status == 'legacy' else set())
+    # Existing legacy/standard customers retain their previously available automation.
+    if owner.service_plan_id in (None,"standard") and "orders" in base:
+        base.add("automation")
     for key, enabled in (owner.module_overrides or {}).items():
         if enabled:
             base.add(key)
@@ -30,11 +34,29 @@ def modules_for(db, owner):
     return base.intersection(MODULES)
 
 
+def staff_limit_for(db, owner):
+    if owner.service_plan_id in COMMERCIAL_PLANS:
+        plan=db.get(ServicePlan,owner.service_plan_id)
+        return plan.staff_limit if "staff" in modules_for(db,owner) else 0
+    return None
+
+
+def active_staff_ids(db, owner_id):
+    scoped=select(StaffScope.user_id).join(EasyBossAccount,EasyBossAccount.id==StaffScope.account_id).where(EasyBossAccount.owner_id==owner_id)
+    return list(db.scalars(select(User.id).where(User.role=="staff",User.active==True,User.id.in_(scoped)).order_by(User.created_at,User.id)))
+
+
 def allowed(db, actor, owner_id, module):
     if actor.role == 'super_admin':
         return True
     owner = db.get(User, owner_id)
-    return module in modules_for(db, owner)
+    if module not in modules_for(db, owner):
+        return False
+    if actor.role=="staff":
+        limit=staff_limit_for(db,owner)
+        if limit is not None:
+            return actor.id in active_staff_ids(db,owner_id)[:limit]
+    return True
 
 
 def user_allowed(db, user, module):
@@ -51,7 +73,7 @@ def start_trial(db, owner):
         return
     stamp = now()
     config = db.get(ServiceConfig,1)
-    owner.service_plan_id = 'standard'
+    owner.service_plan_id = 'bisnis'
     owner.service_status = 'trial'
     owner.trial_started_at = owner.service_started_at = stamp
     owner.trial_ends_at = owner.service_ends_at = stamp + timedelta(days=config.trial_days)
