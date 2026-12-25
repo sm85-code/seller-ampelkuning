@@ -56,3 +56,16 @@ def test_shelf_retail_followup(monkeypatch):
     with raises(BrokerError):m.check_response("shelf_move_stock",{})
     with raises(BrokerError):m.check_response("retail_order_multi",{"errorReason":"bad"})
     assert not m.check_response("retail_order_multi",{})["auto_finish"]
+    # Real upstream empty shape; keep non-empty or ambiguous cases fail-closed.
+    slots[0].update(stockNum=0,stuffCount="0")
+    empty={"result":"success","goodsSkuList":None,"total":None}
+    warehouse_empty={"result":"success","goodsSkuWarehouseList":[],"total":0}
+    monkeypatch.setattr(m,"request_json",lambda b,c,method,path,params:warehouse_empty if "searchGoodsSkuWarehouseList" in path else empty)
+    a.page=1
+    result=m.inventory(None,[],a)
+    assert result["total"]==0 and result["complete"] and result["rows"]==[]
+    slots[0]["stockNum"]=1
+    with raises(BrokerError):m.inventory(None,[],a)
+    slots[0]["stockNum"]=0
+    warehouse_empty["total"]=1
+    with raises(BrokerError):m.inventory(None,[],a)
