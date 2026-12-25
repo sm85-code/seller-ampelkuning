@@ -88,4 +88,3 @@ def test_voucher_operations(mcp_env,monkeypatch):
     with raises(BrokerError):v.verify_edit(None,[],None,{},None,None,{"failCount":1})
     from seller.easyboss import Denied
     with raises(Denied):v.voucher_time("2027-1-1 00:00:00")
-
