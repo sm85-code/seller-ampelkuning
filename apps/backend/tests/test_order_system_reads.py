@@ -202,4 +202,3 @@ def test_logistics_rule_followup(mcp_env,monkeypatch):
     assert result["completion_verified"] and not result["refresh_orders"]
     assert run(rule.LIST)["structuredContent"]["total"]==0
     assert all(op in ("setLogisticsMatchRuleIsEnabled","deleteLogisticsMatchRuleRule") for op,_ in writes)
-
