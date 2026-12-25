@@ -14,6 +14,7 @@ from seller.sync_engine import eligible, default_interval, PLATFORMS
 from seller.mcp_catalog import resolve
 from seller.order_lifecycle import shopee_booked
 from seller.display_data import order_phase
+from seller.order_label_history import PrintStatus, filter_prints
 
 def validate(query, order_number):
     resolve("orders", query)
@@ -121,7 +122,7 @@ def lifecycle_tab(row):
     return None
 
 
-def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False):
+def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False,print_status: PrintStatus="all"):
     validate(query,number)
     platforms=(query["platform"],) if query["platform"] else PLATFORMS
     tab=query["tab"]
@@ -147,7 +148,7 @@ def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False):
                 if part is not None and qstamp is not None and qstamp>stamp:
                     for row in part:
                         merged[str(row["opOrderPackageId"])]=row
-            filtered=list(merged.values())
+            filtered=filter_prints(db,aid,list(merged.values()),print_status)
         if filtered is None:
             missing.append(platform)
             counts={key:None for key in counts}
@@ -158,6 +159,8 @@ def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False):
                     counts[key]+=sum(lifecycle_tab(row)==stage for row in filtered)
         if tab=="submitPlatform":
             part,stamp,old,queued=active["submitPlatform"]
+            if part is not None:
+                part=filter_prints(db,aid,part,print_status)
             stale|=old;pending|=queued
             if stamp is not None:
                 stamps.append(stamp)

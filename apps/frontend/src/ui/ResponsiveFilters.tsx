@@ -34,7 +34,7 @@ export function PrimaryChoices({label,options,value,onChange,className=''}:{labe
 }
 
 /** Keep query state in the page. Only the presentation changes at 640px. */
-export function ResponsiveFilters({children,search,actions,primary,after,className='',activeCount=0,summary=[],desktopSheet=false,onOpen,onApply,applyDisabled=false}:{children?:ReactNode;search?:ReactNode;actions?:ReactNode;primary?:ReactNode;after?:ReactNode;className?:string;activeCount?:number;summary?:string[];desktopSheet?:boolean;onOpen?:()=>void;onApply?:()=>void;applyDisabled?:boolean}){
+export function ResponsiveFilters({children,search,actions,primary,after,className='',activeCount=0,summary=[],desktopSheet=false,onOpen,onApply,applyDisabled=false}:{children?:ReactNode;search?:ReactNode;actions?:ReactNode;primary?:ReactNode;after?:ReactNode;className?:string;activeCount?:number;summary?:(string|{label:string;removeLabel:string;onRemove:()=>void})[];desktopSheet?:boolean;onOpen?:()=>void;onApply?:()=>void;applyDisabled?:boolean}){
  const mobile=useCompactScreen()
  const [open,setOpen]=useState(false)
  useEffect(()=>{if(!mobile&&!desktopSheet)setOpen(false)},[mobile,desktopSheet])
@@ -42,7 +42,7 @@ export function ResponsiveFilters({children,search,actions,primary,after,classNa
  if(className==='primary-only')return <div className="primary-only-bar">{primary}{actions}</div>
  return <div className={"mobile-filter-bar"+(desktopSheet?" order-filter-bar":"")}>
   {primary}<div className={'mobile-filter-row'+(search?'':' filter-row-no-search')}>{search}<button type="button" className="quiet filter-trigger" aria-haspopup="dialog" aria-expanded={open} onClick={()=>{onOpen?.();setOpen(true)}}><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 7h16M7 12h10M10 17h4"/><circle cx="8" cy="7" r="2" fill="var(--panel)"/><circle cx="15" cy="12" r="2" fill="var(--panel)"/></svg>Filter{activeCount>0&&<span className="filter-count" aria-label={activeCount+' filter aktif'}>{activeCount}</span>}</button></div>
-  {summary.length>0&&<div className="filter-summary" aria-label="Filter aktif">{summary.filter(Boolean).map((value,i)=><span key={i}>{value}</span>)}</div>}
+  {summary.length>0&&<div className="filter-summary" aria-label="Filter aktif">{summary.filter(Boolean).map((value,i)=>typeof value==='string'?<span key={i}>{value}</span>:<button key={i} type="button" className="filter-summary-remove" aria-label={value.removeLabel} onClick={value.onRemove}>{value.label}<span aria-hidden="true">×</span></button>)}</div>}
   {after}
   {open&&<Sheet title="Filter" onClose={()=>setOpen(false)}><div className="mobile-filter-fields">{children}</div>{actions&&<div className="filter-sheet-actions">{actions}</div>}<button type="button" className="primary filter-done" disabled={applyDisabled} onClick={()=>{onApply?.();setOpen(false)}}>{desktopSheet?"Tampilkan Hasil":"Tampilkan hasil"}</button></Sheet>}
  </div>

@@ -22,7 +22,7 @@ from seller.sales_report import report_summary
 from seller.store_display import display_names, store_key
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, LabelOrder, ArrangeOrder, execute
-from seller.order_label_history import attach_prints
+from seller.order_label_history import PrintStatus, attach_prints
 from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, PhotoUpload, ProductDenied, execute_product
 
 router = APIRouter(prefix="/api")
@@ -225,13 +225,13 @@ def selected_period(period, date_from, date_to):
         fail(422, str(exc))
 
 
-def period_orders(request, db, user, aid, store_id, query, bounds, *, include_total_value=False, order_number="", refresh_snapshot=False):
+def period_orders(request, db, user, aid, store_id, query, bounds, *, include_total_value=False, order_number="", refresh_snapshot=False, print_status: PrintStatus="all"):
     allowed = scope_for(db, user, aid, "orders", store_id)
     outcome = "failed"
     try:
         args={"query":query,"range":bounds,"shop_ids":allowed}
         if include_total_value:
-            result = snapshot_orders(db,aid,query,bounds,allowed,order_number,refresh_snapshot)
+            result = snapshot_orders(db,aid,query,bounds,allowed,order_number,refresh_snapshot,print_status)
         else:
             result = run_account(db, request.app.state.broker, aid, "_dashboard_period_orders",args)
         db.refresh(user)
@@ -256,10 +256,11 @@ def orders(request: Request, account_id: str, platform: str = "", tab: str = "al
            page: int = 1, page_size: int = 20, store_id: str | None = None,
            user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False,
            period: Period = "all", date_from: date | None = None, date_to: date | None = None,
-           include_total_value: bool = False, order_number: str = "", refresh_snapshot: bool = False):
+           include_total_value: bool = False, order_number: str = "", refresh_snapshot: bool = False,
+           print_status: PrintStatus = "all"):
     bounds = selected_period(period, date_from, date_to)
-    if include_total_value or order_number:
-        return period_orders(request,db,user,account_id,store_id,{"platform":platform,"tab":tab,"page":page,"page_size":page_size},bounds,include_total_value=True,order_number=order_number,refresh_snapshot=refresh_snapshot)
+    if include_total_value or order_number or print_status != "all":
+        return period_orders(request,db,user,account_id,store_id,{"platform":platform,"tab":tab,"page":page,"page_size":page_size},bounds,include_total_value=True,order_number=order_number,refresh_snapshot=refresh_snapshot,print_status=print_status)
     if bounds is not None:
         return period_orders(request, db, user, account_id, store_id,
                              {"platform": platform, "tab": tab, "page": page, "page_size": page_size}, bounds)
@@ -275,11 +276,11 @@ def orders(request: Request, account_id: str, platform: str = "", tab: str = "al
 @router.get("/dashboard/order-counts")
 def order_counts(request: Request, account_id: str, platform: Platform = "shopee", tab: str = "all",
                  store_id: str | None = None, user: User = Depends(current), db: DB = Depends(db_dep),
-                 period: Period = "all", date_from: date | None = None, date_to: date | None = None, order_number: str = "", snapshot_only: bool = False):
+                 period: Period = "all", date_from: date | None = None, date_to: date | None = None, order_number: str = "", snapshot_only: bool = False, print_status: PrintStatus = "all"):
     bounds = selected_period(period, date_from, date_to)
-    if bounds is not None or order_number or snapshot_only:
+    if bounds is not None or order_number or snapshot_only or print_status != "all":
         data = period_orders(request, db, user, account_id, store_id,
-                             {"platform": platform, "tab": tab, "page": 1, "page_size": 20}, bounds,include_total_value=bool(order_number) or snapshot_only,order_number=order_number)
+                             {"platform": platform, "tab": tab, "page": 1, "page_size": 20}, bounds,include_total_value=bool(order_number) or snapshot_only or print_status != "all",order_number=order_number,print_status=print_status)
         return {"count": data["total"], "tab": tab, **({"status_counts": data["status_counts"]} if "status_counts" in data else {})}
     if platform=="shopee" and tab in ACTIVE_TABS:
         counts=active_counts(shopee_active(request,db,user,account_id,store_id))

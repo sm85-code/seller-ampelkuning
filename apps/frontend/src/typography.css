@@ -146,6 +146,20 @@ body{font-size:var(--type-body);line-height:1.5}
 .content .order-identities .order-number .copy-number strong,.content .order-identities .order-tracking .copy-number strong,.sheet .order-identities .order-number .copy-number strong,.sheet .order-identities .order-tracking .copy-number strong{font-size:var(--type-identifier);white-space:nowrap;overflow-x:auto;min-width:0;max-width:100%}
 .content .mobile-filter-row .filter-trigger,.content .mobile-filter-row .search-form input,.content .mobile-filter-row .search-form button,.content .primary-choice-strip .chip,.content .compact-order-summary .order-status-strip .chip,.content .tabs button,.content .primary-only-bar .refresh-icon,.content .filters.refresh-only .refresh-icon{min-height:var(--filter-control-height);height:var(--filter-control-height);box-sizing:border-box}
 
+/* Compact bulk print selection and removable active print filter. */
+.content .bulk-resi .bulk-actions{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
+.content .bulk-resi .bulk-actions .bulk-select{flex:0 1 auto;min-width:0;min-height:44px;cursor:pointer}
+.content .bulk-resi button.bulk-all{background:transparent;border:0;color:var(--accent);font-size:var(--type-meta);font-weight:600;padding:0 3px;min-height:44px;white-space:nowrap;box-shadow:none}
+.content .bulk-resi button.bulk-all:hover{text-decoration:underline}
+.content .bulk-resi>button{flex:none;white-space:nowrap}
+.content .filter-summary .filter-summary-remove{display:inline-flex;align-items:center;gap:5px;flex:none;padding:4px 9px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--muted);font-size:var(--type-meta);line-height:1.35;min-height:0;box-shadow:none}
+.content .filter-summary-remove>span{font-size:1em;line-height:1}
+@media(max-width:640px){
+ .content[data-page="orders"] .bulk-resi .bulk-actions{flex-direction:column;align-items:flex-start;gap:0}
+ .content[data-page="orders"] .bulk-resi .bulk-actions .bulk-select{min-height:24px}
+ .content[data-page="orders"] .bulk-resi button.bulk-all{height:24px;min-height:24px;margin-left:28px;padding:0}
+ .content[data-page="orders"] .bulk-resi .bulk-actions:not(:has(.bulk-all)) .bulk-select{min-height:44px}
+}
 /* Match the primary filter/control rhythm without changing action behavior. */
 @media(max-width:640px){
  .content[data-page="orders"] .bulk-resi button,
