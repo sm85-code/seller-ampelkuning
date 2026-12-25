@@ -25,6 +25,18 @@ def name(v,c):
     require(isinstance(v,str) and v.strip()==v and 1<=len(v)<=30 and safe_value(v,[x["value"] for x in c],30)==v and all(ord(x)>=32 for x in v))
     return v
 
+def stable(d):
+    """Canonicalize only identified unordered collections, never variant options."""
+    value=deepcopy(d)
+    # Native getItemDetail creates a different backup path on each read.
+    # It is not part of the product; the latest value is sent unchanged.
+    value.pop("backupOssPath",None)
+    for key,identity in (("modelList","modelId"),("attributeList","attributeId"),("logisticList","logisticId")):
+        items=value.get(key)
+        if isinstance(items,list) and all(isinstance(x,dict) and x.get(identity) is not None for x in items):
+            value[key]=sorted(items,key=lambda x:str(x[identity]))
+    return value
+
 def snapshot(d,c):
     from seller.product_actions import number, valid_id, digest
     axes=d.get("standardiseTierVariation")
@@ -52,7 +64,7 @@ def snapshot(d,c):
         seen.add(tuple(idx));ids.add(str(m["modelId"]))
         out[str(m["modelId"])]={"indices":idx,"sku":sku,"price":number(m["priceInfo"].get("originalPrice")),"stock":number(m["stockInfo"].get("currentStock")),"reserved":number(m["stockInfo"].get("reservedStock",0))}
     require(seen==combos)
-    return {"other_fields_sha256":digest({k:d.get(k) for k in ("itemName","description","categoryId","attributeList","brand","imageUrls","logisticList","dimension","weight","preOrder","sizeChartInfo","certificationInfoList","itemSku")}),"axes":[{"name":a["variationName"],"options":[o["variationOptionName"] for o in a["variationOptionList"]]} for a in axes],"models":out}
+    return {"other_fields_sha256":digest(stable({k:d.get(k) for k in ("itemName","description","categoryId","attributeList","brand","imageUrls","logisticList","dimension","weight","preOrder","sizeChartInfo","certificationInfoList","itemSku")})),"axes":[{"name":a["variationName"],"options":[o["variationOptionName"] for o in a["variationOptionList"]]} for a in axes],"models":out}
 
 def plan(b,c,a,pid):
     d=read(b,c,a,pid)
@@ -84,6 +96,7 @@ def plan(b,c,a,pid):
     for model in new["modelList"]:
         old=model["tierIndexList"]
         model["tierIndexList"]=[maps[i][old[spec.source_index]] for i,spec in enumerate(requested)]
+    new["modelList"].sort(key=lambda x:tuple(x["tierIndexList"]))
     after=snapshot(new,c)
     # The native editor sends the complete freshly read product, not an
     # arbitrary caller supplied object. All other fields are retained.

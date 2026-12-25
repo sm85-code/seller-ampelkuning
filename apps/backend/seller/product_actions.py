@@ -637,6 +637,8 @@ def digest(data):
     return sha256(json.dumps(data,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
 def intent_payload(actor, target, pid, sku, plans, ciphertext):
+    from seller.product_variants import stable
+    plans=[{**p,"old":stable(p["old"]),"new":stable(p["new"])} if p["kind"]=="variants" else p for p in plans]
     return {"type":"product_write","actor":actor,"store":target.store_id,"platform":target.platform,
             "product":target.product_id,"platform_item":pid,"sku":sku,
             "plan":digest([(p["kind"],p["before"],p["after"],p.get("old") if "metadata" in p else None,p.get("new") if "metadata" in p else None,p.get("metadata")) for p in plans]),
@@ -723,7 +725,9 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
         if kind=="title" or kind in ATTRIBUTE_BATCH or kind=="variants":
             detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
             fresh=(title_plan if kind=="title" else attribute_plan)(broker,cookies,target,pid,detail)
-            if fresh["before"]!=before or fresh["old"]!=plan["old"] or fresh["new"]!=plan["new"] or fresh["metadata"]!=plan["metadata"]:
+            from seller.product_variants import stable
+            same=lambda v,w:stable(v)==stable(w) if kind=="variants" else v==w
+            if fresh["before"]!=before or not same(fresh["old"],plan["old"]) or not same(fresh["new"],plan["new"]) or fresh["metadata"]!=plan["metadata"]:
                 raise ProductDenied("Nama atau identitas batch berubah; ulangi pratinjau.")
             old,new=fresh["old"],fresh["new"]
         else:

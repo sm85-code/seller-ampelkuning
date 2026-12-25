@@ -145,12 +145,17 @@ def test_native_variant_reorder_preserves_models(product_mock,monkeypatch):
     original=deepcopy(detail)
     transport=env.broker._transport
     writes=[]
+    reads=[]
     def handler(req):
         nonlocal detail
         path=req.url.path
         args=parse_qs(req.content.decode(),keep_blank_values=True)
         if path.endswith("getItemDetail"):
-            return httpx.Response(200,json={"result":"success","itemDetail":detail})
+            reads.append(1)
+            fresh=deepcopy(detail)
+            if len(reads)%2:fresh["modelList"].reverse()
+            fresh["backupOssPath"]="fresh-"+str(len(reads))
+            return httpx.Response(200,json={"result":"success","itemDetail":fresh})
         if path.endswith("getVariationTree"):
             return httpx.Response(200,json={"result":"success","standardiseVariationList":[{"variationName":"Standard"}]})
         if path.endswith("saveEditItem"):
@@ -172,8 +177,8 @@ def test_native_variant_reorder_preserves_models(product_mock,monkeypatch):
     applied=post(c,"attribute",**args,dry_run=False,confirm=True,intent_token=dry.json()["intent_token"])
     assert applied.status_code==200 and applied.json()["applied"],applied.text
     assert len(writes)==1
-    assert {k:v for k,v in detail.items() if k not in ("modelList","standardiseTierVariation")}=={k:v for k,v in original.items() if k not in ("modelList","standardiseTierVariation")}
-    assert [m["tierIndexList"] for m in detail["modelList"]]==[[1],[0]]
-    assert [{k:v for k,v in m.items() if k!="tierIndexList"} for m in detail["modelList"]]==[{k:v for k,v in m.items() if k!="tierIndexList"} for m in original["modelList"]]
+    assert {k:v for k,v in detail.items() if k not in ("modelList","standardiseTierVariation","backupOssPath")}=={k:v for k,v in original.items() if k not in ("modelList","standardiseTierVariation","backupOssPath")}
+    assert {m["modelId"]:m["tierIndexList"] for m in detail["modelList"]}=={"SKU":[1],"SKU2":[0]}
+    assert {m["modelId"]:{k:v for k,v in m.items() if k!="tierIndexList"} for m in detail["modelList"]}=={m["modelId"]:{k:v for k,v in m.items() if k!="tierIndexList"} for m in original["modelList"]}
     for bad in ({**original,"modelList":[]},{**original,"standardiseTierVariation":[]},{**original,"modelList":[original["modelList"][0]]*2}):
         with pytest.raises(Denied):variants.snapshot(bad,[])
