@@ -240,7 +240,10 @@ def edit_skus(detail,a,updates):
         after={"price":before["price"] if update.price is None else update.price,
                "stock":before["stock"] if update.stock is None else update.stock}
         if before!=after:
-            row.update(after,systemPrice=after["price"])
+            if before["price"]!=after["price"]:
+                row.update(price=after["price"],systemPrice=after["price"])
+            if before["stock"]!=after["stock"]:
+                row["stock"]=after["stock"]
             changed.append({"sku":update.sku,"before":before,"after":after})
     require(bool(changed),"Tidak ada perubahan harga atau stok SKU")
     return changed
