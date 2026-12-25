@@ -77,7 +77,7 @@ def retail_plan(b,c,a):
     total=sum(x["quantity"]*x["price"] for x in goods)-a.discount
     if total<0 or a.pay_amount<total:
         raise Denied("Diskon atau pembayaran retail tidak sesuai")
-    fields={"shopId":a.store_id,"warehouseId":a.warehouse_id,"currency":"IDR","goodsSkuList":goods,"discountAmount":a.discount,"paymentMethod":a.payment_method,"orderAmount":total,"payAmount":a.pay_amount,"customerId":"","sellerNote":"","automaticMoveInShipped":0,"automaticMoveInFinished":"0"}
+    fields={"shopId":a.store_id,"warehouseId":a.warehouse_id,"currency":"IDR","goodsSkuList":goods,"discountAmount":a.discount,"paymentMethod":a.payment_method,"orderAmount":total,"payAmount":a.pay_amount,"customerId":"","sellerNote":"","isAutomatic":"0","printTicket":False,"automaticMoveInShipped":0,"automaticMoveInFinished":"0"}
     return ORDER_ROOT+"createOfflineRetailOrder",fields,{"items":proof,"counts":counts,"order_total":total,"change":a.pay_amount-total,"auto_ship":False,"auto_finish":False}
 
 def plan(b,c,action,a):
