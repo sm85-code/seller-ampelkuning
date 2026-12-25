@@ -326,3 +326,32 @@ def test_total_value_before_pagination(dashboard,monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(dash,"scope_for",changed)
         assert get(c,"stores",platform="shopee",for_menu="orders",snapshot_only=True).status_code==403
+
+
+def test_mcp_order_export(mcp_env,monkeypatch):
+    from seller import order_export as e
+    from test_mcp import login,call
+    env=mcp_env
+    _,auth=login(env.client)
+    stores={"complete":True,"stores":[{"shopId":"S","platform":"shopee"},{"shopId":"T","platform":"shopee"}]}
+    monkeypatch.setattr(e,"xhr",lambda *a:stores)
+    seen=[]
+    def read(b,c,args):
+        seen.append(args)
+        return {"orders":[{"platform":"shopee","shopId":"S","platformOrderSn":123,"opOrderPackageId":"P",
+                           "gmtOrderStart":"2026-12-25 01:10:00","orderAmount":-10,"logisticsCompany":"=BAD()",
+                           "consigneeName":"private","buyerMessage":"private"}],
+                "total":2,"page":1,"page_size":1,"complete":False,"next_page":2,"date_from":"2026-12-25","date_to":"2026-12-25"}
+    monkeypatch.setattr(e,"read_period",read)
+    def run(**kw):
+        return call(env.client,auth["access_token"],e.TOOL,{"account_id":"A","platform":"shopee","date_from":"2026-12-25","date_to":"2026-12-25","page_size":1,**kw})
+    data=run()["structuredContent"]
+    assert data["rows"][0]["platformOrderSn"]=="123" and data["rows"][0]["gmtOrderStart"]=="2026-12-25 00:10:00"
+    assert "private" not in str(data) and data["next_page"]==2 and seen[-1]["shop_ids"]==["S","T"]
+    data=run(store_id="S",format="csv")["structuredContent"]
+    assert "'=BAD()" in data["csv"] and "-10" in data["csv"] and "private" not in data["csv"] and seen[-1]["shop_ids"]==["S"]
+    assert run(store_id="X")["isError"]
+    assert run(date_from="2026-01-01")["isError"]
+    assert run(date_from="2026-02-30")["isError"]
+    stores["complete"]=False
+    assert run()["isError"]

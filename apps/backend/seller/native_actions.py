@@ -29,6 +29,7 @@ from seller import draft_editor,voucher_actions,offline_orders,scan_returns,sku_
 from seller import operational_followup as operations
 from seller import shopee_price_template as shopee_template
 from seller import logistics_rule_actions as logistics_rules
+from seller import order_export
 from seller.warehouse_catalog_extra import slot_query
 from seller.order_work_stats import work_query, outbound_options
 import json
@@ -579,6 +580,17 @@ class NativePurchaseDraftMulti(NativePurchaseDraftBase):
     lines: list[PurchaseDraftLine] = Field(min_length=2,max_length=10)
     intent_token: str | None = Field(None,max_length=16384)
 
+class NativeOrderExport(NativeAccount):
+    platform: Platform
+    store_id: str = Field("",max_length=100,pattern=r"^[A-Za-z0-9_-]*$")
+    date_from: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tab: Literal["waitProcess","waitShip","submitPlatform","waitReceiverConfirm","finished","closed","all"] = "all"
+    page: int = Field(1,ge=1,le=1000)
+    page_size: int = Field(20,ge=1,le=50)
+    format: Literal["rows","csv"] = "rows"
+
+
 class NativeLogisticsRuleList(NativeAccount):
     filter_status: Literal["all","enabled","disabled"] = "all"
     name_query: str = Field("",max_length=100)
@@ -764,6 +776,7 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    order_export.TOOL: NativeOrderExport,
     logistics_rules.LIST: NativeLogisticsRuleList,
     logistics_rules.DETAIL: NativeWarehouseRecord,
     shelf_retail_followup.INVENTORY: NativeShelfInventory,
@@ -836,6 +849,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name==order_export.TOOL:
+        return order_export.export(broker,cookies,args)
     if name==logistics_rules.LIST:
         return logistics_rules.listing(broker,cookies,args)
     if name==logistics_rules.DETAIL:
