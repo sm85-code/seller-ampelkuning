@@ -85,3 +85,26 @@ it('applies period and custom dates to list and counts while marketplace and sta
  fireEvent.click(within(dialog).getByRole('button',{name:'Tampilkan Hasil'}))
  await waitFor(()=>expect(seen.some(u=>u.pathname==='/api/dashboard/orders'&&u.searchParams.get('platform')==='tiktok'&&u.searchParams.get('tab')==='closed'&&!u.searchParams.has('period'))).toBe(true))
 })
+
+it('keeps backend total across pages and submits exact order number with the active filters',async()=>{
+ const seen:URL[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
+  const u=new URL(input,'https://seller.example.invalid');seen.push(u)
+  if(u.pathname==='/api/dashboard/orders'){
+   const searched=u.searchParams.has('order_number')
+   return json({orders:[{...booked,orderAmount:1000}],total:searched?1:43,total_order_amount:searched?'1000':'43000',amount_missing_count:0,complete:searched,next_page:searched?null:2})
+  }
+  if(u.pathname==='/api/dashboard/order-counts')return json({count:1})
+  return json({stores:[]})
+ }))
+ render(<Dashboard account={account} menu="orders"/>)
+ await screen.findByText('Rp43.000')
+ fireEvent.click(screen.getByRole('button',{name:'Berikutnya'}))
+ await waitFor(()=>expect(seen.some(u=>u.pathname==='/api/dashboard/orders'&&u.searchParams.get('page')==='2')).toBe(true))
+ await screen.findByText('Rp43.000')
+ fireEvent.change(screen.getByLabelText('Nomor pesanan (semua halaman)'),{target:{value:'BOOKED'}})
+ fireEvent.click(screen.getByRole('button',{name:'Cari'}))
+ await waitFor(()=>expect(seen.some(u=>u.pathname==='/api/dashboard/orders'&&u.searchParams.get('order_number')==='BOOKED'&&u.searchParams.get('page')==='1')).toBe(true))
+ await waitFor(()=>expect(within(screen.getByLabelText('Ringkasan Pesanan')).getByText('Rp1.000')).toBeInTheDocument())
+ expect(seen.some(u=>u.pathname==='/api/dashboard/orders/BOOKED')).toBe(false)
+})

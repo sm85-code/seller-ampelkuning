@@ -38,13 +38,14 @@ def native_bounds(start, end):
     return datetime.combine(start, time(1)), datetime.combine(end, time(1)) + timedelta(days=1)
 
 
-def native_page(broker, cookies, query, start, end, shop_ids):
+def native_page(broker, cookies, query, start, end, shop_ids, order_number=""):
     binding, args = resolve("orders", query)
-    lower, upper = native_bounds(start, end)
+    bounds = native_bounds(start, end) if start is not None else None
     fields = {
         **payload("orders", args, ()),
-        "gmtOrderStartFrom": lower.isoformat(" ", timespec="seconds"),
-        "gmtOrderStartTo": (upper - timedelta(seconds=1)).isoformat(" ", timespec="seconds"),
+        **({"gmtOrderStartFrom": bounds[0].isoformat(" ", timespec="seconds"),
+            "gmtOrderStartTo": (bounds[1] - timedelta(seconds=1)).isoformat(" ", timespec="seconds")} if bounds else {}),
+        **({"platformOrderSns": order_number, "platformOrderSnsRp": "eq"} if order_number else {}),
         **({"shopIds": shop_ids} if shop_ids is not None else {}),
     }
     raw = request_json(broker, cookies, binding.method, binding.path, fields)
@@ -55,11 +56,14 @@ def native_page(broker, cookies, query, start, end, shop_ids):
     if type(total) is not int or total < 0 or len(result["orders"]) != min(args.page_size, max(0, total - (args.page - 1) * args.page_size)):
         raise BrokerError("Pagination pesanan terfilter belum terverifikasi")
     for row in result["orders"]:
-        try:
-            stamp = datetime.strptime(row.get("gmtOrderStart"), "%Y-%m-%d %H:%M:%S")
-        except (TypeError, ValueError):
-            raise BrokerError("Tanggal pesanan belum terverifikasi") from None
-        if not lower <= stamp < upper or (args.platform and row.get("platform") != args.platform) or (shop_ids is not None and str(row["shopId"]) not in shop_ids):
+        if bounds:
+            try:
+                stamp = datetime.strptime(row.get("gmtOrderStart"), "%Y-%m-%d %H:%M:%S")
+            except (TypeError, ValueError):
+                raise BrokerError("Tanggal pesanan belum terverifikasi") from None
+            if not bounds[0] <= stamp < bounds[1]:
+                raise BrokerError("Data pesanan di luar filter tanggal")
+        if (args.platform and row.get("platform") != args.platform) or (shop_ids is not None and str(row["shopId"]) not in shop_ids) or (order_number and row.get("platformOrderSn") != order_number):
             raise BrokerError("Data pesanan di luar filter tanggal, marketplace atau toko")
     return result
 

@@ -152,3 +152,58 @@ def test_order_period_filter(dashboard, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(view,"scope_for",changed_scope)
         assert get(c,"orders",**q).status_code==403
+
+def test_total_value_before_pagination(dashboard,monkeypatch):
+    from types import SimpleNamespace
+    from decimal import Decimal
+    from seller import order_period as period, order_totals as totals
+    env,session=dashboard
+    c=session("admin")
+    examples=[]
+    for platform,n in (("shopee",55),("tiktok",3),("lazada",2)):
+        for i in range(n):
+            row=package(i+1,"A" if i%2==0 else "OTHER","PROCESSED",True)
+            row["orderInfo"].update(platform=platform,orderAmount=str(1000+i),currency="IDR",gmtOrderStart="2026-12-24 12:00:00")
+            examples.append(row)
+    state={"bad":None}
+    def upstream(broker,cookies,method,path,fields):
+        rows=[r for r in examples if fields["platform"]==r["orderInfo"]["platform"] and ("shopIds" not in fields or r["shopId"] in fields["shopIds"]) and ("platformOrderSns" not in fields or r["orderInfo"]["platformOrderSn"]==fields["platformOrderSns"]) and ("gmtOrderStartFrom" not in fields or fields["gmtOrderStartFrom"]<=r["orderInfo"]["gmtOrderStart"]<=fields["gmtOrderStartTo"])]
+        if fields["appPackageTab"] in ("waitShip","submitPlatform") and fields["platform"]=="shopee":rows=[]
+        page,size=fields["page"],fields["pageSize"]
+        batch=rows[(page-1)*size:page*size]
+        if state["bad"]=="duplicate" and batch:batch=[rows[0]]*len(batch)
+        if state["bad"]=="changed" and page>1:return {"result":"success","packageList":batch+[rows[0]],"total":len(rows)+1}
+        if state["bad"]=="scope" and batch:batch=[{**row,"shopId":"OUTSIDE"} for row in batch]
+        return {"result":"success","packageList":batch,"total":len(rows)}
+    monkeypatch.setattr(period,"request_json",upstream)
+    q={"include_total_value":True,"page_size":20}
+    first=get(c,"orders",**q).json()
+    second=get(c,"orders",page=2,**q).json()
+    assert first["total"]==60 and len(first["orders"])==20
+    assert first["total_order_amount"]==second["total_order_amount"]==str(sum(1000+i for n in (55,3,2) for i in range(n)))
+    platform_totals=[get(c,"orders",platform=p,**q).json() for p in ("shopee","tiktok","lazada")]
+    assert sum(Decimal(x["total_order_amount"]) for x in platform_totals)==Decimal(first["total_order_amount"])
+    dates={"period":"custom","date_from":"2026-12-24","date_to":"2026-12-24"}
+    search=get(c,"orders",order_number="ORDER-1",store_id="A",**dates,**q).json()
+    assert search["total"]==3 and search["total_order_amount"]=="3000"
+    assert get(c,"order-counts",platform="shopee",order_number="ORDER-1",store_id="A",**dates).json()["count"]==1
+    scoped=get(session("staff"),"orders",**q).json()
+    assert scoped["scoped_total"] and scoped["total"]==31 and all(row["shopId"]=="A" for row in scoped["orders"])
+    assert get(c,"orders",tab="waitShip",**q).json()["per_marketplace_page"] is True
+    active=get(c,"orders",platform="shopee",tab="waitShip",**q).json()
+    assert active["total"]==55 and active["status_counts"]=={"to_process":0,"to_ship":55}
+    assert get(c,"orders",platform="shopee",tab="waitProcess",**q).json()["total_order_amount"]=="0"
+    assert get(c,"orders",platform="shopee",order_number="not found",**q).status_code==403
+    assert get(c,"orders",platform="shopee",order_number="NOT-FOUND",**q).json()["total_order_amount"]=="0"
+    assert totals.amount([{"orderAmount":None},{"orderAmount":"12","currency":"USD"},{"orderAmount":"12.50","currency":"IDR"}])=={"total_order_amount":None,"amount_missing_count":2}
+    monkeypatch.setattr(totals,"fresh_slot",lambda *args:SimpleNamespace(snapshot=[{"platform":"shopee","shopId":"A","opOrderPackageId":"P","platformOrderSn":"SN","orderAmount":"123"}],row_count=1,synced_at="2026-12-24T12:00:00Z"))
+    cached=get(c,"orders",platform="shopee",prefer_snapshot=True,**q).json()
+    assert cached["source"]=="snapshot" and cached["total_order_amount"]=="123"
+    for bad in ("duplicate","changed"):
+        state["bad"]=bad
+        assert get(c,"orders",platform="shopee",**q).status_code==503
+    state["bad"]="scope"
+    assert get(c,"orders",platform="shopee",store_id="A",**q).status_code==503
+    state["bad"]=None
+    monkeypatch.setattr(totals,"MAX_PAGES",1)
+    assert get(c,"orders",platform="shopee",**q).status_code==503
