@@ -285,6 +285,9 @@ class NativeRetailList(NativeAccount):
     page: int = Field(1,ge=1,le=1000)
     page_size: Literal[20] = 20
     registered: bool = True
+    sku: str = Field("",max_length=100,pattern=r"^[^,\r\n]*$")
+    name_query: str = Field("",max_length=100)
+    exact: bool = False
 
 class RetailTier(Args):
     max_quantity: int | None = Field(None,ge=1,le=1000000000)
@@ -294,6 +297,16 @@ class NativeRetailPrices(NativeRetailList,NativeConfirmation):
     record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
     tiers: list[RetailTier] = Field(max_length=20)
     acknowledge_clear: bool = False
+
+class RetailPriceLine(Args):
+    sku: str = Field(min_length=1,max_length=100,pattern=r"^[^,\r\n]+$")
+    record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    registered: bool
+    tiers: list[RetailTier] = Field(max_length=20)
+    acknowledge_clear: bool = False
+
+class NativeRetailBatch(NativeConfirmation):
+    items: list[RetailPriceLine] = Field(min_length=2,max_length=10)
 
 class NativeShelfCreate(NativeWarehouseSlotAccount,NativeConfirmation):
     name: str = Field(min_length=1,max_length=100,pattern=r"^\S(?:.*\S)?$")
@@ -315,6 +328,14 @@ class NativeSupplierRename(NativeWarehouseAction):
 class NativeShelfExpand(NativeShelfTarget):
     rows: int = Field(ge=1,le=100)
     columns: int = Field(ge=1,le=100)
+
+class NativeShelfReconfigure(NativeShelfTarget):
+    name: str = Field(min_length=1,max_length=100,pattern=r"^\S(?:.*\S)?$")
+    prefix: str = Field(min_length=1,max_length=5,pattern=r"^[A-Za-z0-9_-]+$")
+    connector: str = Field("-",min_length=1,max_length=5,pattern=r"^[A-Za-z0-9_-]+$")
+    rows: int = Field(ge=1,le=100)
+    columns: int = Field(ge=1,le=100)
+    acknowledge_reconfigure: bool = False
 
 class NativeShelfRename(NativeShelfTarget):
     name: str = Field(min_length=1,max_length=100,pattern=r"^\S(?:.*\S)?$")
@@ -657,6 +678,8 @@ ACTIONS = {
     "easyboss_native_rename_shelf": ("shelf_rename",NativeShelfRename),
     "easyboss_native_delete_shelf": ("shelf_delete",NativeShelfDelete),
     "easyboss_native_set_retail_prices": ("retail_prices",NativeRetailPrices),
+    "easyboss_native_set_retail_prices_batch": ("retail_prices_batch",NativeRetailBatch),
+    "easyboss_native_reconfigure_empty_shelf": ("shelf_reconfigure",NativeShelfReconfigure),
     "easyboss_native_create_supplier": ("supplier_create",NativeSupplierCreate),
     "easyboss_native_rename_supplier": ("supplier_rename",NativeSupplierRename),
     "easyboss_native_delete_supplier": ("supplier_delete",NativeWarehouseAction),
@@ -933,7 +956,7 @@ def execute_native(db,broker,user,name,args):
 
         if target is not None:
             proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in sku_matching.ACTIONS or action in scan_returns.ACTIONS or action in offline_orders.ACTIONS or action in transactions.DRAFT_ACTIONS or action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in other_draft_editor.ACTIONS or action in marketing_operations.ACTIONS or action in aftersales_operations.ACTIONS or action in shelf_retail_followup.ACTIONS or action in voucher_actions.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
-        if action in other_draft_editor.ACTIONS or action in shelf_retail_followup.ACTIONS:
+        if action in other_draft_editor.ACTIONS or action in shelf_retail_followup.ACTIONS or action=="retail_prices_batch":
             proof={"digest":sha256(json.dumps(proof,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()}
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
@@ -944,7 +967,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else "single_shopee_draft" if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else "single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else "single_shopee_draft" if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else "single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
@@ -975,6 +998,8 @@ def execute_native(db,broker,user,name,args):
             else:
                 response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
             ensure_success(response)
+            if action in retail_shelf.ACTIONS:
+                extra.update(retail_shelf.verify(broker,cookies,action,args,fields,target,response))
             if action in scan_returns.ACTIONS:
                 scan_returns.check_response(response)
             if action in transactions.DRAFT_ACTIONS:
