@@ -248,7 +248,7 @@ def refresh_one(db, broker):
             db.rollback()
             raise SyncError("access_disabled")
         if push_enabled:
-            queue_orders(db,slot,records)
+            queue_orders(db,slot,records,notify=dataset.endswith(":waitProcess"))
         stamp = now()
         slot.snapshot, slot.row_count = records, len(records)
         slot.status, slot.error_code = "success", None

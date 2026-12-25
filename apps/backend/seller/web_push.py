@@ -4,7 +4,7 @@ import json
 import os
 import re
 from collections import defaultdict
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from urllib.parse import urlsplit
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -19,6 +19,11 @@ from seller.models import PushDevice, PushDelivery, PushSeenOrder, SyncDataset, 
 COOKIE = "__Host-seller_push_device"
 PROVIDERS = {"fcm.googleapis.com", "jmt17.google.com", "updates.push.services.mozilla.com", "web.push.apple.com"}
 PLATFORMS = {"shopee":"Shopee", "tiktok":"TikTok", "lazada":"Lazada"}
+# Native EasyBoss wall-clock dates are UTC+8 (see order_period.native_bounds).
+NATIVE_TZ = timezone(timedelta(hours=8))
+NEW_ORDER_MAX_AGE = timedelta(hours=24)
+PUSH_POLICY_VERSION = 2
+READY = {"shopee":"READY_TO_SHIP", "tiktok":"AWAITING_SHIPMENT", "lazada":"pending"}
 
 
 def decode(value):
@@ -104,48 +109,107 @@ def permitted(db, user, account_id, store_id):
         return False
 
 
+def order_key(row):
+    store, order = row.get("shopId"),row.get("platformOrderSn")
+    if store is None or order is None or not str(store) or not str(order) or len(str(store))>100:
+        return None
+    return sha256(json.dumps([str(store),str(order)],separators=(",",":")).encode()).hexdigest()
+
+
 def order_keys(records):
     result = {}
     for row in records or []:
-        store, order = row.get("shopId"),row.get("platformOrderSn")
-        if store is None or order is None or not str(store) or not str(order) or len(str(store))>100:
-            continue
-        key = sha256(json.dumps([str(store),str(order)],separators=(",",":")).encode()).hexdigest()
-        result[key] = (str(store),str(row.get("shopName") or row.get("platformShopName") or store)[:100])
+        key = order_key(row)
+        if key is not None:
+            store=str(row["shopId"])
+            result[key] = (store,str(row.get("shopName") or row.get("platformShopName") or store)[:100])
     return result
 
 
-def queue_orders(db, slot, records):
-    """Caller holds the account lock; merge both old snapshots before deduplicating.
+def new_order_time(row, platform, stamp):
+    """Require positive marketplace and internal pending evidence, not just the native tab."""
+    from seller.mcp_read import normalized_status
+    if (row.get("platform") != platform or row.get("platformOrderStatus") != READY[platform]
+            or row.get("appPackageOperateStatus") != "wait_audit"
+            or row.get("order_status") != "to_process" or row.get("order_phase") != "to_process"
+            or normalized_status(row,"waitProcess") != "to_process"):
+        return None
+    pending_package = (None,"",READY[platform])
+    if platform=="shopee":
+        pending_package += ("LOGISTICS_NOT_START",)
+    if (row.get("platformPackageStatus") not in pending_package
+            or any(str(row.get(k)).lower() in ("true","1") for k in
+                   ("cancelOrder","returnOrder","isShipped","isOnHoldOrder","isPendingStatus"))
+            or any(row.get(k) for k in ("logisticsNo","trackingNo","gmtDelivery","gmtFinish"))):
+        return None
+    try:
+        created=datetime.strptime(row.get("gmtOrderStart"),"%Y-%m-%d %H:%M:%S").replace(tzinfo=NATIVE_TZ)
+    except (TypeError,ValueError):
+        return None
+    return created if stamp-NEW_ORDER_MAX_AGE<=created<=stamp else None
 
-    First sync of each dataset is a silent baseline. Subsequent completed syncs
-    queue only previously unseen order numbers, not package/status changes.
+
+def recent_pending_orders(records,platform,stamp):
+    # A split order with conflicting package statuses/dates is not a new order.
+    eligible={}
+    rejected=set()
+    for row in records or []:
+        key=order_key(row)
+        if key is None:
+            continue
+        created=new_order_time(row,platform,stamp)
+        if created is None:
+            rejected.add(key)
+        else:
+            eligible[key]=min(created,eligible.get(key,created))
+    return {key:created for key,created in eligible.items() if key not in rejected}
+
+
+def queue_orders(db, slot, records, *, notify=False):
+    """First sync is silent; only waitProcess can enqueue fresh pending orders.
+    An all-list refresh silently records old/ineligible orders. After its baseline,
+    leave fresh pending orders for waitProcess so refresh order cannot suppress
+    a legitimate alert. Caller holds the account lock; hashes preserve deduplication.
     """
     platform=slot.dataset.split(":")[1]
+    active=f"orders:{platform}:waitProcess"
+    stamp=now()
+    current=order_keys(records)
+    candidates=recent_pending_orders(records,platform,stamp)
     previous=set()
     for old in db.scalars(select(SyncDataset).where(SyncDataset.account_id==slot.account_id,
-          SyncDataset.dataset.in_([f"orders:{platform}",f"orders:{platform}:waitProcess"]))):
-        previous.update(order_keys(old.snapshot))
-    current=order_keys(records)
+          SyncDataset.dataset.in_([f"orders:{platform}",active]))):
+        keys=order_keys(old.snapshot)
+        # All-list pending candidates are deferred, not notification evidence.
+        if old.dataset!=active and old.synced_at is not None:
+            previous.update(keys.keys()-recent_pending_orders(old.snapshot,platform,stamp).keys())
+        else:
+            previous.update(keys)
     known=set(db.scalars(select(PushSeenOrder.order_hash).where(PushSeenOrder.account_id==slot.account_id,PushSeenOrder.platform==platform,PushSeenOrder.order_hash.in_(previous | current.keys()))))
-    for key in (previous | current.keys())-known:
+    can_notify=notify and slot.dataset==active
+    remember=set(current)
+    if slot.dataset!=active and slot.synced_at is not None:
+        remember.difference_update(candidates)
+    for key in (previous | remember)-known:
         db.add(PushSeenOrder(account_id=slot.account_id,platform=platform,order_hash=key))
-    if slot.synced_at is None:
+    if not can_notify or slot.synced_at is None:
         return
     grouped=defaultdict(list)
-    for key in current.keys()-known-previous:
+    for key in candidates.keys()-known-previous:
         store,label=current[key]
-        grouped[store].append(label)
+        grouped[store].append((label,candidates[key]))
     if not grouped:
         return
     devices=db.scalars(select(PushDevice)).all()
-    for store,labels in grouped.items():
+    for store,orders in grouped.items():
         for device in devices:
             user=db.get(User,device.user_id)
             if permitted(db,user,slot.account_id,store):
                 db.add(PushDelivery(device_id=device.id,account_id=slot.account_id,store_id=store,
                     payload={"title":f"Pesanan Baru • {PLATFORMS[platform]}",
-                             "body":f"{labels[0]}: {len(labels)} pesanan baru."}))
+                             "body":f"{orders[0][0]}: {len(orders)} pesanan baru.",
+                             "_policy":PUSH_POLICY_VERSION,
+                             "_expires_at":(min(created for _,created in orders)+NEW_ORDER_MAX_AGE).timestamp()}))
 
 
 def deliver_one(db, box):
@@ -161,11 +225,16 @@ def deliver_one(db, box):
     if not device or not row:
         db.commit()
         return True
-    if (not permitted(db,db.get(User,device.user_id),row.account_id,row.store_id)
-            or row.created_at.replace(tzinfo=timezone.utc)<now()-timedelta(hours=1)):
+    stamp=now()
+    # Drop pre-fix queued alerts; their order age/status was never verified.
+    if (row.payload.get("_policy")!=PUSH_POLICY_VERSION
+            or type(row.payload.get("_expires_at")) not in (int,float)
+            or row.payload["_expires_at"]<stamp.timestamp()
+            or not permitted(db,db.get(User,device.user_id),row.account_id,row.store_id)
+            or row.created_at.replace(tzinfo=timezone.utc)<stamp-timedelta(hours=1)):
         db.delete(row)
     else:
-        status=send(box,device,{**row.payload,"tag":row.id},cfg)
+        status=send(box,device,{"title":row.payload["title"],"body":row.payload["body"],"tag":row.id},cfg)
         if status in (404,410):
             db.delete(device)
         elif 200<=status<300 or (400<=status<500 and status!=429) or row.attempts>=2:
