@@ -5,11 +5,11 @@ import {Sheet} from './ui/Sheet'
 import {useState} from 'react'
 
 describe('Seller Studio mobile UI',()=>{
- it('counts only displayed rows, preserves actual lifecycle and formats IDR',()=>{
+ it('uses server total, preserves actual lifecycle and formats IDR',()=>{
   const rows=[{order_status:'to_process',orderAmount:'25000'},{order_status:'to_ship',orderAmount:10000},{order_status:'shipping',orderAmount:5000},{order_status:'completed',orderAmount:1000}]
-  render(<OrderSummary rows={rows}/>)
+  render(<OrderSummary rows={rows} totalAmount="41000" totalCount={4}/>)
   expect(screen.getByText('Rp41.000')).toBeInTheDocument()
-  expect(screen.getByText('Halaman ini · 4 pesanan')).toBeInTheDocument()
+  expect(screen.getByText('Semua halaman · 4 pesanan')).toBeInTheDocument()
   expect(screen.getAllByText('1')).toHaveLength(3)
  })
  it('displays true status, deadline, store fallback and copy action',async()=>{
@@ -57,11 +57,12 @@ it('shows genuine product images, item variants and distinct Lazada phases',()=>
  expect(screen.getByRole('dialog',{name:'Foto Produk'})).toBeInTheDocument()
 })
 
-it('distinguishes full scoped counts from page-only amount and hides empty notes',()=>{
- render(<><OrderSummary rows={[{order_status:'to_process',orderAmount:'1000'}]} counts={{to_process:43,to_ship:17,shipping:208}}/><OrderCard row={{platformOrderSn:'ONE',platform:'shopee',shopName:'Store',buyerMessage:''}}/></>)
+it('uses full scoped count and amount and hides empty notes',()=>{
+ render(<><OrderSummary rows={[{order_status:'to_process',orderAmount:'1000'}]} counts={{to_process:43,to_ship:17,shipping:208}} totalAmount="268000" totalCount={268}/><OrderCard row={{platformOrderSn:'ONE',platform:'shopee',shopName:'Store',buyerMessage:''}}/></>)
  expect(screen.getByText('43')).toBeInTheDocument();expect(screen.getByText('17')).toBeInTheDocument();expect(screen.getByText('208')).toBeInTheDocument()
- expect(screen.getByText('Semua halaman · platform & toko')).toBeInTheDocument()
- expect(screen.getByText('Nilai Pesanan Halaman Ini')).toBeInTheDocument()
+ expect(screen.getByText('Semua halaman · 268 pesanan')).toBeInTheDocument()
+ expect(screen.getByText('Total Nilai Pesanan')).toBeInTheDocument()
+ expect(screen.getByText('Rp268.000')).toBeInTheDocument()
  expect(screen.queryByText('Catatan Pembeli')).not.toBeInTheDocument()
 })
 

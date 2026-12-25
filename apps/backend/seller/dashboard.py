@@ -192,12 +192,14 @@ def selected_period(period, date_from, date_to):
         fail(422, str(exc))
 
 
-def period_orders(request, db, user, aid, store_id, query, bounds):
+def period_orders(request, db, user, aid, store_id, query, bounds, *, include_total_value=False, order_number="", prefer_snapshot=False):
     allowed = scope_for(db, user, aid, "orders", store_id)
     outcome = "failed"
     try:
-        result = run_account(db, request.app.state.broker, aid, "_dashboard_period_orders",
-                             {"query": query, "range": bounds, "shop_ids": allowed})
+        args={"query":query,"range":bounds,"shop_ids":allowed}
+        if include_total_value:
+            args.update(order_number=order_number,prefer_snapshot=prefer_snapshot)
+        result = run_account(db, request.app.state.broker, aid, "_dashboard_order_totals" if include_total_value else "_dashboard_period_orders",args)
         db.refresh(user)
         db.flush()
         db.expire_all()
@@ -218,8 +220,11 @@ def period_orders(request, db, user, aid, store_id, query, bounds):
 def orders(request: Request, account_id: str, platform: str = "", tab: str = "all",
            page: int = 1, page_size: int = 20, store_id: str | None = None,
            user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False,
-           period: Period = "all", date_from: date | None = None, date_to: date | None = None):
+           period: Period = "all", date_from: date | None = None, date_to: date | None = None,
+           include_total_value: bool = False, order_number: str = ""):
     bounds = selected_period(period, date_from, date_to)
+    if include_total_value or order_number:
+        return period_orders(request,db,user,account_id,store_id,{"platform":platform,"tab":tab,"page":page,"page_size":page_size},bounds,include_total_value=True,order_number=order_number,prefer_snapshot=prefer_snapshot)
     if bounds is not None:
         return period_orders(request, db, user, account_id, store_id,
                              {"platform": platform, "tab": tab, "page": page, "page_size": page_size}, bounds)
@@ -235,11 +240,11 @@ def orders(request: Request, account_id: str, platform: str = "", tab: str = "al
 @router.get("/dashboard/order-counts")
 def order_counts(request: Request, account_id: str, platform: Platform = "shopee", tab: str = "all",
                  store_id: str | None = None, user: User = Depends(current), db: DB = Depends(db_dep),
-                 period: Period = "all", date_from: date | None = None, date_to: date | None = None):
+                 period: Period = "all", date_from: date | None = None, date_to: date | None = None, order_number: str = ""):
     bounds = selected_period(period, date_from, date_to)
-    if bounds is not None:
+    if bounds is not None or order_number:
         data = period_orders(request, db, user, account_id, store_id,
-                             {"platform": platform, "tab": tab, "page": 1, "page_size": 20}, bounds)
+                             {"platform": platform, "tab": tab, "page": 1, "page_size": 20}, bounds,include_total_value=bool(order_number),order_number=order_number)
         return {"count": data["total"], "tab": tab, **({"status_counts": data["status_counts"]} if "status_counts" in data else {})}
     if platform=="shopee" and tab in ACTIVE_TABS:
         counts=active_counts(shopee_active(request,db,user,account_id,store_id))
