@@ -639,6 +639,12 @@ class NativeLogisticsRuleList(NativeAccount):
     name_query: str = Field("",max_length=100)
 
 
+class NativeLogisticsRuleSort(NativeConfirmation):
+    rule_ids: list[Annotated[str,Field(min_length=1,max_length=100,pattern=ID_PATTERN)]] = Field(min_length=2,max_length=20)
+    expected_snapshot_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    acknowledge_rule_change: bool = False
+
+
 class NativeLogisticsRuleChange(NativeWarehouseAction):
     operation: Literal["enable","disable","delete"]
     expected_snapshot_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -732,6 +738,7 @@ class NativeBoostToggle(NativeConfirmation):
 
 ACTIONS = {
     logistics_rules.TOOL: (logistics_rules.ACTION,NativeLogisticsRuleChange),
+    logistics_rules.SORT_TOOL: (logistics_rules.SORT_ACTION,NativeLogisticsRuleSort),
     "easyboss_native_move_shelf_stock": ("shelf_move_stock",NativeShelfMove),
     "easyboss_native_create_retail_order_multi": ("retail_order_multi",NativeRetailMulti),
     "easyboss_native_update_return_note": ("return_note",NativeReturnNote),
@@ -1072,6 +1079,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=shopee_template.plan(broker,cookies,action,args)
         elif action==logistics_rules.ACTION:
             path,fields,target=logistics_rules.plan(broker,cookies,args)
+        elif action==logistics_rules.SORT_ACTION:
+            path,fields,target=logistics_rules.sort_plan(broker,cookies,args)
         elif action in operations.ACTIONS:
             path,fields,target=operations.plan(broker,cookies,action,args)
         elif action==voucher_actions.EDIT:
@@ -1120,7 +1129,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"single_logistics_rule" if action==logistics_rules.ACTION else "native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else ("multiple_product_drafts" if action=="product_drafts_publish_batch" else "single_shopee_draft") if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else ("multiple_marketplace_products" if name=="easyboss_native_change_products_lifecycle_batch" else "single_marketplace_product") if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store_order_numbers" if action=="order_numbers" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"logistics_rule_priorities" if action==logistics_rules.SORT_ACTION else "single_logistics_rule" if action==logistics_rules.ACTION else "native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else ("multiple_product_drafts" if action=="product_drafts_publish_batch" else "single_shopee_draft") if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else ("multiple_marketplace_products" if name=="easyboss_native_change_products_lifecycle_batch" else "single_marketplace_product") if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store_order_numbers" if action=="order_numbers" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
@@ -1153,6 +1162,8 @@ def execute_native(db,broker,user,name,args):
             ensure_success(response)
             if action==logistics_rules.ACTION:
                 extra.update(logistics_rules.verify(broker,cookies,args,target))
+            if action==logistics_rules.SORT_ACTION:
+                extra.update(logistics_rules.sort_verify(broker,cookies,target))
             if action in retail_shelf.ACTIONS:
                 extra.update(retail_shelf.verify(broker,cookies,action,args,fields,target,response))
             if action in scan_returns.ACTIONS:

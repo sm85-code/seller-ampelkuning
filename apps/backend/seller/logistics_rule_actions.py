@@ -10,6 +10,8 @@ LIST="easyboss_native_logistics_rule_list"
 DETAIL="easyboss_native_logistics_rule_detail"
 TOOL="easyboss_native_change_logistics_rule"
 ACTION="logistics_rule_change"
+SORT_TOOL="easyboss_native_sort_logistics_rules"
+SORT_ACTION="logistics_rule_sort"
 FILTERS={"all":"","enabled":"1","disabled":"0"}
 FIELDS=("logisticsMatchRuleId","ruleName","isEnabled","logisticsType","sort","distributionMethod",
         "distributionLogisticsConfigIds","actionStep")
@@ -51,7 +53,37 @@ def list_rules(b,c,filter_status="all",name_query=""):
 
 def listing(b,c,a):
     items=list_rules(b,c,a.filter_status,a.name_query)
-    return {"rules":items,"total":len(items),"complete":True,"filter_status":a.filter_status}
+    return {"rules":items,"total":len(items),"complete":True,"filter_status":a.filter_status,
+            "snapshot_sha256":fingerprint(items)}
+
+
+def sort_snapshot(items):
+    values=[r.get("sort") for r in items]
+    if (not 2<=len(items)<=20 or any(r["logisticsType"]!="self" for r in items)
+        or any(type(v) not in (str,int) or not re.fullmatch(r"[0-9]{1,10}",str(v)) for v in values)
+        or len({int(v) for v in values})!=len(values)):
+        raise Denied("Urutan hanya tersedia untuk 2–20 aturan internal dengan prioritas unik")
+    return values
+
+
+def sort_plan(b,c,a):
+    items=list_rules(b,c)
+    values=sort_snapshot(items)
+    ids=[r["logisticsMatchRuleId"] for r in items]
+    if (not a.acknowledge_rule_change or a.expected_snapshot_sha256!=fingerprint(items)
+        or len(a.rule_ids)!=len(ids) or set(a.rule_ids)!=set(ids) or a.rule_ids==ids):
+        raise Denied("Konfirmasi, snapshot daftar lengkap, dan permutasi baru semua ID wajib")
+    by_id={r["logisticsMatchRuleId"]:r for r in items}
+    expected=[{**by_id[i],"sort":v} for i,v in zip(a.rule_ids,values)]
+    return ROOT+"updateLogisticsMatchRuleSort",{"logisticsMatchRuleIdAndSortMap":dict(zip(a.rule_ids,values))},{
+        "rule_ids":a.rule_ids,"before":ids,"expected_sha256":fingerprint(expected),"refresh_orders":False}
+
+
+def sort_verify(b,c,target):
+    items=list_rules(b,c)
+    if fingerprint(items)!=target["expected_sha256"]:
+        raise BrokerError("Readback prioritas aturan tidak sesuai; periksa native sebelum mengulang")
+    return {"completion_verified":True,"rule_ids":target["rule_ids"],"refresh_orders":False}
 
 
 def exact_detail(b,c,record_id):
