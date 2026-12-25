@@ -472,6 +472,12 @@ class NativeShopeePercentageVoucherCreate(NativeShopeeVoucher,NativeConfirmation
     acknowledge_promotion: bool = False
 
 
+class NativeShopeeVoucherEdit(NativeShopeeVoucherDetail,NativeConfirmation):
+    new_name: str | None = Field(None,min_length=1,max_length=100)
+    end_at: str | None = Field(None,pattern=r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+    acknowledge_promotion: bool = False
+
+
 class NativeShopeeVoucherChange(NativeShopeeVoucherDetail,NativeConfirmation):
     operation: Literal["stop","delete"]
     acknowledge_promotion: bool = False
@@ -733,6 +739,7 @@ ACTIONS = {
     "easyboss_native_receive_return": ("return_receive",NativeReturnReceive),
     "easyboss_native_create_shopee_voucher": ("shopee_voucher_create",NativeShopeeVoucherCreate),
     "easyboss_native_create_shopee_percentage_voucher": ("shopee_voucher_percentage_create",NativeShopeePercentageVoucherCreate),
+    "easyboss_native_edit_shopee_voucher": (voucher_actions.EDIT,NativeShopeeVoucherEdit),
     "easyboss_native_change_shopee_voucher": ("shopee_voucher_change",NativeShopeeVoucherChange),
     "easyboss_native_create_shopee_product_draft": ("shopee_draft_create",NativeShopeeDraftCreate),
     "easyboss_native_publish_shopee_product_draft": ("shopee_draft_publish",NativeShopeeDraftPublish),
@@ -1060,6 +1067,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=logistics_rules.plan(broker,cookies,args)
         elif action in operations.ACTIONS:
             path,fields,target=operations.plan(broker,cookies,action,args)
+        elif action==voucher_actions.EDIT:
+            path,fields,target=voucher_actions.edit_plan(broker,cookies,args,context.upstream_id)
         elif action in voucher_actions.ACTIONS:
             path,fields,target=voucher_actions.plan(broker,cookies,action,args)
         elif action in shelf_retail_followup.ACTIONS:
@@ -1143,7 +1152,9 @@ def execute_native(db,broker,user,name,args):
                 scan_returns.check_response(response)
             if action in transactions.DRAFT_ACTIONS:
                 transactions.check_draft_response(action,response)
-            if action in voucher_actions.ACTIONS:
+            if action==voucher_actions.EDIT:
+                extra.update(voucher_actions.verify_edit(broker,cookies,args,fields,target,context.upstream_id,response))
+            elif action in voucher_actions.ACTIONS:
                 voucher_actions.check_response(response)
             if action in shelf_retail_followup.ACTIONS:
                 extra.update(shelf_retail_followup.check_response(action,response))

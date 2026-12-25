@@ -8,11 +8,13 @@ from seller.mcp_read import request_json,project,string_ids
 from seller.product_lifecycle import shop
 from seller.retail_shelf_actions import fingerprint
 from seller.promotion_details import checked
+from seller import promotion_extension
 
 ROOT="/api/platform/shopee/marketing/voucher/"
 LIMITS="easyboss_native_shopee_voucher_limits"
 DETAIL="easyboss_native_shopee_voucher_detail"
-ACTIONS={"shopee_voucher_create","shopee_voucher_percentage_create","shopee_voucher_change"}
+EDIT="shopee_voucher_edit"
+ACTIONS={"shopee_voucher_create","shopee_voucher_percentage_create","shopee_voucher_change",EDIT}
 FIELDS=tuple("shopeeVoucherId platformVoucherId shopId site voucherName voucherType rewardType discountAmount minBasketPrice usageQuantity percentage maxPrice activeStatus status gmtLocalStart gmtLocalEnd gmtLocalDisplayStart".split())
 
 def require(ok,message):
@@ -43,6 +45,86 @@ def status(b,c,name,a):
         store(b,c,a)
         return {"store_id":a.store_id,"currency":"IDR","limits":limits(b,c)}
     return {"voucher":string_ids(project(detail(b,c,a),FIELDS,[x["value"] for x in c]),("shopeeVoucherId","platformVoucherId","shopId"))}
+
+def voucher_time(value):
+    try:
+        parsed=datetime.strptime(value,"%Y-%m-%d %H:%M:%S").replace(tzinfo=ZoneInfo("Asia/Jakarta"))
+        if parsed.strftime("%Y-%m-%d %H:%M:%S")!=value:
+            raise ValueError()
+        return parsed
+    except (TypeError,ValueError):
+        raise Denied("Tanggal voucher native belum terverifikasi") from None
+
+def integer(value):
+    require(type(value) is int or (isinstance(value,str) and value.isascii() and value.isdigit() and len(value)<=10),
+            "Nilai voucher native belum terverifikasi")
+    return int(value)
+
+def edit_form(raw,a):
+    import re
+    code=raw.get("voucherCode")
+    name=raw.get("voucherName")
+    channels=raw.get("displayChannelList")
+    reward=str(raw.get("rewardType"))
+    require(raw.get("status")=="success" and raw.get("activeStatus")=="uncoming" and str(raw.get("voucherType"))=="1"
+            and raw.get("platformItemIds")==[] and raw.get("gmtLocalDisplayStart") in ("",None)
+            and isinstance(channels,list) and list(map(str,channels))==["1"]
+            and reward in ("1","2") and isinstance(name,str) and 1<=len(name.strip())<=100
+            and isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{5,9}",code),
+            "Hanya voucher toko mendatang dengan form standar tanpa jadwal tampil terpisah")
+    start,end=raw.get("gmtLocalStart"),raw.get("gmtLocalEnd")
+    require(datetime.now(ZoneInfo("Asia/Jakarta"))<voucher_time(start)<voucher_time(end)
+            and voucher_time(end)-voucher_time(start)<=timedelta(days=90),"Periode voucher native tidak sesuai")
+    basket,quantity=integer(raw.get("minBasketPrice")),integer(raw.get("usageQuantity"))
+    require(basket>0 and quantity>0,"Minimum belanja dan kuota belum terverifikasi")
+    amount,percent,cap="", "",0
+    if reward=="1":
+        amount=integer(raw.get("discountAmount"))
+        require(0<amount<basket and raw.get("percentage") in (None,"",0,"0")
+                and raw.get("maxPrice") in (None,"",0,"0"),"Reward nominal belum terverifikasi")
+    else:
+        percent,cap=integer(raw.get("percentage")),integer(raw.get("maxPrice"))
+        require(0<percent<100 and cap>0 and cap*100>=basket*percent
+                and raw.get("discountAmount") in (None,"",0,"0"),"Reward persentase belum terverifikasi")
+    return {"shopeeVoucherId":a.voucher_id,"shopId":a.store_id,"voucherType":"1","voucherName":name,
+            "voucherCode":code[4:],"gmtLocalStart":start,"gmtLocalEnd":end,"isDisplayStartTime":"0",
+            "gmtLocalDisplayStart":"","autoExtension":"2","rewardType":reward,"discountAmount":amount,
+            "minBasketPrice":basket,"usageQuantity":quantity,"percentage":percent,"maxPrice":cap,
+            "displayChannelList":"[1]","platformItemIds":[]}
+
+def extension_disabled(b,c,a,upstream_id):
+    raw,fields,_,_=promotion_extension.read_config(b,c,SimpleNamespace(platform="shopee",biz_type="voucher"),upstream_id)
+    require(fields["toggle"]=="0","Auto Continue Voucher harus sudah nonaktif; pengaturan tidak diubah")
+    return fingerprint(raw)
+
+def edit_plan(b,c,a,upstream_id):
+    require(a.acknowledge_promotion,"Persetujuan perubahan promosi nyata diperlukan")
+    raw=detail(b,c,a)
+    fields=edit_form(raw,a)
+    original=dict(fields)
+    if a.new_name is not None:
+        require(a.new_name.strip()==a.new_name and bool(a.new_name) and not any(ord(ch)<32 for ch in a.new_name),
+                "Nama voucher tidak valid")
+        fields["voucherName"]=a.new_name
+    if a.end_at is not None:
+        require(voucher_time(fields["gmtLocalStart"])<voucher_time(a.end_at)
+                <=voucher_time(fields["gmtLocalStart"])+timedelta(days=90),"Periode voucher maksimal 90 hari")
+        fields["gmtLocalEnd"]=a.end_at
+    require(original!=fields,"Tidak ada perubahan voucher")
+    extension_sha=extension_disabled(b,c,a,upstream_id)
+    budget=(fields["discountAmount"] if fields["rewardType"]=="1" else fields["maxPrice"])*fields["usageQuantity"]
+    return ROOT+"updateVoucher",fields,{"voucher_id":a.voucher_id,"previous_name":original["voucherName"],
+        "name":fields["voucherName"],"previous_end_at":original["gmtLocalEnd"],"end_at":fields["gmtLocalEnd"],
+        "maximum_discount_budget":budget,"budget_unchanged":True,"snapshot_sha256":fingerprint(raw),
+        "auto_extension_sha256":extension_sha}
+
+def verify_edit(b,c,a,fields,target,upstream_id,response):
+    if response.get("failCount",0)!=0 or response.get("successCount",1)!=1:
+        raise BrokerError("Hasil perubahan voucher belum terverifikasi")
+    actual=edit_form(detail(b,c,a),a)
+    if actual!=fields or extension_disabled(b,c,a,upstream_id)!=target["auto_extension_sha256"]:
+        raise BrokerError("Readback voucher berbeda; periksa native sebelum mengulang")
+    return {"completion_verified":True,"budget_unchanged":True}
 
 def plan(b,c,action,a):
     if action in ("shopee_voucher_create","shopee_voucher_percentage_create"):
