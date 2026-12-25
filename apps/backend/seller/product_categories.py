@@ -4,6 +4,7 @@ No user-supplied endpoint, raw request or arbitrary field names are accepted.
 Existing values are preserved within the same category unless explicitly edited.
 """
 from copy import deepcopy
+import re
 from urllib.parse import urlencode
 from seller.easyboss import Denied
 from seller.mcp_read import request_json, safe_value
@@ -54,6 +55,41 @@ def site_for(detail):
     require(site=="ID")
     return site
 
+def custom_schema(a,secrets):
+    # Native Shopee TEXT_FILED serializes custom values with valueId=0.
+    if a.get("inputType")!="TEXT_FILED" or a.get("attributeType") not in ("STRING_TYPE","NO_VALIDATE_TYPE","FLOAT_TYPE","INT_TYPE"):
+        return None
+    if a.get("formatType") not in ("NORMAL","QUANTITATIVE"):
+        return None
+    units=a.get("attributeUnit")
+    parents=a.get("parentAttributeList")
+    if not isinstance(units,list) or len(units)>100 or not isinstance(parents,list) or len(parents)>1:
+        return None
+    if any(not isinstance(u,str) or not u or len(u)>30 or safe_value(u,secrets)!=u for u in units):
+        return None
+    parent=None
+    if parents:
+        p=parents[0]
+        if not isinstance(p,dict) or set(p)!={"parentAttributeId","parentValueId","isMandatory"} or type(p["isMandatory"]) is not bool:
+            return None
+        parent={"id":ident(p["parentAttributeId"]),"value":ident(p["parentValueId"]),"required":p["isMandatory"]}
+    return {"type":a["attributeType"],"units":units,"parent":parent}
+
+
+def custom_row(spec,value,unit,selected,secrets,required):
+    require(spec is not None)
+    parent=spec["parent"]
+    require(parent is None or parent["value"] in selected.get(parent["id"],[]))
+    require(value==value.strip() and safe_value(value,secrets)==value and all(ord(c)>=32 for c in value))
+    if not value:
+        require(not unit and not required and not (parent and parent["required"]))
+        return []
+    require(unit in spec["units"] if spec["units"] else not unit)
+    if spec["type"] in ("FLOAT_TYPE","INT_TYPE"):
+        require(bool(re.fullmatch(r"[0-9]{1,12}" if spec["type"]=="INT_TYPE" else r"[0-9]{1,12}(?:\.[0-9]{1,6})?",value)))
+    return [{"valueId":0,"valueName":value,"originalValueName":value,"valueUnit":unit}]
+
+
 def schema(broker,cookies,target,cid,site):
     secrets=[c["value"] for c in cookies]
     if target.platform=="shopee":
@@ -98,7 +134,7 @@ def schema(broker,cookies,target,cid,site):
         multiple=a.get("inputType") in ("MULTIPLE_SELECT","MULTIPLE_SELECT_COMBO_BOX") if sh else a.get("isMultipleSelected") is True
         editable=(a.get("inputType") in ("DROP_DOWN","COMBO_BOX","MULTIPLE_SELECT","MULTIPLE_SELECT_COMBO_BOX") and not a.get("parentAttributeList") and not a.get("attributeUnit") if sh else a.get("attributeType")==3)
         attrs[key]={"id":key,"name":name,"required":a["isMandatory"],"multiple":multiple,"editable":editable,
-                    "options":options}
+                    "options":options,"custom":custom_schema(a,secrets) if sh else None}
     return attrs,brandmap,config
 
 def canonical_rows(rows,platform,detail=False):
@@ -136,7 +172,7 @@ def editor_options(broker,cookies,target,detail):
     out=[]
     for a in attrs.values():
         opts=[{"id":v["id"],"name":v["name"]} for v in a["options"].values() if not v["dependent"]]
-        out.append({k:a[k] for k in ("id","name","required","multiple","editable")}|{"options":opts,"current":current.get(a["id"],[])})
+        out.append({k:a[k] for k in ("id","name","required","multiple","editable","custom")}|{"options":opts,"current":current.get(a["id"],[])})
     term=target.brand_query.casefold().strip()
     choices=[{"id":key,"name":b["brandName"]} for key,b in brands.items() if term in b["brandName"].casefold() or term==key][:100]
     current_brand=detail.get("brand")
@@ -176,10 +212,17 @@ def plan(broker,cookies,target,detail,item,old):
     selection=target.category_values
     require(isinstance(selection,dict) and set(selection)<=set(attrs))
     current_rows={ident(a["attributeId"]):a for a in old[attrkey]} if chosen==cid else {}
+    custom=target.category_custom_values or {}
+    require(not custom or (sh and chosen==cid and set(custom)<=set(attrs) and not set(custom)&set(selection)))
+    selected={aid:[v[0] for v in vals] for aid,vals in original.items()}
+    selected.update(selection)
     newrows=[]
     for aid,a in attrs.items():
         values=selection.get(aid)
-        if values is not None:
+        if aid in custom:
+            change=custom[aid]
+            rowvalues=custom_row(a["custom"],change.value,change.unit,selected,secrets,a["required"])
+        elif values is not None:
             require(a["editable"] and len(values)<=100 and len(set(values))==len(values) and (a["multiple"] or len(values)<=1))
             require(all(v in a["options"] and not a["options"][v]["dependent"] for v in values))
             chosen_values=[a["options"][v] for v in values]
@@ -188,6 +231,11 @@ def plan(broker,cookies,target,detail,item,old):
             rowvalues=deepcopy(current_rows.get(aid,{}).get("valueList" if sh else "attributeValues",[]))
             if sh:
                 rowvalues=[{**v,"originalValueName":v.get("valueName","")} for v in rowvalues]
+        if custom and a["custom"] and a["custom"]["parent"]:
+            parent=a["custom"]["parent"]
+            active=parent["value"] in selected.get(parent["id"],[])
+            require(active or not rowvalues)
+            require(not (active and parent["required"]) or bool(rowvalues))
         require(not a["required"] or bool(rowvalues))
         if sh:
             newrows.append({"attributeId":int(aid),"attributeName":a["name"],"isRequire":a["required"],"valueList":rowvalues,"unit":(rowvalues[0].get("valueUnit") or "") if rowvalues else ""})

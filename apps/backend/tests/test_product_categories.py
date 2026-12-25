@@ -90,6 +90,16 @@ def test_category_preview_save_rollback(product_mock,monkeypatch,platform):
     assert {x["id"] for x in options["categories"]}=={"11","12"}
     assert options["attributes"][0]["current"]==[["1","",""]]
     if sh:assert options["brands"]==[{"id":"0","name":"NoBrand"}]
+    if sh:
+        original_catalogue=catalogue
+        custom_attr={"attributeId":4,"attributeName":"Registration number","isMandatory":False,"inputType":"TEXT_FILED","attributeType":"STRING_TYPE","formatType":"NORMAL","attributeUnit":[],"parentAttributeList":[{"parentAttributeId":1,"parentValueId":1,"isMandatory":False}],"values":[]}
+        monkeypatch.setitem(globals(),"catalogue",lambda sh:original_catalogue(sh)+[custom_attr])
+        payload={"platform":platform,"attribute":"category","category_id":"11","category_values":{},"category_custom_values":{"4":{"value":"REG-EXAMPLE","unit":""}}}
+        preview=post(c,"attribute",**payload)
+        assert preview.status_code==200,preview.text
+        assert preview.json()["changes"][0]["after"]["attribute"]["attributes"]["4"]==[["0","","REG-EXAMPLE"]]
+        assert post(c,"attribute",**{**payload,"category_values":{"1":["2"]}}).status_code==403
+        monkeypatch.setitem(globals(),"catalogue",original_catalogue)
     other=post(c,"detail",platform=platform,include_categories=True,category_lookup_id="12")
     assert other.status_code==200 and other.json()["detail"]["categoryEditor"]["attributes"][0]["current"]==[]
     def action(value,**kw):
@@ -113,5 +123,24 @@ def test_category_preview_save_rollback(product_mock,monkeypatch,platform):
 
 def test_catalogue_custom_value_guard():
     with pytest.raises(Denied):cat.ident("bad")
+    base={"inputType":"TEXT_FILED","attributeType":"STRING_TYPE","formatType":"NORMAL","attributeUnit":[],"parentAttributeList":[]}
+    spec=cat.custom_schema(base,[])
+    assert cat.custom_row(spec,"120 x 20 x 200","",{},[],False)[0]["valueId"]==0
+    assert cat.custom_row(spec,"","",{},[],False)==[]
+    for change in ({"inputType":"DROP_DOWN"},{"attributeType":"DATE_TYPE"},{"formatType":"DATE"},{"attributeUnit":"cm"},{"attributeUnit":[""]},{"parentAttributeList":[{},{}]},{"parentAttributeList":[{}]}):
+        assert cat.custom_schema({**base,**change},[]) is None
+    for value,unit,required in (("x","cm",False),(" x","",False),("","",True),("x\n","",False)):
+        with pytest.raises(Denied):cat.custom_row(spec,value,unit,{},[],required)
+    with pytest.raises(Denied):cat.custom_row(None,"x","",{},[],False)
+    numeric=cat.custom_schema({**base,"attributeType":"FLOAT_TYPE","formatType":"QUANTITATIVE","attributeUnit":["cm"]},[])
+    assert cat.custom_row(numeric,"2.5","cm",{},[],False)[0]["valueUnit"]=="cm"
+    with pytest.raises(Denied):cat.custom_row(numeric,"bad","cm",{},[],False)
+    integer=cat.custom_schema({**base,"attributeType":"INT_TYPE"},[])
+    assert cat.custom_row(integer,"2","",{},[],False)
+    with pytest.raises(Denied):cat.custom_row(integer,"2.5","",{},[],False)
+    parent=cat.custom_schema({**base,"parentAttributeList":[{"parentAttributeId":1,"parentValueId":2,"isMandatory":True}]},[])
+    assert cat.custom_row(parent,"REG-EXAMPLE","",{"1":["2"]},[],False)
+    with pytest.raises(Denied):cat.custom_row(parent,"REG-EXAMPLE","",{"1":["1"]},[],False)
+    with pytest.raises(Denied):cat.custom_row(parent,"","",{"1":["2"]},[],False)
     assert cat.canonical_rows([{"attributeId":1,"attributeValueList":[{"valueId":0,"customValue":"custom","valueUnit":"cm"}]}],"shopee",True)=={"1":[["0","cm","custom"]]}
     assert cat.canonical_rows([{"attributeId":1,"valueList":[{"valueId":0,"valueName":"custom","valueUnit":"cm"}]}],"shopee")=={"1":[["0","cm","custom"]]}

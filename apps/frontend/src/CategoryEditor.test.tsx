@@ -9,7 +9,7 @@ it('keeps existing values and requires category migration consent before submitt
  vi.stubGlobal('fetch',vi.fn(async(_path:string,init:RequestInit)=>{
   const body=JSON.parse(String(init.body));calls.push(body)
   const selected=body.category_lookup_id??'11'
-  const result=body.include_categories?{detail:{categoryEditor:{...data,selected,attributes:[{id:'1',name:'Warna',required:true,editable:true,multiple:false,options:[{id:'1',name:'Merah'},{id:'2',name:'Biru'}],current:selected==='11'?[['1','','']]:[]}]}}}:body.dry_run?{intent_token:'intent',changes:[{before:{attribute:{category_id:'11',attributes:{'1':[['1','','']]}}},after:{attribute:{category_id:'12',attributes:{'1':[['2','','']]}}}}]}:{applied:true}
+  const result=body.include_categories?{detail:{categoryEditor:{...data,selected,attributes:[{id:'1',name:'Warna',required:true,editable:true,multiple:false,options:[{id:'1',name:'Merah'},{id:'2',name:'Biru'}],current:selected==='11'?[['1','','']]:[]},{id:'4',name:'Nomor Registrasi',required:false,editable:false,multiple:false,options:[],current:[],custom:{type:'STRING_TYPE',units:[],parent:{id:'1',value:'1',required:false}}}]}}}:body.dry_run?{intent_token:'intent',changes:[{before:{attribute:{category_id:'11',attributes:{'1':[['1','','']]}}},after:{attribute:{category_id:'12',attributes:{'1':[['2','','']]}}}}]}:{applied:true}
   return new Response(JSON.stringify(result),{status:200,headers:{'Content-Type':'application/json'}})
  }))
  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true)
@@ -18,6 +18,8 @@ it('keeps existing values and requires category migration consent before submitt
  fireEvent.click(screen.getByText('Edit Kategori, Atribut dan Merek'))
  fireEvent.click(screen.getByText('Muat kategori marketplace'))
  await screen.findByLabelText('Kategori')
+ fireEvent.change(screen.getByLabelText('Nomor Registrasi'),{target:{value:'REG-EXAMPLE'}})
+ expect(screen.getByRole('button',{name:'Pratinjau kategori & atribut'})).not.toBeDisabled()
  fireEvent.change(screen.getByLabelText('Kategori'),{target:{value:'12'}})
  await screen.findByText('Saya menyetujui perubahan kategori dan dampaknya.')
  fireEvent.change(screen.getByLabelText('Warna'),{target:{value:'2'}})
