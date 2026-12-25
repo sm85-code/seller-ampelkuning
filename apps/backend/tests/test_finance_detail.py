@@ -62,6 +62,19 @@ def test_sku_ranking(mcp_env,monkeypatch):
     assert "'=SYNTHETIC" in a["csv"] and seen[-1][2]["filterDays"]=="30"
     assert seen[-1][2]["orderBy"]=="accountCurrencySaleAmountDesc"
     assert run(metric="paid_orders")["structuredContent"]["metric"]=="paid_orders"
+    from datetime import datetime,timedelta
+    from zoneinfo import ZoneInfo
+    yesterday=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
+    start=(yesterday-timedelta(days=5)).isoformat()
+    end=yesterday.isoformat()
+    single=run(days=1)["structuredContent"]
+    assert single["date_from"]==single["date_to"]==end and seen[-1][2]["filterDays"]=="1"
+    custom=run(days=0,date_from=start,date_to=end,format="csv")["structuredContent"]
+    assert custom["date_from"]==start and custom["date_to"]==end and "csv" in custom
+    assert seen[-1][2]["filterDays"]=="0" and seen[-1][2]["gmtDateFrom"]==start and seen[-1][2]["gmtDateTo"]==end
+    for invalid in ({"days":0},{"days":0,"date_from":"2000-01-01","date_to":end},{"days":0,"date_from":end,"date_to":start},
+                    {"days":7,"date_from":start,"date_to":end},{"platform":"all"}):
+        assert run(**invalid)["isError"]
     assert run(store_id="X")["isError"]
     shops["complete"]=False
     assert run()["isError"]

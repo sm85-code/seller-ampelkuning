@@ -1,6 +1,6 @@
 """Native marketplace SKU sales ranking, read-only and paginated."""
 import csv
-from datetime import datetime,timedelta
+from datetime import date,datetime,timedelta
 from decimal import Decimal,InvalidOperation
 from io import StringIO
 from zoneinfo import ZoneInfo
@@ -33,8 +33,11 @@ def ranking(b,c,a):
         if a.store_id not in ids:
             raise Denied("Toko di luar akun atau marketplace")
         ids=[a.store_id]
-    end=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
-    start=end-timedelta(days=a.days-1)
+    if a.days==0:
+        start,end=date.fromisoformat(a.date_from),date.fromisoformat(a.date_to)
+    else:
+        end=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
+        start=end-timedelta(days=a.days-1)
     sort=METRICS[a.metric]
     params={"filterDays":str(a.days),"gmtDateFrom":start.isoformat(),"gmtDateTo":end.isoformat(),
             "shopFilterType":"shopId","shopIds":ids,"statDimension":"sku",
