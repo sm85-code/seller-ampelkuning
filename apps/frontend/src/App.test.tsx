@@ -8,11 +8,12 @@ const accounts=['a','b'].map(id=>({id,account_label:'Akun '+id.toUpperCase(),sta
 let role:Role|null=null
 let calls:{path:string;body?:Record<string,unknown>}[]=[]
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}})
-beforeEach(()=>{role=null;calls=[];vi.stubGlobal('fetch',vi.fn(async(input:string,init:RequestInit)=>{
+beforeEach(()=>{location.hash='login';role=null;calls=[];vi.stubGlobal('fetch',vi.fn(async(input:string,init:RequestInit)=>{
  const body=init.body?JSON.parse(String(init.body)):undefined;calls.push({path:input,body})
  if(input==='/api/auth/me')return role?json({id:'u',email:'u@example.invalid',full_name:'Uji',role,active:true,accounts}):json({detail:'Silakan login'},401)
  if(input==='/api/auth/login'){role='account_admin';return json({role})}
  if(input==='/api/auth/signup')return json({status:'pending'},201)
+ if(input==='/api/billing/catalog')return json({plans:[{id:'starter',name:'Starter',monthly_idr:99000,totals:{1:99000,3:267300,6:504900,12:990000},modules:['home','orders','products','sync'],staff_limit:0}],trial_days:14,discount_3:10,discount_6:15,annual_free_months:2,bank_name:'BCA',whatsapp:'081234567890'})
  if(input==='/api/accounts')return json(accounts)
  if(input.startsWith('/api/dashboard/overview'))return json({account:{connection:'terhubung',connection_label:'Terhubung'},totals:{active_store_count:1,orders_to_process:2},platforms:[],write_mode:{},scope_filtered:false})
  if(input.startsWith('/api/admin/requests'))return json([])
@@ -102,6 +103,17 @@ it.each(['logout-desktop','logout-mobile'])('logs out via %s',async className=>{
  role='account_admin';location.hash='home';render(<App/>);await screen.findByRole('heading',{name:'Beranda'})
  const button=document.querySelector<HTMLButtonElement>('.'+className)!
  expect(button).toHaveTextContent('Keluar');fireEvent.click(button)
- await screen.findByRole('heading',{name:'Masuk ke Seller'})
+ await screen.findByRole('heading',{name:/Kelola Semua Pesanan/})
  expect(calls.filter(c=>c.path==='/api/auth/logout')).toHaveLength(1)
+})
+
+it('shows public pricing from the catalog and starts signup from the landing page',async()=>{
+ location.hash='home';render(<App/>)
+ await screen.findByRole('heading',{name:/Kelola Semua Pesanan/})
+ await screen.findByText('Rp99.000')
+ fireEvent.click(screen.getByRole('button',{name:/Tahunan.*Gratis 2 Bulan/}))
+ expect(screen.getByText('Rp82.500')).toBeInTheDocument()
+ fireEvent.click(within(screen.getByRole('banner')).getByRole('button',{name:'Coba Gratis 14 Hari'}))
+ await screen.findByRole('heading',{name:'Daftar akun'})
+ expect(calls.some(c=>c.path==='/api/billing/catalog')).toBe(true)
 })
