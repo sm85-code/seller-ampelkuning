@@ -1,5 +1,5 @@
 /* Cache only anonymous static shell, never authenticated data. */
-const CACHE='seller-shell-push-v3';
+const CACHE='seller-shell-push-v4';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const cache=await caches.open(CACHE);
  const shell=await fetch('/',{cache:'reload',credentials:'omit'});
@@ -34,7 +34,9 @@ self.addEventListener('push',event=>{
 self.addEventListener('notificationclick',event=>{
  event.notification.close();
  event.waitUntil((async()=>{
-  const target=new URL('/#orders',self.location.origin).href;
+  // A unique document URL forces a network navigation even when the
+  // existing window is already on #orders with an old React state.
+  const target=new URL('/?order_push='+Date.now()+'#orders',self.location.origin).href;
   const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
   for(const client of windows){
    if(new URL(client.url).origin===self.location.origin){
