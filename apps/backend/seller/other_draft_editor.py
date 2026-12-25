@@ -1,4 +1,4 @@
-"""Domestic TikTok and Lazada native draft editors, no automatic publication."""
+"""Domestic native draft editors and guarded existing draft detail, no automatic publication."""
 import json
 from itertools import product
 from urllib.parse import urlencode,urlsplit
@@ -9,6 +9,7 @@ from seller.store_operations import require_tiktok_active
 from seller.retail_shelf_actions import one,fingerprint
 
 OPTIONS="easyboss_native_other_draft_options"
+DETAIL="easyboss_native_product_draft_detail"
 ACTIONS={"other_draft_create","other_draft_publish","other_draft_edit"}
 require=d.require
 
@@ -162,14 +163,28 @@ def create_plan(b,c,a):
     if a.platform=="lazada":fields["collectBoxDetailId"]=""
     return root(a)+"createCollectBoxItem",fields,{"draft_only":True,"platform":a.platform,"store_id":a.store_id,"title":a.title,"category":category,"sku_count":len(item["skuMap"]),"currency":"IDR","snapshot_sha256":fingerprint(item)}
 
+def fetch_detail(b,c,a,expected_title):
+    detail=d.checked(b,c,"GET",root(a)+"getCollectItemInfo?"+urlencode({"detailId":a.record_id}),None).get("collectItemInfo")
+    require(isinstance(detail,dict) and str(detail.get("collectBoxDetailId"))==a.record_id and str(detail.get("shopId"))==a.store_id and detail.get("title")==expected_title and detail.get("site")=="ID","Detail draft berubah")
+    return detail
+
 def existing_detail(b,c,a):
     require(product_lifecycle.shop(b,c,a).get("site")=="ID","Hanya toko Indonesia")
     data=xhr(b,c,"drafts_"+a.platform,{"platform":a.platform,"status":"unpublished","page":a.page,"page_size":20},[a.store_id])
     r=one(data["drafts"],"collectBoxDetailId",a.record_id)
     require(r["shopId"]==a.store_id and r["title"]==a.expected_title,"Identitas draft berubah")
-    detail=d.checked(b,c,"GET",root(a)+"getCollectItemInfo?"+urlencode({"detailId":a.record_id}),None).get("collectItemInfo")
-    require(isinstance(detail,dict) and str(detail.get("collectBoxDetailId"))==a.record_id and str(detail.get("shopId"))==a.store_id and detail.get("title")==a.expected_title and detail.get("site")=="ID","Detail draft berubah")
-    return detail
+    return fetch_detail(b,c,a,a.expected_title)
+
+def detail(b,c,a):
+    item=existing_detail(b,c,a)
+    secrets=[x["value"] for x in c]
+    skus=item.get("skuMap") or {}
+    require(isinstance(skus,dict) and all(isinstance(v,dict) for v in skus.values()),"Skema SKU draft berubah")
+    return {"draft_id":a.record_id,"platform":a.platform,"store_id":a.store_id,"status":"unpublished",
+            "snapshot_sha256":fingerprint(item),"title":safe_value(item.get("title"),secrets),
+            "description":safe_value(item.get("notes"),secrets,3000),"category_id":safe_value(str(item.get("cid","")),secrets),
+            "sku":safe_value(item.get("itemNum"),secrets),"price":safe_value(item.get("price"),secrets),"stock":safe_value(item.get("stock"),secrets),
+            "variant_count":len(skus),"variants_complete":len(skus)<=50,"variants":[{k:safe_value(v.get(k),secrets) for k in ("itemNum","price","stock")} for v in list(skus.values())[:50]]}
 
 def publish_plan(b,c,a):
     require(a.acknowledge_publish,"Publikasi memerlukan persetujuan eksplisit")
@@ -188,10 +203,18 @@ def edit_plan(b,c,a):
     require(a.acknowledge_draft and (a.title is not None or a.description is not None),"Pilih perubahan draft dan persetujuan eksplisit")
     detail=existing_detail(b,c,a)
     old=fingerprint(detail)
+    require(a.expected_snapshot_sha256 is None or a.expected_snapshot_sha256==old,"Snapshot draft berubah; baca ulang detail")
+    require(detail.get("promotionId") in (None,"","0",0),"Draft terikat promosi")
     if a.title is not None:detail["title"]=a.title
     if a.description is not None:detail["notes"]=a.description
-    fields={"collectBoxDetailId":a.record_id,("collectItemInfoJson" if a.platform=="tiktok" else "collectItemInfo"):json.dumps(detail,separators=(",",":"),ensure_ascii=False)}
+    fields={("collectItemInfoJson" if a.platform=="tiktok" else "collectItemInfo"):json.dumps(detail,separators=(",",":"),ensure_ascii=False)}
+    if a.platform!="shopee":fields["collectBoxDetailId"]=a.record_id
     return root(a)+"saveCollectItemInfo",fields,{"draft_id":a.record_id,"platform":a.platform,"store_id":a.store_id,"snapshot_sha256":old,"draft_only":True,"changes":{k:v for k,v in (("title",a.title),("notes",a.description)) if v is not None}}
+
+def verify_edit(b,c,a):
+    item=fetch_detail(b,c,a,a.title if a.title is not None else a.expected_title)
+    require(a.description is None or item.get("notes")==a.description,"Readback deskripsi draft belum cocok; periksa sebelum mengulang")
+    return {"readback_verified":True}
 
 def plan(b,c,action,a):
     if action=="other_draft_edit":return edit_plan(b,c,a)

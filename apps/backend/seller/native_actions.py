@@ -482,14 +482,22 @@ class NativeOtherDraftCreate(NativeShopeeDraftCreate):
 class NativeOtherDraftPublish(NativeShopeeDraftPublish):
     platform: Literal["tiktok","lazada"]
 
-class NativeOtherDraftEdit(NativeStore,NativeConfirmation):
-    platform: Literal["tiktok","lazada"]
+class NativeDraftDetail(NativeStore):
     record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
     page: int = Field(1,ge=1,le=1000)
     expected_title: str = Field(min_length=1,max_length=100)
+
+class NativeDraftEdit(NativeDraftDetail,NativeConfirmation):
+    expected_snapshot_sha256: str | None = Field(None,pattern=r"^[a-f0-9]{64}$")
     title: str | None = Field(None,min_length=10,max_length=100)
     description: str | None = Field(None,min_length=20,max_length=3000)
     acknowledge_draft: bool = False
+
+class NativeOtherDraftEdit(NativeDraftEdit):
+    platform: Literal["tiktok","lazada"]
+
+class NativeShopeeDraftEdit(NativeDraftEdit):
+    platform: Literal["shopee"] = "shopee"
 
 class NativeCrossPlatformDraftCopy(NativeLifecycleList,NativeConfirmation):
     target_platform: Platform
@@ -604,6 +612,7 @@ ACTIONS = {
     "easyboss_native_update_return_tracking": ("return_tracking",NativeReturnTracking),
     "easyboss_native_change_marketing_campaign": ("marketing_campaign_change",NativeMarketingChange),
     "easyboss_native_create_other_product_draft": ("other_draft_create",NativeOtherDraftCreate),
+    "easyboss_native_edit_shopee_product_draft": ("other_draft_edit",NativeShopeeDraftEdit),
     "easyboss_native_edit_other_product_draft": ("other_draft_edit",NativeOtherDraftEdit),
     "easyboss_native_publish_other_product_draft": ("other_draft_publish",NativeOtherDraftPublish),
     "easyboss_native_match_sku": ("sku_match",NativeSkuMatch),
@@ -683,6 +692,7 @@ STATUS_TOOLS = {
     aftersales_operations.RECORDS: NativeWarehouseRecord,
     marketing_operations.READ: NativeMarketingList,
     other_draft_editor.OPTIONS: NativeOtherDraftOptions,
+    other_draft_editor.DETAIL: NativeDraftDetail,
     sku_matching.READ: NativeSkuMatchList,
     scan_returns.SCAN: NativeScan,
     scan_returns.RETURN: NativeWarehouseRecord,
@@ -755,6 +765,8 @@ def status(broker,cookies,name,args):
         return aftersales_operations.records(broker,cookies,args)
     if name==marketing_operations.READ:
         return marketing_operations.listing(broker,cookies,args)
+    if name==other_draft_editor.DETAIL:
+        return other_draft_editor.detail(broker,cookies,args)
     if name==other_draft_editor.OPTIONS:
         return other_draft_editor.options(broker,cookies,args)
     if name==sku_matching.READ:
@@ -976,6 +988,7 @@ def execute_native(db,broker,user,name,args):
                 marketing_operations.check_response(response)
             if action in other_draft_editor.ACTIONS:
                 extra.update(other_draft_editor.check_response(action,response))
+                if action=="other_draft_edit":extra.update(other_draft_editor.verify_edit(broker,cookies,args))
             if action in draft_editor.ACTIONS:
                 extra.update(draft_editor.check_response(action,response))
             if action in operations.ACTIONS:
@@ -993,7 +1006,7 @@ def execute_native(db,broker,user,name,args):
             if action=="collect_claim":
                 collect.check_claim_response(response)
             result_status="accepted"
-            return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":action in ("po_edit_draft","stocktake_count") or action in promo_details.ACTIONS or action in aftersales_operations.ACTIONS,
+            return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":action in ("po_edit_draft","stocktake_count","other_draft_edit") or action in promo_details.ACTIONS or action in aftersales_operations.ACTIONS,
                     "parameters":parameters,"upstream_dispatched":True,**extra}
         finally:
             db.get(NativeDispatch,key).status=result_status
