@@ -242,6 +242,14 @@ def test_total_value_before_pagination(dashboard,monkeypatch):
         source.status="success";source.synced_at=now();source.requested_at=now()-timedelta(minutes=1)
         d.commit()
     assert get(c,"orders",platform="shopee",tab="submitPlatform",**q).json()["total"]==0
+    with DB(env.db) as d:
+        source=d.get(SyncDataset,("A","orders:shopee"))
+        slot=d.get(SyncDataset,("A","orders:shopee:waitProcess"))
+        slot.snapshot=[{**source.snapshot[0],"opOrderPackageId":"NEW","platformOrderSn":"NEW","gmtOrderStart":"2026-12-25 14:00:00"}]
+        slot.row_count=1;slot.synced_at=source.synced_at+timedelta(seconds=1);slot.status="success"
+        d.commit()
+    merged=get(c,"orders",platform="shopee",**q).json()
+    assert merged["total"]==56 and merged["orders"][0]["platformOrderSn"]=="NEW"
     assert get(c,"orders",platform="shopee",refresh_snapshot=True,**q).json()["refresh_pending"]
     assert get(c,"stores",platform="shopee",for_menu="orders",snapshot_only=True).json()["total"] is None
     with DB(env.db) as d:

@@ -132,6 +132,22 @@ def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False):
         source,stamp,old,queued=snapshot_data(db,aid,"orders:"+platform,force)
         stale|=old;pending|=queued
         filtered=filter_rows(source,platform,allowed,number,bounds) if source is not None else None
+        # A complete all-list remains the baseline. Overlay only newer, valid
+        # active snapshots; absence from an active queue is not a deletion.
+        active={}
+        for stage in ("waitProcess","submitPlatform"):
+            queue,qstamp,qold,qqueued=snapshot_data(db,aid,"orders:"+platform+":"+stage,force)
+            part=filter_rows(queue,platform,allowed,number,bounds) if queue is not None else None
+            active[stage]=(part,qstamp,qold,qqueued)
+            if tab=="all":
+                stale|=qold;pending|=qqueued
+        if filtered is not None:
+            merged={str(row["opOrderPackageId"]):row for row in filtered}
+            for part,qstamp,_,_ in sorted(active.values(),key=lambda value:value[1] or stamp):
+                if part is not None and qstamp is not None and qstamp>stamp:
+                    for row in part:
+                        merged[str(row["opOrderPackageId"])]=row
+            filtered=list(merged.values())
         if filtered is None:
             missing.append(platform)
             counts={key:None for key in counts}
@@ -141,9 +157,8 @@ def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False):
                 if counts[key] is not None:
                     counts[key]+=sum(lifecycle_tab(row)==stage for row in filtered)
         if tab=="submitPlatform":
-            queue,stamp,old,queued=snapshot_data(db,aid,"orders:"+platform+":submitPlatform",force)
+            part,stamp,old,queued=active["submitPlatform"]
             stale|=old;pending|=queued
-            part=filter_rows(queue,platform,allowed,number,bounds) if queue is not None else None
             if stamp is not None:
                 stamps.append(stamp)
         else:

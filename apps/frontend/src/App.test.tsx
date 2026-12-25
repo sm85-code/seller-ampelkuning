@@ -71,7 +71,7 @@ it('checks Stage 3 manifest and cache protections',()=>{
  expect(manifest.description).toBeTruthy()
  expect(manifest.shortcuts.map((s:{url:string})=>s.url)).toEqual(['/#orders','/#products','/#activity'])
  const sw=readFileSync('public/sw.js','utf8')
- expect(sw).toContain('seller-shell-push-v3')
+ expect(sw).toContain('seller-shell-push-v4')
  for(const path of ['/api','/oauth','/mcp'])expect(sw).toContain(path)
  const css=readFileSync('src/style.css','utf8')
  expect(css).toContain('44px');expect(css).toContain('safe-area-inset-bottom')
