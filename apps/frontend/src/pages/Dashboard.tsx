@@ -26,7 +26,7 @@ export function Dashboard({account,menu}:{account:Account;menu:Menu}){
  const initialPeriod=()=>menu==='orders'&&!fromPush&&sessionStorage.getItem('seller-order-period')==='all'?{...emptyOrderPeriod}:defaultOrderPeriod()
  const [orderPeriod,setOrderPeriod]=useState<OrderPeriod>(initialPeriod),[pendingPeriod,setPendingPeriod]=useState<OrderPeriod>(initialPeriod)
  const [printStatus,setPrintStatus]=useState<PrintStatus>('all'),[pendingPrintStatus,setPendingPrintStatus]=useState<PrintStatus>('all')
- const printParams=printStatus==='all'?{}:{print_status:printStatus}
+ const printParams:Record<string,string>=printStatus==='all'?{}:{print_status:printStatus}
  const dateParams=menu==='orders'?orderPeriodParams(orderPeriod):{}
  useEffect(()=>{if(menu==='orders'){for(const k of ['seller-order-tab','seller-order-platform','seller-order-period'])sessionStorage.removeItem(k)}if(menu==='reports')sessionStorage.removeItem('seller-report-platform');if(fromPush){const url=new URL(location.href);url.searchParams.delete('order_push');history.replaceState(history.state,'',url.href)}},[menu])
  const [searchBy,setSearchBy]=useState('all'),[nativeStatus,setNativeStatus]=useState(''),[catalogQueue,setCatalogQueue]=useState(false)
