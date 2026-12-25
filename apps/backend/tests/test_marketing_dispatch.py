@@ -75,3 +75,50 @@ def test_mcp_dispatch(mcp_env,monkeypatch):
     with pytest.raises(BrokerError):top.detail(None,[],obj(record_id="R"))
     state["raw_override"]=None
     with pytest.raises(BrokerError):top.verify(None,[],top.EDIT,obj(record_id="R",name="Manual baru",product_ids=["4","3","2","1"]))
+
+    from seller import shopee_campaign_detail as cd
+    from datetime import datetime,timedelta
+    from zoneinfo import ZoneInfo
+    day=datetime.now(ZoneInfo("Asia/Jakarta")).date().isoformat()
+    record={"shopId":"S","promotionId":"R","site":"ID","name":"Discount"}
+    item={"platformItemId":"P","skus":[{"platformSkuId":"SKU"}]}
+    promo={"result":"success","promotion":record}
+    flash={"result":"success","flashSale":{"shopId":"S","flashSaleId":"R"},"items":[item]}
+    ad={"result":"success","productCampaign":{"shopId":"S","platformCampaignId":"R","currency":"IDR"},"dailyPerformanceStatInfo":{"currency":"IDR"},"dailyPerformanceList":[{"date":day,"currency":"IDR","clicks":10}]}
+    state={"site":"ID","rows":[{"shopId":"S","flashSaleId":"R","platformCampaignId":"R"}]}
+    monkeypatch.setattr(m,"listing",lambda *a:{"rows":[record]})
+    monkeypatch.setattr(cd.product_lifecycle,"shop",lambda *a:{"site":state["site"]})
+    monkeypatch.setattr(cd,"xhr",lambda *a:{"rows":state["rows"]})
+    def request(b,c,method,path,fields):
+        if "getPromotionInfo?" in path:return promo
+        if "getAllPromotionItems?" in path:return {"result":"success","promotionItems":[item]}
+        if "get_flash_sale?" in path:return flash
+        assert path.endswith("getProductCampaignDailyPerformanceStatDetail") and method=="POST"
+        return ad
+    monkeypatch.setattr(cd,"request_json",request)
+    params={"store_id":"S","record_id":"R"}
+    assert run("shopee_discount_detail",params)["items"][0]["skus"][0]["platformSkuId"]=="SKU"
+    assert run("shopee_flash_sale_detail",params)["flash_sale"]["flashSaleId"]=="R"
+    assert run("shopee_ad_campaign_detail",{**params,"date_from":day,"date_to":day})["daily"][0]["clicks"]==10
+    a=SimpleNamespace(**params,page=1,date_from=day,date_to=day)
+    record["site"]="SG"
+    with pytest.raises(BrokerError):cd.detail(None,[],cd.DISCOUNT,a)
+    record["site"]="ID"
+    state["site"]="SG"
+    with pytest.raises(Denied):cd.detail(None,[],cd.FLASH,a)
+    state["site"]="ID"
+    state["rows"][0]["shopId"]="X"
+    with pytest.raises(Denied):cd.detail(None,[],cd.FLASH,a)
+    state["rows"][0]["shopId"]="S"
+    flash["flashSale"]["shopId"]="X"
+    with pytest.raises(BrokerError):cd.detail(None,[],cd.FLASH,a)
+    flash["flashSale"]["shopId"]="S"
+    for invalid in ([{}],[{"platformItemId":"P","skus":[{}]}],[item,item]):
+        with pytest.raises(BrokerError):cd.items({"items":invalid},"items",[])
+    with pytest.raises(Denied):cd.detail(None,[],cd.ADS,SimpleNamespace(**{**vars(a),"date_from":"2026-99-99"}))
+    with pytest.raises(Denied):cd.detail(None,[],cd.ADS,SimpleNamespace(**{**vars(a),"date_from":"2020-01-01"}))
+    ad["productCampaign"]["currency"]="CNY"
+    with pytest.raises(BrokerError):cd.detail(None,[],cd.ADS,a)
+    ad["productCampaign"]["currency"]="IDR"
+    ad["dailyPerformanceList"][0]["date"]="2020-01-01"
+    with pytest.raises(BrokerError):cd.detail(None,[],cd.ADS,a)

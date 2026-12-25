@@ -29,7 +29,7 @@ from seller import draft_editor,voucher_actions,offline_orders,scan_returns,sku_
 from seller import operational_followup as operations
 from seller import shopee_price_template as shopee_template
 from seller import logistics_rule_actions as logistics_rules
-from seller import order_export,finance_detail,sku_sales_ranking,top_picks_actions
+from seller import order_export,finance_detail,sku_sales_ranking,top_picks_actions,shopee_campaign_detail
 from seller.mcp_catalog import Reports
 from seller.warehouse_catalog_extra import slot_query
 from seller.order_work_stats import work_query, outbound_options
@@ -65,6 +65,15 @@ class NativeMarketingChange(NativeMarketingList,NativeConfirmation):
     record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
     operation: Literal["stop","delete"]
     acknowledge_promotion: bool = False
+
+class NativeShopeeCampaignDetail(NativeAccount):
+    store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    page: int = Field(1,ge=1,le=1000)
+
+class NativeShopeeAdDetail(NativeShopeeCampaignDetail):
+    date_from: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 class NativeTopPicksDetail(NativeAccount):
     store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
@@ -863,6 +872,9 @@ STATUS_TOOLS = {
     shelf_retail_followup.TASK: NativeShelfMoveTask,
     aftersales_operations.LIST: NativeAftersalesList,
     aftersales_operations.RECORDS: NativeWarehouseRecord,
+    shopee_campaign_detail.DISCOUNT: NativeShopeeCampaignDetail,
+    shopee_campaign_detail.FLASH: NativeShopeeCampaignDetail,
+    shopee_campaign_detail.ADS: NativeShopeeAdDetail,
     top_picks_actions.READ: NativeTopPicksDetail,
     marketing_operations.READ: NativeMarketingList,
     other_draft_editor.OPTIONS: NativeOtherDraftOptions,
@@ -949,6 +961,8 @@ def status(broker,cookies,name,args):
         return aftersales_operations.listing(broker,cookies,args)
     if name==aftersales_operations.RECORDS:
         return aftersales_operations.records(broker,cookies,args)
+    if name in shopee_campaign_detail.READS:
+        return shopee_campaign_detail.detail(broker,cookies,name,args)
     if name==top_picks_actions.READ:
         return top_picks_actions.detail(broker,cookies,args)
     if name==marketing_operations.READ:

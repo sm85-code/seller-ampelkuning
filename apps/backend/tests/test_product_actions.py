@@ -542,7 +542,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_shopee_voucher_limits","easyboss_native_shopee_voucher_detail","easyboss_native_shopee_voucher_analysis","easyboss_native_create_shopee_voucher","easyboss_native_create_shopee_percentage_voucher","easyboss_native_edit_shopee_voucher","easyboss_native_change_shopee_voucher",
         "easyboss_native_shelf_inventory","easyboss_native_shelf_move_task","easyboss_native_move_shelf_stock","easyboss_native_create_retail_order_multi",
         "easyboss_native_aftersales_list","easyboss_native_return_receipt_records","easyboss_native_update_return_note","easyboss_native_update_return_tracking",
-        "easyboss_native_marketing_campaigns","easyboss_native_change_marketing_campaign","easyboss_native_shopee_top_picks_detail","easyboss_native_create_shopee_top_picks","easyboss_native_edit_shopee_top_picks",
+        "easyboss_native_marketing_campaigns","easyboss_native_change_marketing_campaign","easyboss_native_shopee_discount_detail","easyboss_native_shopee_flash_sale_detail","easyboss_native_shopee_ad_campaign_detail","easyboss_native_shopee_top_picks_detail","easyboss_native_create_shopee_top_picks","easyboss_native_edit_shopee_top_picks",
         "easyboss_native_product_draft_detail","easyboss_native_edit_shopee_product_draft","easyboss_native_other_draft_options","easyboss_native_create_other_product_draft","easyboss_native_edit_other_product_draft","easyboss_native_publish_other_product_draft","easyboss_native_shopee_draft_editor_options","easyboss_native_create_shopee_product_draft","easyboss_native_publish_shopee_product_draft","easyboss_native_publish_product_drafts_batch","easyboss_native_import_purchase_orders","easyboss_native_copy_shopee_draft","easyboss_native_copy_product_cross_platform","easyboss_native_product_copy_tasks",
         "easyboss_native_create_purchase_draft_multi","easyboss_native_receive_purchase_order_multi","easyboss_native_edit_purchase_draft","easyboss_native_purchase_order_detail","easyboss_native_purchase_cancel_reasons","easyboss_native_cancel_purchase_order","easyboss_native_update_purchase_note",
         "easyboss_native_tiktok_promotion_detail","easyboss_native_tiktok_promotion_items","easyboss_native_stop_tiktok_promotion","easyboss_native_set_shopee_shop_boost",
@@ -560,7 +560,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_sync_orders","easyboss_native_sync_order_numbers","easyboss_native_sync_products","easyboss_native_retry_tracking","easyboss_native_reactivate_tracking","easyboss_native_order_sync_status","easyboss_native_product_sync_status",
     }
     legacy={t["name"] for t in directory(LEGACY_SCOPE)}
-    assert len(legacy) == 197
+    assert len(legacy) == 200
     assert "easyboss_native_system_tax_settings" in legacy
     assert "easyboss_native_delete_supplier" not in legacy
     assert {"easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking"}.issubset(legacy)
