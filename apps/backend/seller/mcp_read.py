@@ -451,10 +451,21 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
             ids.update(str(row["shopId"]) for row in data["stores"])
         if not ids:
             raise Denied("Tidak ada toko marketplace terverifikasi")
+        if args.store_id:
+            if args.store_id not in ids:
+                raise Denied("Toko tidak termasuk akun/marketplace laporan")
+            ids={args.store_id}
         data=xhr(broker,cookies,key,arguments,sorted(ids))
         if key in ("report_product_sales","report_store_sales") and any(x.get("shopId") not in ids for x in data["products" if key=="report_product_sales" else "stores"]):
             raise BrokerError("Identitas toko laporan tidak sesuai")
-        return {**data,"scope":"verified_marketplace_stores","store_count":len(ids),"period":"native_last_7_days","platform":args.platform}
+        period=f"native_last_{args.days}_days" if args.days else "native_custom"
+        if args.format=="csv":
+            from seller.report_csv import export_report
+            data=export_report(key,data)
+        return {**data,"scope":"verified_marketplace_stores","store_count":len(ids),"period":period,
+                "platform":args.platform,"store_id":args.store_id or None,
+                **({"date_from":args.date_from,"date_to":args.date_to} if args.days==0 else {}),
+                "missing_values_not_assumed_zero":True}
     if key.startswith("products_"):
         shop_data = xhr(broker, cookies, "stores", {"platform": args.platform})
         if not shop_data["complete"] or any(row.get("shopId") is None for row in shop_data["stores"]):
