@@ -5,9 +5,9 @@ import {Records,Skeleton} from '../ui/Records'
 import {ResponsiveFilters} from '../ui/ResponsiveFilters'
 import {display} from '../format'
 type Result={items:Row[];total:number;page:number;page_size:number;actors?:{id:string;name:string}[];accounts?:{id:string;label:string}[]}
-function day(offset:number){return new Date(Date.now()+7*3600000+offset*86400000).toISOString().slice(0,10)}
+import {defaultOrderPeriod} from '../ui/OrderPeriod'
 export function Riwayat({canViewMcp=false}:{canViewMcp?:boolean}={}){
- const [tab,setTab]=useState('activity'),[filter,setFilter]=useState<Record<string,string>>({date_from:day(-6),date_to:day(0)}),[reads,setReads]=useState(false),[page,setPage]=useState(1),[data,setData]=useState<Result|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[retry,setRetry]=useState(0)
+ const [tab,setTab]=useState('activity'),[filter,setFilter]=useState<Record<string,string>>(()=>{const period=defaultOrderPeriod();return {date_from:period.from,date_to:period.to}}),[reads,setReads]=useState(false),[page,setPage]=useState(1),[data,setData]=useState<Result|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[retry,setRetry]=useState(0)
  const q=query({...Object.fromEntries(Object.entries(filter).filter(([,v])=>v)),include_reads:String(reads),page,page_size:25})
  const change=(k:string,v:string)=>{setFilter(f=>({...f,[k]:v}));setPage(1)}
  useEffect(()=>{const c=new AbortController();setBusy(true);setError('');api<Result>('/activity'+(tab==='changes'?'/changes'+query({page,page_size:25}):q),'GET',undefined,c.signal).then(r=>{if(!c.signal.aborted)setData(r)}).catch(e=>{if(!c.signal.aborted)setError(err(e))}).finally(()=>{if(!c.signal.aborted)setBusy(false)});return()=>c.abort()},[tab,q,page,retry])

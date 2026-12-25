@@ -396,9 +396,6 @@ def _overview_data(broker, cookies):
         return dict(zip(jobs, pool.map(probe, jobs)))
 
 def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=False):
-    if key == "_dashboard_order_totals":
-        from seller.order_totals import read_totals
-        return read_totals(db,broker,cookies,a.id,arguments)
     if key == "_dashboard_period_orders":
         from seller.order_period import read_period
         return read_period(broker,cookies,arguments)
@@ -490,9 +487,6 @@ def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_
     # Validate arguments before contacting EasyBoss or attempting authentication.
     if key == "tracking_detail":
         TrackingDetail.model_validate(arguments)
-    elif key == "_dashboard_order_totals":
-        from seller.order_totals import validate
-        validate(arguments["query"],arguments["order_number"])
     elif key == "_dashboard_period_orders":
         resolve("orders", arguments["query"])
     elif key not in ("status", "_dashboard_overview", "_dashboard_shopee_active"):

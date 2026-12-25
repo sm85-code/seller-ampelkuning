@@ -1,4 +1,4 @@
-export const orderPeriods={all:'Semua',today:'Hari Ini',last7:'7 Hari Terakhir',last30:'30 Hari Terakhir',month:'Bulan Ini',custom:'Rentang Kustom'} as const
+export const orderPeriods={all:'Semua Waktu',today:'Hari Ini',last7:'7 Hari Terakhir',last30:'30 Hari Terakhir',month:'Bulan Ini',custom:'Rentang Kustom'} as const
 export type OrderPeriodKey=keyof typeof orderPeriods
 export type OrderPeriod={period:OrderPeriodKey;from:string;to:string}
 export const emptyOrderPeriod:OrderPeriod={period:'all',from:'',to:''}
@@ -17,6 +17,7 @@ export function chooseOrderPeriod(period:OrderPeriodKey,previous:OrderPeriod):Or
  if(period==='month')first.setUTCDate(1)
  return {period,from:first.toISOString().slice(0,10),to:today}
 }
+export const defaultOrderPeriod=()=>chooseOrderPeriod("last7",emptyOrderPeriod)
 export function validOrderPeriod(value:OrderPeriod){
  return value.period==='all'||(/^\d{4}-\d{2}-\d{2}$/.test(value.from)&&/^\d{4}-\d{2}-\d{2}$/.test(value.to)&&value.from<=value.to&&value.to<'9999-12-31')
 }

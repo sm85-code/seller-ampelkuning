@@ -16,6 +16,7 @@ from seller.sync_engine import cached_read, cached_overview
 from seller.mcp_catalog import Platform, resolve
 from seller.operational_orders import ACTIVE_TABS, active_counts, active_page, scoped_rows
 from seller.order_period import Period, period_range
+from seller.order_totals import snapshot_orders, snapshot_data
 from seller.store_display import display_names, store_key
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
@@ -160,8 +161,20 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
 @router.get("/dashboard/stores")
 def stores(request: Request, account_id: str, platform: Platform = "shopee",
            for_menu: Literal["stores","orders","products"] = "stores",
-           user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False):
-    result=read(db, request, user, account_id, for_menu, "stores", {"platform": platform}, prefer_snapshot=prefer_snapshot)
+           user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False, snapshot_only: bool = False):
+    if snapshot_only and for_menu=="orders":
+        allowed=scope_for(db,user,account_id,for_menu)
+        rows,stamp,stale,pending=snapshot_data(db,account_id,"stores:"+platform)
+        scoped=[r for r in (rows or []) if allowed is None or str(r.get("shopId")) in allowed]
+        result={"stores":scoped,"total":len(scoped) if rows is not None else None,"complete":rows is not None,"source":"snapshot","synced_at":stamp,"stale":stale,"refresh_pending":pending}
+        db.refresh(user)
+        db.flush()
+        db.expire_all()
+        if scope_for(db,user,account_id,for_menu)!=allowed:
+            fail(403,"Izin toko berubah. Muat ulang pesanan.")
+        db.commit()
+    else:
+        result=read(db, request, user, account_id, for_menu, "stores", {"platform": platform}, prefer_snapshot=prefer_snapshot)
     names=display_names(db,account_id,scope_for(db,user,account_id,for_menu),result["stores"])
     return {**result,"stores":[{**r,"shopDisplay":names.get(store_key(r))} for r in result["stores"]]}
 
@@ -192,14 +205,15 @@ def selected_period(period, date_from, date_to):
         fail(422, str(exc))
 
 
-def period_orders(request, db, user, aid, store_id, query, bounds, *, include_total_value=False, order_number="", prefer_snapshot=False):
+def period_orders(request, db, user, aid, store_id, query, bounds, *, include_total_value=False, order_number="", refresh_snapshot=False):
     allowed = scope_for(db, user, aid, "orders", store_id)
     outcome = "failed"
     try:
         args={"query":query,"range":bounds,"shop_ids":allowed}
         if include_total_value:
-            args.update(order_number=order_number,prefer_snapshot=prefer_snapshot)
-        result = run_account(db, request.app.state.broker, aid, "_dashboard_order_totals" if include_total_value else "_dashboard_period_orders",args)
+            result = snapshot_orders(db,aid,query,bounds,allowed,order_number,refresh_snapshot)
+        else:
+            result = run_account(db, request.app.state.broker, aid, "_dashboard_period_orders",args)
         db.refresh(user)
         db.flush()
         db.expire_all()
@@ -221,10 +235,10 @@ def orders(request: Request, account_id: str, platform: str = "", tab: str = "al
            page: int = 1, page_size: int = 20, store_id: str | None = None,
            user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False,
            period: Period = "all", date_from: date | None = None, date_to: date | None = None,
-           include_total_value: bool = False, order_number: str = ""):
+           include_total_value: bool = False, order_number: str = "", refresh_snapshot: bool = False):
     bounds = selected_period(period, date_from, date_to)
     if include_total_value or order_number:
-        return period_orders(request,db,user,account_id,store_id,{"platform":platform,"tab":tab,"page":page,"page_size":page_size},bounds,include_total_value=True,order_number=order_number,prefer_snapshot=prefer_snapshot)
+        return period_orders(request,db,user,account_id,store_id,{"platform":platform,"tab":tab,"page":page,"page_size":page_size},bounds,include_total_value=True,order_number=order_number,refresh_snapshot=refresh_snapshot)
     if bounds is not None:
         return period_orders(request, db, user, account_id, store_id,
                              {"platform": platform, "tab": tab, "page": page, "page_size": page_size}, bounds)
@@ -240,11 +254,11 @@ def orders(request: Request, account_id: str, platform: str = "", tab: str = "al
 @router.get("/dashboard/order-counts")
 def order_counts(request: Request, account_id: str, platform: Platform = "shopee", tab: str = "all",
                  store_id: str | None = None, user: User = Depends(current), db: DB = Depends(db_dep),
-                 period: Period = "all", date_from: date | None = None, date_to: date | None = None, order_number: str = ""):
+                 period: Period = "all", date_from: date | None = None, date_to: date | None = None, order_number: str = "", snapshot_only: bool = False):
     bounds = selected_period(period, date_from, date_to)
-    if bounds is not None or order_number:
+    if bounds is not None or order_number or snapshot_only:
         data = period_orders(request, db, user, account_id, store_id,
-                             {"platform": platform, "tab": tab, "page": 1, "page_size": 20}, bounds,include_total_value=bool(order_number),order_number=order_number)
+                             {"platform": platform, "tab": tab, "page": 1, "page_size": 20}, bounds,include_total_value=bool(order_number) or snapshot_only,order_number=order_number)
         return {"count": data["total"], "tab": tab, **({"status_counts": data["status_counts"]} if "status_counts" in data else {})}
     if platform=="shopee" and tab in ACTIVE_TABS:
         counts=active_counts(shopee_active(request,db,user,account_id,store_id))

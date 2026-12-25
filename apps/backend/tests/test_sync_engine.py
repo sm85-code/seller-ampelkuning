@@ -17,7 +17,7 @@ def test_sync_api_and_worker(dashboard, monkeypatch):
     params = {'account_id':'A'}
     body = {**params, 'dataset':'orders:shopee'}
     assert a.get(path,params=params).status_code == 200
-    assert len(a.get(path,params=params).json()['datasets']) == 17
+    assert len(a.get(path,params=params).json()['datasets']) == 20
     assert b.get(path,params=params).status_code == 403
     assert st.get(path,params=params).status_code == 403
     assert a.post(path,json={**body,'dataset':'tracking:shopee'}).status_code == 422
@@ -203,9 +203,9 @@ def test_cache_and_scheduler(dashboard,monkeypatch):
     a=session("admin"); b=session("other"); st=session("staff")
     with DB(env.db) as d:
         eng.seed_schedules(d)
-        assert len(list(d.scalars(select(SyncDataset))))==34
+        assert len(list(d.scalars(select(SyncDataset))))==40
         eng.seed_schedules(d)
-        assert len(list(d.scalars(select(SyncDataset))))==34
+        assert len(list(d.scalars(select(SyncDataset))))==40
         for platform in eng.PLATFORMS:
             for key,rows in [(f"stores:{platform}",[{"shopId":"A","status":"normal","operational_status":"active"}]),
                              (f"orders:{platform}:waitProcess",[{"shopId":"A","platformOrderSn":"CACHE","opOrderPackageId":"P"}])]:
