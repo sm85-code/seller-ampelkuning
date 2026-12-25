@@ -435,6 +435,12 @@ class NativeLifecycleAction(NativeLifecycleList,NativeConfirmation):
     operation: Literal["list","delist","delete"]
     acknowledge_delete: bool = False
 
+class NativeLifecycleBatch(NativeLifecycleList,NativeConfirmation):
+    product_ids: list[Annotated[str,Field(min_length=1,max_length=100,pattern=ID_PATTERN)]] = Field(min_length=2,max_length=20)
+    operation: Literal["list","delist"]
+    acknowledge_batch: bool = False
+
+
 class NativeShopeeVoucher(NativeAccount):
     store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
 
@@ -681,6 +687,7 @@ ACTIONS = {
     "easyboss_native_delete_price_template": ("price_template_delete",NativePriceTemplateDelete),
     "easyboss_native_toggle_shopee_boost": ("boost_toggle",NativeBoostToggle),
     "easyboss_native_change_product_lifecycle": (lifecycle.ACTION,NativeLifecycleAction),
+    "easyboss_native_change_products_lifecycle_batch": (lifecycle.ACTION,NativeLifecycleBatch),
     "easyboss_native_create_shelf_slot": ("slot_create",NativeSlotCreate),
     "easyboss_native_rename_shelf_slot": ("slot_rename",NativeSlotRename),
     "easyboss_native_delete_shelf_slot": ("slot_delete",NativeSlotRemoval),
@@ -1011,7 +1018,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else "single_shopee_draft" if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else "single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store_order_numbers" if action=="order_numbers" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else "single_shopee_draft" if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else ("multiple_marketplace_products" if name=="easyboss_native_change_products_lifecycle_batch" else "single_marketplace_product") if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store_order_numbers" if action=="order_numbers" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
