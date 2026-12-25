@@ -103,13 +103,13 @@ it.each(['logout-desktop','logout-mobile'])('logs out via %s',async className=>{
  role='account_admin';location.hash='home';render(<App/>);await screen.findByRole('heading',{name:'Beranda'})
  const button=document.querySelector<HTMLButtonElement>('.'+className)!
  expect(button).toHaveTextContent('Keluar');fireEvent.click(button)
- await screen.findByRole('heading',{name:/Kelola Semua Pesanan/})
+ await screen.findByRole('heading',{name:/Semua Marketplace.*Satu Kendali/})
  expect(calls.filter(c=>c.path==='/api/auth/logout')).toHaveLength(1)
 })
 
 it('shows public pricing from the catalog and starts signup from the landing page',async()=>{
  location.hash='home';render(<App/>)
- await screen.findByRole('heading',{name:/Kelola Semua Pesanan/})
+ await screen.findByRole('heading',{name:/Semua Marketplace.*Satu Kendali/})
  await screen.findByText('Rp99.000')
  fireEvent.click(screen.getByRole('button',{name:/Tahunan.*Gratis 2 Bulan/}))
  expect(screen.getByText('Rp82.500')).toBeInTheDocument()
