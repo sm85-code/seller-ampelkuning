@@ -130,3 +130,76 @@ def test_configuration_shapes(key):
         if key=="order_auto_pack_rules":
             with pytest.raises(BrokerError):output(key,{group:[{identity:"X","shopIds":[{}]}],"total":1},args,[])
             assert output(key,{group:[{identity:"X"}],"total":1},args,[])["rows"]==[{identity:"X"}]
+
+def test_logistics_rule_followup(mcp_env,monkeypatch):
+    from seller import logistics_rule_actions as rule
+    env=mcp_env
+    _,auth=login(env.client)
+    access=auth["access_token"]
+    original=env.broker._transport
+    row={"logisticsMatchRuleId":"R","ruleName":"Synthetic","logisticsType":"self","isEnabled":"1",
+         "distributionMethod":"1","distributionLogisticsConfigIds":"C","ruleContent":{"shopIds":["S"],"consigneeName":"private condition"}}
+    state={"rows":[row],"result":"success","readback":True,"detail":None,"total_delta":0,"ignore_filter":False}
+    writes=[]
+    def handler(req):
+        if not req.url.path.startswith(rule.ROOT):
+            return original.handle_request(req)
+        op=req.url.path.rsplit("/",1)[-1]
+        if op=="searchLogisticsMatchRuleList":
+            status=req.url.params.get("isEnabled")
+            name=req.url.params.get("ruleName")
+            selected=[r for r in state["rows"] if (state["ignore_filter"] or not status or r["isEnabled"]==status) and (not name or name in r["ruleName"])]
+            return httpx.Response(200,json={"result":state["result"],"total":len(selected)+state["total_delta"],"logisticsMatchRuleList":selected})
+        if op=="getOpOrderPackageLogisticsMatchRuleInfo":
+            return httpx.Response(200,json={"result":"success","opOrderPackageAuditRuleInfo":state["detail"] if state["detail"] is not None else row})
+        fields=parse_qs(req.content.decode())
+        writes.append((op,fields))
+        if state["readback"]:
+            if op=="deleteLogisticsMatchRuleRule":state["rows"]=[]
+            else:row["isEnabled"]=fields["isEnabled"][0]
+        return httpx.Response(200,json={"result":"success"})
+    monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
+    def run(name,**args):
+        return call(env.client,access,name,{"account_id":"A",**args})
+    assert run(rule.LIST,filter_status="enabled")["structuredContent"]["total"]==1
+    assert run(rule.LIST,filter_status="disabled")["structuredContent"]["total"]==0
+    assert run(rule.LIST,name_query="no match")["structuredContent"]["total"]==0
+    state["result"]="fail";assert run(rule.LIST)["isError"];state["result"]="success"
+    state["total_delta"]=1;assert run(rule.LIST)["isError"];state["total_delta"]=0
+    state["ignore_filter"]=True;assert run(rule.LIST,filter_status="disabled")["isError"];state["ignore_filter"]=False
+    old=row["ruleName"];row["ruleName"]="";assert run(rule.LIST)["isError"];row["ruleName"]=old
+    state["detail"]={**row,"ruleName":"changed"};assert run(rule.DETAIL,record_id="R")["isError"]
+    state["detail"]={**row,"ruleContent":[]};assert run(rule.DETAIL,record_id="R")["isError"]
+    state["detail"]=None
+    def detail():
+        return run(rule.DETAIL,record_id="R")["structuredContent"]
+    assert detail()["condition_fields"]==["consigneeName","shopIds"] and "private condition" not in str(detail())
+    def args(operation,**kw):
+        return {"record_id":"R","operation":operation,"expected_snapshot_sha256":detail()["snapshot_sha256"],"acknowledge_rule_change":True,**kw}
+    assert run(rule.TOOL,**args("disable",acknowledge_rule_change=False))["isError"]
+    assert run(rule.TOOL,**args("disable",expected_snapshot_sha256="0"*64))["isError"]
+    assert run(rule.TOOL,**args("delete"))["isError"]
+    row["logisticsType"]="third";assert run(rule.TOOL,**args("disable"))["isError"];row["logisticsType"]="self"
+    def confirmed(operation):
+        a=args(operation)
+        preview=run(rule.TOOL,**a)["structuredContent"]
+        assert preview["scope"]=="single_logistics_rule" and not preview["upstream_dispatched"]
+        return {**a,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]}
+    state["readback"]=False
+    assert run(rule.TOOL,**confirmed("disable"))["isError"]
+    state["readback"]=True
+    assert run(rule.TOOL,**confirmed("disable"))["structuredContent"]["completion_verified"]
+    previous=row["ruleContent"];row["ruleContent"]={}
+    assert run(rule.TOOL,**args("enable"))["isError"];row["ruleContent"]=previous
+    row["ruleContent"]["unknown"]=[]
+    assert run(rule.TOOL,**args("enable"))["isError"];row["ruleContent"].pop("unknown")
+    assert run(rule.TOOL,**confirmed("enable"))["structuredContent"]["completion_verified"]
+    assert run(rule.TOOL,**confirmed("disable"))["structuredContent"]["completion_verified"]
+    state["readback"]=False
+    assert run(rule.TOOL,**confirmed("delete"))["isError"]
+    state["readback"]=True
+    result=run(rule.TOOL,**confirmed("delete"))["structuredContent"]
+    assert result["completion_verified"] and not result["refresh_orders"]
+    assert run(rule.LIST)["structuredContent"]["total"]==0
+    assert all(op in ("setLogisticsMatchRuleIsEnabled","deleteLogisticsMatchRuleRule") for op,_ in writes)
+
