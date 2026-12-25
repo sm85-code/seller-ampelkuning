@@ -50,8 +50,9 @@ export default function App(){
    for(const k of ['seller-order-tab','seller-order-platform','seller-order-period'])sessionStorage.removeItem(k)
    setFreshOrders(true);setPushSequence(n=>n+1);location.hash='orders';setRoute('orders');setMore(false)
   }
-  navigator.serviceWorker.addEventListener('message',receive)
-  return()=>navigator.serviceWorker.removeEventListener('message',receive)
+  const worker=navigator.serviceWorker
+  worker.addEventListener('message',receive)
+  return()=>worker.removeEventListener('message',receive)
  },[])
  function go(page:string){if(page!=='orders')setFreshOrders(false);location.hash=page;setRoute(page);setMore(false)}
  async function refresh(signal?:AbortSignal){const u=await api<User>('/auth/me','GET',undefined,signal);const a=u.accounts;setUser(u);setAccounts(a);setAid(prev=>a.some(x=>x.id===prev)?prev:a[0]?.id||'')}
