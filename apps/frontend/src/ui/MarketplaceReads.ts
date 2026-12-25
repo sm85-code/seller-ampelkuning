@@ -10,7 +10,7 @@ export async function platformReads(path:string,params:Record<string,string|numb
  }
  return results
 }
-export function combinePlatformRows(results:{platform:string;data:Row}[],field:string,page:number){
+export function combinePlatformRows(results:{platform:string;data:Row}[],field:string,page:number):Row{
  const rows=results.flatMap(({platform,data})=>(Array.isArray(data[field])?data[field] as Row[]:[]).map(r=>({...r,platform:r.platform??platform})))
  const total=results.every(x=>typeof x.data.total==='number')?results.reduce((n,x)=>n+Number(x.data.total),0):null
  const complete=results.every(x=>x.data.complete===true)
@@ -20,5 +20,17 @@ export function combinePlatformRows(results:{platform:string;data:Row}[],field:s
   scope_filtered:results.some(x=>x.data.scope_filtered===true),scoped_total:results.some(x=>x.data.scoped_total===true),
   source:results.every(x=>x.data.source==='EasyBoss snapshot')?'EasyBoss snapshot':results.every(x=>x.data.source==='snapshot')?'snapshot':'mixed',
   synced_at:stamps.length===results.length?stamps[0]:null,stale:results.some(x=>x.data.stale===true),
-  native_statuses:nativeStatuses,can_refresh:false,per_marketplace_page:true}
+  native_statuses:nativeStatuses,can_refresh:field==='products'&&results.some(x=>x.data.can_refresh===true),
+  ...(field==='products'?{catalog_refresh_platforms:results.filter(x=>x.data.can_refresh===true).map(x=>x.platform),
+   sync_status:results.some(x=>['queued','running'].includes(String(x.data.sync_status)))?'running':results.some(x=>x.data.sync_status==='failed')?'failed':'success'}:{}),
+  per_marketplace_page:true}
+}
+
+
+export async function readCatalog(params:Record<string,string|number>,platform:string,page:number,signal:AbortSignal){
+ const parts=await platformReads('/dashboard/product-catalog',params,platform,signal)
+ if(!platform)return combinePlatformRows(parts,'products',page)
+ const part=parts[0].data
+ return {...part,products:(Array.isArray(part.products)?part.products as Row[]:[]).map(p=>({...p,platform})),
+  catalog_refresh_platforms:part.can_refresh===true?[platform]:[]} as Row
 }
