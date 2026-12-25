@@ -75,8 +75,10 @@ function translatedEvent(value:unknown){const text=cleanEvent(value);return text
 function comparable(value:string){return value.toLocaleLowerCase('id-ID').replace(/[\s.!?;:]+/g,' ').trim()}
 export function timelineEvent(event:Record<string,unknown>){
  const heading=translatedEvent(event.title),description=translatedEvent(event.description),status=translatedEvent(event.platformLogisticsStatus)
- const title=heading||status||description||'Pembaruan Pengiriman'
- const detail=description&&comparable(description)!==comparable(title)?description:''
- const sourceStatus=status&&![title,detail].some(value=>comparable(value)===comparable(status))?status:''
- return {title,description:detail,sourceStatus}
+ // Carrier status codes may be reused at every transit or sorting stop.
+ // A descriptive event is the authoritative display text, not its generic code.
+ if(description)return {title:'',description,sourceStatus:''}
+ const title=heading||status||'Pembaruan Pengiriman'
+ const sourceStatus=status&&comparable(title)!==comparable(status)?status:''
+ return {title,description:'',sourceStatus}
 }
