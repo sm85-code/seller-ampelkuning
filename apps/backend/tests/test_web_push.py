@@ -1,6 +1,6 @@
 import base64
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 import requests
@@ -85,8 +85,11 @@ def test_push_sync_and_retry(dashboard,monkeypatch):
     configure_push(monkeypatch)
     for user in ("admin","other","staff","super"):
         assert session(user).put("/api/notifications/device",json=subscription(user)).status_code==200
-    def order(n,store="A"):
-        return {"opOrderPackageId":"P"+n,"platformOrderSn":"O"+n,"shopId":store,"shopName":"Store "+store}
+    def order(n,store="A",**kw):
+        return {"opOrderPackageId":"P"+n,"platformOrderSn":"O"+n,"shopId":store,"shopName":"Store "+store,
+                "platform":"shopee","platformOrderStatus":"READY_TO_SHIP","platformPackageStatus":"LOGISTICS_NOT_START",
+                "appPackageOperateStatus":"wait_audit","order_status":"to_process","order_phase":"to_process",
+                "gmtOrderStart":now().astimezone(push.NATIVE_TZ).strftime("%Y-%m-%d %H:%M:%S"),**kw}
     records=[order("1")]
     def read(*args):
         return {"orders":records,"total":len(records),"complete":True}
@@ -98,8 +101,28 @@ def test_push_sync_and_retry(dashboard,monkeypatch):
         assert push.deliver_one(d,env.box) is False
         refresh(d,"orders:shopee")
         assert not d.scalars(select(PushDelivery)).all()
-        records[:]=[order("1"),order("2"),order("3","X")]
+        refresh(d,"orders:shopee:waitProcess")
+        assert not d.scalars(select(PushDelivery)).all()
+        stale=order("6",gmtOrderStart=(now()-timedelta(hours=25)).astimezone(push.NATIVE_TZ).strftime("%Y-%m-%d %H:%M:%S"))
+        rejected=[stale,order("7",gmtOrderStart=None),order("8",gmtOrderStart="invalid"),
+                  order("9",platformOrderStatus="SHIPPED",order_status="shipping"),
+                  order("10",platformOrderStatus="COMPLETED",order_status="completed"),
+                  order("11",platformOrderStatus="CANCELLED",order_status="cancelled"),
+                  order("12",returnOrder="1",order_status="return"),
+                  order("13",platformOrderStatus="PROCESSED",platformPackageStatus="LOGISTICS_REQUEST_CREATED",logisticsNo="TEST"),
+                  order("14",gmtOrderStart=(now()+timedelta(hours=1)).astimezone(push.NATIVE_TZ).strftime("%Y-%m-%d %H:%M:%S")),
+                  order("15",isOnHoldOrder="1"),order("16",platformOrderStatus="UNPAID"),
+                  order("17",platformPackageStatus="LOGISTICS_PICKUP_DONE"),
+                  order("18",isShipped="1"),order("19",appPackageOperateStatus="wait_ship")]
+        records[:]=[order("1"),order("2"),order("3","X"),*rejected]
         refresh(d,"orders:shopee")
+        assert not d.scalars(select(PushDelivery)).all()
+        assert len(d.scalars(select(PushSeenOrder)).all())==1+len(rejected)
+        # Even if All discovers a fresh pending order first, waitProcess can notify it.
+        # Stale rows first appearing in waitProcess must also be silently recorded.
+        rejected.append(order("20",gmtOrderStart=""))
+        records.append(rejected[-1])
+        refresh(d,"orders:shopee:waitProcess")
         deliveries=d.scalars(select(PushDelivery)).all()
         actual={(d.get(PushDevice,x.device_id).user_id,x.store_id) for x in deliveries}
         assert actual=={("admin","A"),("admin","X"),("super","A"),("super","X"),("staff","A")}
@@ -113,15 +136,25 @@ def test_push_sync_and_retry(dashboard,monkeypatch):
         records[:]=[order("1"),order("2")]
         refresh(d,"orders:shopee")
         assert len(d.scalars(select(PushDelivery)).all())==5
-        assert len(d.scalars(select(PushSeenOrder)).all())==3
+        assert len(d.scalars(select(PushSeenOrder)).all())==3+len(rejected)
+        assert set(d.scalars(select(PushSeenOrder.order_hash)))==set(push.order_keys([order("1"),order("2"),order("3","X"),*rejected]))
         d.delete(d.get(StaffScope,("staff","A")));d.commit()
         sent=[]
         monkeypatch.setattr(push,"send",lambda b,dev,payload,cfg:sent.append((dev.user_id,payload)) or 201)
         while push.deliver_one(d,env.box):pass
         assert len(sent)==4 and all(u in ("admin","super") for u,p in sent)
-        assert all("tag" in p for u,p in sent)
+        assert all(set(p)=={"title","body","tag"} for u,p in sent)
+        # Legacy outbox records and expired policy-v2 records must never reach FCM.
+        device=d.scalar(select(PushDevice).where(PushDevice.user_id=="admin"))
+        for payload in ({"title":"Pesanan Baru","body":"legacy"},
+                        {"title":"Pesanan Baru","body":"bad expiry","_policy":push.PUSH_POLICY_VERSION},
+                        {"title":"Pesanan Baru","body":"expired","_policy":push.PUSH_POLICY_VERSION,"_expires_at":now().timestamp()-1}):
+            d.add(PushDelivery(device_id=device.id,account_id="A",store_id="A",payload=payload))
+        d.commit()
+        while push.deliver_one(d,env.box):pass
+        assert len(sent)==4
         records.append(order("4"))
-        refresh(d,"orders:shopee")
+        refresh(d,"orders:shopee:waitProcess")
         monkeypatch.setattr(push,"send",lambda *args:429)
         assert push.deliver_one(d,env.box)
         item=d.scalar(select(PushDelivery).where(PushDelivery.attempts==1))
@@ -131,11 +164,31 @@ def test_push_sync_and_retry(dashboard,monkeypatch):
         item.due_at=now()-timedelta(seconds=1);item.created_at=now()-timedelta(hours=2);d.commit()
         assert push.deliver_one(d,env.box)
         assert not d.scalars(select(PushDelivery)).all()
-        records.append(order("5"));refresh(d,"orders:shopee")
+        records.append(order("5"));refresh(d,"orders:shopee:waitProcess")
         monkeypatch.setattr(push,"send",lambda *args:410)
         while push.deliver_one(d,env.box):pass
         assert len(d.scalars(select(PushDevice)).all())==2
         assert push.order_keys([{},{"shopId":"","platformOrderSn":"O"},{"shopId":"S","platformOrderSn":""}])=={}
+
+def test_new_order_age_and_marketplace_status():
+    stamp=datetime(2026,12,25,10,0,tzinfo=timezone.utc)
+    for platform,raw in push.READY.items():
+        row={"platform":platform,"platformOrderStatus":raw,"appPackageOperateStatus":"wait_audit",
+             "order_status":"to_process","order_phase":"to_process","shopId":"S","platformOrderSn":"O",
+             "gmtOrderStart":"2026-12-24 18:00:00","isShipped":"0","cancelOrder":"0","returnOrder":False}
+        assert push.new_order_time(row,platform,stamp)==stamp-timedelta(hours=24)
+        for date in ("2026-12-24 17:59:59","2026-12-25 18:00:01",None,""):
+            assert push.new_order_time({**row,"gmtOrderStart":date},platform,stamp) is None
+        assert push.new_order_time({**row,"gmtOrderStart":"2026-12-25 18:00:00"},platform,stamp)==stamp
+        assert push.new_order_time({**row,"order_phase":"hold"},platform,stamp) is None
+        assert push.new_order_time({**row,"returnOrder":True},platform,stamp) is None
+        assert push.new_order_time({**row,"platformPackageStatus":"shipped"},platform,stamp) is None
+        assert push.new_order_time({**row,"gmtDelivery":"2026-12-25 15:00:00"},platform,stamp) is None
+        assert push.new_order_time({**row,"platform":"other"},platform,stamp) is None
+        assert push.recent_pending_orders([row,{**row,"platformOrderStatus":"COMPLETED"}],platform,stamp)=={}
+        assert push.recent_pending_orders([{},row,{**row,"gmtOrderStart":"2026-12-25 18:00:00"}],platform,stamp)=={push.order_key(row):stamp-timedelta(hours=24)}
+    assert push.order_key({"shopId":"x"*101,"platformOrderSn":"O"}) is None
+
 
 def test_push_invalid_config_and_transport(monkeypatch):
     configure_push(monkeypatch)
