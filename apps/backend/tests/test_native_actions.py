@@ -35,17 +35,20 @@ def native_env(mcp_env,monkeypatch):
         return state["result"]
     monkeypatch.setattr(native,"xhr",xhr)
     monkeypatch.setattr(native,"request_json",request)
+    monkeypatch.setattr(native.lifecycle,"shop",lambda *a:{"site":"ID","platformShopId":"PLATFORM-S"})
     monkeypatch.setattr(native,"require_tiktok_active",lambda b,c,p,s:None)
     _,auth=login(env.client)
     return env,state,seen,auth["access_token"]
 
 
 def writes(seen):
-    return [(p,d) for p,d in seen if p in (native.ORDER_SYNC,native.PRODUCT_SYNC,native.TRACKING_REQUERY,native.TRACKING_REACTIVATE)]
+    return [(p,d) for p,d in seen if p in (native.ORDER_SYNC,native.ORDER_NUMBER_SYNC,native.PRODUCT_SYNC,native.TRACKING_REQUERY,native.TRACKING_REACTIVATE)]
 
 
 @pytest.mark.parametrize("name,args,path",[
     ("easyboss_native_sync_orders",{"days":7},native.ORDER_SYNC),
+    ("easyboss_native_sync_orders",{"days":0,"start_modified":"2026-01-01 00:00:00","end_modified":"2026-01-02 00:00:00"},native.ORDER_SYNC),
+    ("easyboss_native_sync_order_numbers",{"platform":"shopee","store_id":"S","order_numbers":["ORDER","ORDER2"]},native.ORDER_NUMBER_SYNC),
     ("easyboss_native_sync_products",{"platform":"shopee","store_id":"S"},native.PRODUCT_SYNC),
     ("easyboss_native_retry_tracking",{"order_number":"ORDER","store_id":"S","trace_id":"T"},native.TRACKING_REQUERY),
     ("easyboss_native_reactivate_tracking",{"order_number":"ORDER","store_id":"S","trace_id":"T"},native.TRACKING_REACTIVATE)])
@@ -67,10 +70,14 @@ def test_native_dispatch_confirm_and_no_replay(native_env,name,args,path):
     assert len(writes(seen))==1 and writes(seen)[0][0]==path
     data=writes(seen)[0][1]
     if path==native.ORDER_SYNC:
-        assert data["rsyncDays"]=="7"
+        assert data["rsyncDays"]==str(args["days"])
+        if args["days"]==0:assert data["gmtStartModified"]==args["start_modified"] and data["gmtEndModified"]==args["end_modified"]
         assert set(data)=={"rsyncDays","gmtStartModified","gmtEndModified"}
         assert all(re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}",data[k]) for k in ("gmtStartModified","gmtEndModified"))
         assert preview["scope"]=="entire_account"
+    elif path==native.ORDER_NUMBER_SYNC:
+        assert data=={"platform":"shopee","shopId":"S","platformShopId":"PLATFORM-S","isSip":"0","platformOrderSnList":"ORDER,ORDER2"}
+        assert preview["scope"]=="single_store_order_numbers"
     elif path==native.PRODUCT_SYNC:
         assert data=={"shopIds":["S"]}
     else:
@@ -91,6 +98,13 @@ def test_native_guards_and_read_status(native_env,monkeypatch):
     tracking="easyboss_native_retry_tracking"
     oa={"account_id":"A"};pa={**oa,"platform":"shopee","store_id":"S"};ta={**oa,"store_id":"S","order_number":"ORDER","trace_id":"T"}
     for args in ({**oa,"account_id":"missing"},{**oa,"days":2}):assert call(env.client,token,orders,args)["isError"]
+    nums="easyboss_native_sync_order_numbers"
+    assert call(env.client,token,nums,{**pa,"order_numbers":["ORDER","ORDER"]})["isError"]
+    with monkeypatch.context() as m:
+        m.setattr(native.lifecycle,"shop",lambda *a:{"site":"MY","platformShopId":"PLATFORM-S"})
+        assert call(env.client,token,nums,{**pa,"order_numbers":["ORDER"]})["isError"]
+    for dates in ({"days":0},{"days":0,"start_modified":"2026-02-30 00:00:00","end_modified":"2026-03-01 00:00:00"},{"days":0,"start_modified":"2026-01-01 00:00:00","end_modified":"2026-03-01 00:00:00"},{"days":7,"start_modified":"2026-01-01 00:00:00"}):
+        assert call(env.client,token,orders,{**oa,**dates})["isError"]
     assert call(env.client,token,products,{**pa,"store_id":"other"})["isError"]
     state["store_status"]="disabled"
     assert call(env.client,token,products,pa)["isError"]

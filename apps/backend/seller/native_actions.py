@@ -34,6 +34,7 @@ import json
 
 ORDER_SYNC = "/api/order/purchase/rsyncOpOrderByRange"
 ORDER_STATUS = "/api/order/purchase/getRsyncOpOrderResult"
+ORDER_NUMBER_SYNC = "/api/order/purchase/rsyncOpOrderByPlatformOrderSn"
 PRODUCT_SYNC = "/api/item/item/rsyncFullItem"
 PRODUCT_STATUS = "/api/item/item/getShopFullItemRsycingInfoMap"
 TRACKING_REQUERY = "/api/order/logistics_trace/rsyncLogisticsTrace"
@@ -79,13 +80,18 @@ class NativeShopeeShopBoost(NativeConfirmation):
     acknowledge_boost_change: bool = False
 
 class NativeOrderSync(NativeConfirmation):
-    days: Literal[1,3,7,15,30] = 7
+    days: Literal[0,1,3,7,15,30] = 7
+    start_modified: str | None = Field(None,pattern=r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+    end_modified: str | None = Field(None,pattern=r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
 
 
 class NativeStore(NativeAccount):
     platform: Platform
     store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
 
+
+class NativeOrderNumberSync(NativeStore,NativeConfirmation):
+    order_numbers: list[Annotated[str,Field(min_length=1,max_length=100,pattern=ID_PATTERN)]] = Field(min_length=1,max_length=20)
 
 class NativeSkuMatchList(NativeStore):
     page: int = Field(1,ge=1,le=1000)
@@ -705,6 +711,7 @@ ACTIONS = {
     "easyboss_native_delete_collect_item": ("collect_delete",NativeCollectDelete),
     "easyboss_native_claim_collect_item": ("collect_claim",NativeCollectClaim),
     "easyboss_native_sync_orders": ("orders",NativeOrderSync),
+    "easyboss_native_sync_order_numbers": ("order_numbers",NativeOrderNumberSync),
     "easyboss_native_sync_products": ("products",NativeProductSync),
     "easyboss_native_retry_tracking": ("tracking",NativeTrackingRetry),
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
@@ -857,10 +864,30 @@ def status(broker,cookies,name,args):
 
 
 def plan(broker,cookies,action,args):
-    if action=="orders":
+    if action in ("orders","order_numbers"):
         current=status(broker,cookies,"easyboss_native_order_sync_status",args)
         if 0<current["progress_percent"]<100:
             raise Denied("Sinkronisasi pesanan native sedang berlangsung")
+        if action=="order_numbers":
+            if len(set(args.order_numbers))!=len(args.order_numbers):
+                raise Denied("Nomor pesanan harus unik")
+            shop=lifecycle.shop(broker,cookies,args)
+            shop_id=shop.get("platformShopId")
+            if shop.get("site")!="ID" or not isinstance(shop_id,(str,int)) or not str(shop_id).strip() or len(str(shop_id))>100:
+                raise Denied("Identitas toko platform ID belum terverifikasi")
+            return ORDER_NUMBER_SYNC,{"platform":args.platform,"shopId":args.store_id,"platformShopId":str(shop_id),
+                "isSip":"0","platformOrderSnList":",".join(args.order_numbers)}
+        if args.days==0:
+            try:
+                start=datetime.strptime(args.start_modified or "","%Y-%m-%d %H:%M:%S")
+                end=datetime.strptime(args.end_modified or "","%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                raise Denied("Rentang waktu modifikasi wajib valid") from None
+            if not (timedelta(0)<end-start<=timedelta(days=30)) or end>datetime.now(ZoneInfo("Asia/Jakarta")).replace(tzinfo=None):
+                raise Denied("Rentang modifikasi maksimal 30 hari dan tidak boleh di masa depan")
+            return ORDER_SYNC,{"rsyncDays":"0","gmtStartModified":args.start_modified,"gmtEndModified":args.end_modified}
+        if args.start_modified is not None or args.end_modified is not None:
+            raise Denied("Rentang kustom hanya dengan days=0")
         return ORDER_SYNC,{"rsyncDays":str(args.days)}
     if action=="products":
         current=status(broker,cookies,"easyboss_native_product_sync_status",args)
@@ -962,12 +989,12 @@ def execute_native(db,broker,user,name,args):
             # Fixed-day native UI also includes a start/end timestamp. It sends
             # the previous day and current time even when selecting 7 days.
             date_fields={}
-            if action=="orders":
+            if action=="orders" and args.days!=0:
                 end=datetime.now(ZoneInfo("Asia/Jakarta"))
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else "single_shopee_draft" if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else "single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else "single_shopee_draft" if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else "single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store_order_numbers" if action=="order_numbers" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
