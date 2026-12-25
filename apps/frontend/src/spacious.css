@@ -286,3 +286,12 @@
  .home-connection-strip button{padding:6px 7px}
  .content[data-page="home"] .home-marketplace dl{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* Keep the seven sales metrics visible with room for full Rupiah amounts. */
+.content[data-page="reports"] .metrics .metric{min-width:0}
+.content[data-page="reports"] .metrics .metric strong{white-space:normal;overflow-wrap:anywhere;word-break:normal;font-variant-numeric:tabular-nums}
+.content[data-page="reports"] .report-source-note{font-size:.75rem;line-height:1.5;margin:8px 0 0}
+@media(max-width:849px){
+ .content[data-page="reports"] .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .content[data-page="reports"] .metrics .metric strong{font-size:clamp(1rem,3.8vw,1.25rem)}
+}

@@ -18,6 +18,7 @@ from seller.operational_orders import ACTIVE_TABS, active_counts, active_page, s
 from seller.order_period import Period, period_range
 from seller.order_totals import snapshot_orders, snapshot_data
 from seller.home_overview import read_home, permissions as home_permissions
+from seller.sales_report import report_summary
 from seller.store_display import display_names, store_key
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
@@ -316,10 +317,27 @@ def collect_box(request: Request, account_id: str, user: User = Depends(current)
 
 @router.get("/dashboard/reports")
 def reports(request: Request, account_id: str, date_from: date, date_to: date,
-            platform: Platform = "shopee", basis: str = "start",
+            platform: str = "shopee", basis: str = "start",
             user: User = Depends(current), db: DB = Depends(db_dep)):
-    return read(db, request, user, account_id, "reports", "reports",
-                {"platform": platform, "date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "basis": basis})
+    scope_for(db,user,account_id,"reports")
+    outcome="failed"
+    try:
+        args={"platform":platform,"date_from":date_from.isoformat(),"date_to":date_to.isoformat(),"basis":basis}
+        native=run_account(db,request.app.state.broker,account_id,"_dashboard_sales_report",args)
+        db.refresh(user)
+        db.flush()
+        db.expire_all()
+        scope_for(db,user,account_id,"reports")
+        result=report_summary(db,account_id,native,(date_from,date_to),basis)
+        outcome="ok"
+        return result
+    except Denied:
+        fail(403,"Akun atau parameter tidak diizinkan.")
+    except BrokerError:
+        fail(503,"Sesi atau data EasyBoss tidak tersedia. Tidak ada perubahan data.")
+    finally:
+        audit(db,user.id,"dashboard_reports",outcome,account=account_id)
+        db.commit()
 
 class UserPatch(Input):
     active: bool

@@ -163,6 +163,8 @@ def mcp_env(db,monkeypatch):
                 items=items+items
             return httpx.Response(200,json={"result":True,"itemList":items,"total":len(items)})
         if path==CATALOG["reports"].path:
+            if mode.get("report_finance") is not None:
+                return httpx.Response(200,json={"result":True,**mode["report_finance"][parse_qs(req.content.decode())["platform"][0]]})
             return httpx.Response(200,json={"result":True,"orderCount":3,"exchangedOrderAmount":100,"token":"hidden"})
         if path==CATALOG["collect_box_sources"].path:
             return httpx.Response(200,json={"result":True,"collectedSourceList":["shopee",{"sourceName":"TikTok","password":"hidden","cookie":"synthetic-A"}]})
