@@ -245,7 +245,7 @@ TOOLS = {
     "easyboss_list_tracking": (AccountTracking, "Daftar pelacakan logistik EasyBoss normal atau terhenti; pagination."),
     "easyboss_get_tracking": (AccountTrackingDetail, "Riwayat Lihat Jalur untuk nomor pesanan dan toko persis dalam akun."),
     PRODUCT_DETAIL: (ProductTarget, "Detail produk dan semua SKU. product_id=itemId, store_id=shopId; judul opsional untuk pencarian langsung."),
-    PRODUCT_ATTRIBUTE: (AttributeChange, "Edit deskripsi, berat kg, dimensi cm, SKU induk, kode SKU varian, foto galeri, kategori/atribut, merek, layanan logistik, COD atau preorder sesuai kontrak marketplace. Dry run lalu konfirmasi dengan intent identik. Lazada berat/dimensi berlaku seluruh varian dengan all_variants=true."),
+    PRODUCT_ATTRIBUTE: (AttributeChange, "Edit deskripsi, berat kg, dimensi cm, SKU induk, kode SKU varian, foto galeri, struktur varian kustom Shopee (nama/urutan tanpa tambah/hapus SKU), kategori/atribut, merek, layanan logistik, COD atau preorder sesuai kontrak marketplace. Dry run lalu konfirmasi dengan intent identik. Lazada berat/dimensi berlaku seluruh varian dengan all_variants=true."),
     PRODUCT_TITLE: (TitleChange, "Edit nama produk Shopee/TikTok/Lazada. Dry run wajib; simpan dengan token dan konfirmasi identik. Hasil ditentukan dari pembacaan ulang detail dan batch."),
     PRODUCT_WRITE: (PriceStock, "Ubah harga/stok satu SKU. Dry run default; eksekusi nyata memerlukan confirm=true dan intent_token dengan parameter identik. Hasil tidak pasti direkonsiliasi tanpa retry."),
     "easyboss_order_get_shipping_options": (OrderTarget, "Pratinjau kurir dan metode yang terverifikasi untuk satu pesanan. order_id = platformOrderSn (bukan opOrderPackageId), store_id = shopId, keduanya string dari easyboss_list_orders."),
