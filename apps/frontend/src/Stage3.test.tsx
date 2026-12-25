@@ -5,7 +5,7 @@ import {api,type Account} from './api'
 import {Beranda} from './pages/Beranda'
 import {Riwayat} from './pages/Riwayat'
 import {ConfirmDialog,Toast} from './ui/Feedback'
-import {Management} from './Pages'
+import {Management,Dashboard} from './Pages'
 import {Records} from './ui/Records'
 const account:Account={id:'A',account_label:'Akun A',state:'active',session_status:'verified',read_enabled:true,write_enabled:false,store_ids:null,permissions:{home:['read'],orders:['read']}}
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}})
@@ -57,6 +57,23 @@ describe('Tahap 3',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Lihat Laporan'}))
   expect(go).toHaveBeenLastCalledWith('reports')
   for(const k of ['seller-order-tab','seller-order-platform','seller-order-period','seller-report-platform'])sessionStorage.removeItem(k)
+ })
+ it('keeps all seven sales cards for an empty marketplace and hides profit',async()=>{
+  const fetcher=vi.fn(async(input:string)=>{
+   const u=new URL(input,'https://seller.example.invalid'),empty=u.searchParams.get('platform')==='lazada'
+   return json({orderCount:empty?0:39,exchangedOrderAmount:empty?'0':'8546297',exchangedEscrowAmount:empty?'0':'6186550',exchangedOrderAlreadySettledAmountTotal:empty?'0':'31846',exchangedOrderUnSettledAmountTotal:empty?'0':'6154704',exchangedCostAmount:'0',exchangedRefundAmount:'0',exchangedOrderProfit:999999,source:'snapshot_and_easyboss',synced_at:'2026-12-25T04:30:00Z'})
+  })
+  vi.stubGlobal('fetch',fetcher)
+  render(<Dashboard account={{...account,permissions:{reports:['read']}}} menu="reports"/>)
+  await screen.findByText('Rp8.546.297')
+  expect(screen.queryByText('Profit Menurut EasyBoss')).not.toBeInTheDocument()
+  expect(screen.getByText('Estimasi Dana Cair')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button',{name:'Semua'}))
+  await waitFor(()=>expect(fetcher).toHaveBeenLastCalledWith(expect.stringContaining('platform='),expect.anything()))
+  fireEvent.click(screen.getByRole('button',{name:'Lazada'}))
+  await waitFor(()=>expect(screen.getAllByText('Rp0')).toHaveLength(6))
+  expect(screen.getByText('Jumlah Pesanan').parentElement?.querySelector('strong')).toHaveTextContent('0')
+  for(const label of ['Nilai Pesanan','Estimasi Dana Cair','Sudah Cair','Belum Cair','Biaya','Pengembalian'])expect(screen.getByText(label).parentElement?.querySelector('strong')).toHaveTextContent('Rp0')
  })
  it('filters activity, toggles reads and switches changes tab',async()=>{
   const fetcher=vi.fn(async()=>json({items:[],total:0,page:1,page_size:25,actors:[{id:'u',name:'Staf Uji'}],accounts:[{id:'A',label:'Akun A'}]}))

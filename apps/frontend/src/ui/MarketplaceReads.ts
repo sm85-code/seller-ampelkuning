@@ -22,16 +22,3 @@ export function combinePlatformRows(results:{platform:string;data:Row}[],field:s
   synced_at:stamps.length===results.length?stamps[0]:null,stale:results.some(x=>x.data.stale===true),
   native_statuses:nativeStatuses,can_refresh:false,per_marketplace_page:true}
 }
-const reportAmounts=['exchangedOrderAmount','exchangedOrderProfit','exchangedOrderAlreadySettledAmountTotal',
- 'exchangedOrderUnSettledAmountTotal','exchangedCostAmount','exchangedRefundAmount','exchangedEscrowAmount']
-const isReportNumber=(v:unknown)=> (typeof v==='number'||typeof v==='string'&&/^-?\d+(\.\d+)?$/.test(v))&&Number.isFinite(Number(v))
-export function combineReports(results:{platform:string;data:Row}[]){
- const fields=[...new Set(['orderCount',...reportAmounts,...results.flatMap(x=>Object.keys(x.data))])]
- return Object.fromEntries(fields.map(k=>{
-  // An explicit zero order count is evidence of an empty marketplace.
-  // Missing amounts on a nonempty/unknown marketplace must stay unknown.
-  const values=results.map(({data})=>data[k]==null&&reportAmounts.includes(k)&&isReportNumber(data.orderCount)&&Number(data.orderCount)===0?0:data[k])
-  const known=results.length>0&&values.every(isReportNumber)
-  return [k,known?values.reduce<number>((n,v)=>n+Number(v),0):null]
- }))
-}

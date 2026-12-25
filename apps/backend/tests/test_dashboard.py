@@ -51,7 +51,8 @@ def test_dashboard_reads(dashboard):
     assert get(a,"products/A").json()["product"]["itemId"]=="A"
     assert get(a,"products/B").status_code==404
     assert get(a,"collect-box").json()["quota"]["maxLimit"]==10
-    assert get(a,"reports",date_from="2026-12-01",date_to="2026-12-12").json()["orderCount"]==3
+    report=get(a,"reports",date_from="2026-12-01",date_to="2026-12-12").json()
+    assert report["orderCount"] is None and report["refresh_pending"]
     assert get(b,"orders","B").json()["orders"][0]["shopId"]=="B"
     assert get(s,"orders","B").json()["orders"][0]["shopId"]=="B"
     before=len(env.seen)
@@ -220,3 +221,56 @@ def test_home_snapshot_summary(dashboard,monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(dash,"scope_for",changed)
         assert get(c,"overview",**flags).status_code==403
+
+
+def test_sales_report_excludes_cancelled_and_keeps_financial_source(dashboard):
+    from seller.models import SyncDataset
+    from seller.sales_report import period_rows, sales_values
+    from datetime import date
+    env,session=dashboard
+    c=session("admin")
+    dates={"date_from":"2026-12-19","date_to":"2026-12-25"}
+    env.mode["report_finance"]={
+        "shopee":{"orderCount":4,"exchangedOrderAmount":99999,"exchangedOrderProfit":4000,
+                  "exchangedEscrowAmount":6000,"exchangedOrderAlreadySettledAmountTotal":1000,
+                  "exchangedOrderUnSettledAmountTotal":5000,"exchangedCostAmount":20,"exchangedRefundAmount":10},
+        "tiktok":{"orderCount":1,"exchangedOrderAmount":99999,"exchangedEscrowAmount":500,
+                  "exchangedOrderAlreadySettledAmountTotal":0,"exchangedOrderUnSettledAmountTotal":500,
+                  "exchangedRefundAmount":0},
+        "lazada":{"orderCount":0}}
+    with DB(env.db) as d:
+        def row(platform,pkg,sn,status,value,start="2026-12-19 01:00:00",settled=None):
+            return {"platform":platform,"shopId":"A","opOrderPackageId":pkg,"platformOrderSn":sn,
+                    "order_status":status,"currency":"IDR","orderAmount":value,"gmtOrderStart":start,"gmtSettlement":settled}
+        for platform,rows in {
+            "shopee":[row("shopee","1","ONE","completed","1000",settled="2026-12-25 23:59:59"),
+                      row("shopee","2","ONE","completed","1000.00",settled="2026-12-25 23:59:59"),
+                      row("shopee","3","TWO","cancelled","9000",settled="2026-12-20 01:00:00"),
+                      row("shopee","4","THREE","to_ship","2500"),
+                      row("shopee","5","OLD","completed","700",start="2026-12-19 00:59:59",settled="2026-12-19 01:00:00"),
+                      row("shopee","6","NEXT","completed","800",start="2026-12-26 01:00:00",settled="2026-12-26 01:00:00")],
+            "tiktok":[row("tiktok","1","ONE","shipping","500")],
+            "lazada":[]}.items():
+            d.add(SyncDataset(account_id="A",dataset="orders:"+platform,status="success",snapshot=rows,
+                              row_count=len(rows),synced_at=now(),interval_minutes=30))
+        d.commit()
+    r=get(c,"reports",platform="shopee",**dates).json()
+    assert r["orderCount"]==2 and r["cancelledCount"]==1 and r["exchangedOrderAmount"]=="3500"
+    assert r["exchangedEscrowAmount"]=="6000" and r["exchangedOrderUnSettledAmountTotal"]=="5000"
+    assert "exchangedOrderProfit" not in r
+    r=get(c,"reports",platform="",**dates).json()
+    assert r["orderCount"]==3 and r["cancelledCount"]==1 and r["exchangedOrderAmount"]=="4000"
+    assert r["exchangedEscrowAmount"]=="6500" and r["exchangedCostAmount"] is None
+    r=get(c,"reports",platform="lazada",**dates).json()
+    assert r["orderCount"]==0 and all(r[k]=="0" for k in ("exchangedOrderAmount","exchangedEscrowAmount","exchangedOrderAlreadySettledAmountTotal","exchangedOrderUnSettledAmountTotal","exchangedCostAmount","exchangedRefundAmount"))
+    r=get(c,"reports",platform="shopee",basis="settlement",**dates).json()
+    assert r["orderCount"]==2 and r["cancelledCount"]==1 and r["exchangedOrderAmount"]=="1700"
+    assert get(c,"reports",platform="bogus",**dates).status_code==403
+    assert get(session("staff"),"reports",platform="",**dates).status_code==403
+    assert get(session("other"),"reports",platform="",**dates).status_code==403
+    assert sales_values([row("shopee","1","ONE","unknown","1000")])["orderCount"] is None
+    assert sales_values([row("shopee","1","ONE","completed","1000"),row("shopee","2","ONE","completed","9000")])["exchangedOrderAmount"] is None
+    assert sales_values([row("shopee","1","ONE","completed",None)])["exchangedOrderAmount"] is None
+    assert period_rows([row("shopee","1","ONE","completed","1000",settled="bad")],"shopee",(date(2026,12,19),date(2026,12,25)),"settlement") is None
+    env.mode["error"]="redirect"
+    assert get(c,"reports",platform="",**dates).status_code==503
