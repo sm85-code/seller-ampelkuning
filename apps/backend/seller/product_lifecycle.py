@@ -106,10 +106,20 @@ def copy_plan(broker,cookies,args):
     destination=shop(broker,cookies,SimpleNamespace(platform=args.target_platform,store_id=args.target_store_id))
     if source.get("site")!="ID" or destination.get("site")!="ID":
         raise Denied("Hanya toko Indonesia domestik aktif")
-    row=one(listing(broker,cookies,args)["products"],"itemId",args.product_id)
-    if not row["eligible"] or (args.platform=="shopee" and row.get("isCnsc") is not False):
-        raise Denied("Produk global atau terikat promosi tidak memenuhi syarat")
-    fields={"targetShopIds":[args.target_store_id],"shopIdAndPlatformItemIdsMap":{args.store_id:[row["platformItemId"]]},
+    batch=getattr(args,"product_ids",None)
+    if batch is not None:
+        if not args.acknowledge_batch or len(set(batch))!=len(batch):
+            raise Denied("Persetujuan salin massal dan ID produk unik wajib")
+        ids=batch
+    else:
+        ids=[args.product_id]
+    products=listing(broker,cookies,args)["products"]
+    selected=[one(products,"itemId",pid) for pid in ids]
+    if len({row["platformItemId"] for row in selected})!=len(selected) or any(
+        not row["eligible"] or (args.platform=="shopee" and row.get("isCnsc") is not False) for row in selected):
+        raise Denied("Produk ambigu, global atau terikat promosi tidak memenuhi syarat")
+    fields={"targetShopIds":[args.target_store_id],"shopIdAndPlatformItemIdsMap":{args.store_id:[row["platformItemId"] for row in selected]},
             "platformAndRuleMap":{args.target_platform:{"isUseClaimSetting":"0","skipClaimed":"1","skipZeroStock":"0","skipZeroSales":"0"}}}
-    return ROOT+args.platform+"/item/item_move/claimedToShop",fields,{"source":row,"source_platform":args.platform,
+    source_target={"sources":selected,"count":len(selected),"snapshot_sha256":fingerprint(selected)} if batch is not None else {"source":selected[0]}
+    return ROOT+args.platform+"/item/item_move/claimedToShop",fields,{**source_target,"source_platform":args.platform,
         "target_platform":args.target_platform,"target_store_id":args.target_store_id,"draft_only":True,"skip_duplicates":True,"use_claim_setting":False}

@@ -94,7 +94,7 @@ def test_cross_platform_draft_copy(mcp_env,monkeypatch):
     original=env.broker._transport
     store={"status":"normal","authStatus":"valid","platformStatus":"normal","isCb":"0","isCnsc":"0","isSip":"0","site":"ID"}
     item={"itemId":"I","platformItemId":"123","shopId":"S","title":"Product","status":"onsale","isCnsc":False}
-    state={"site":"ID","tasks":[]}
+    state={"site":"ID","tasks":[],"items":[item]}
     writes=[]
     def handler(req):
         path=req.url.path
@@ -102,7 +102,7 @@ def test_cross_platform_draft_copy(mcp_env,monkeypatch):
             platform=parse_qs(req.content.decode())["platform"][0]
             return httpx.Response(200,json={"result":"success","total":1,"shopList":[{**store,"platform":platform,"shopId":"S" if platform=="shopee" else "T","site":state["site"]}]})
         if path==BRAND_PATH:return httpx.Response(200,json={"result":"success","brandList":[]})
-        if path.endswith("/searchItemList"):return httpx.Response(200,json={"result":"success","total":1,"itemList":[item]})
+        if path.endswith("/searchItemList"):return httpx.Response(200,json={"result":"success","total":len(state["items"]),"itemList":state["items"]})
         if path.endswith("/getItemMoveTaskProgressInfo"):return httpx.Response(200,json={"result":"success","itemMoveTaskProgressInfoList":state["tasks"]})
         if path.endswith("/claimedToShop"):
             writes.append(parse_qs(req.content.decode()))
@@ -129,3 +129,25 @@ def test_cross_platform_draft_copy(mcp_env,monkeypatch):
     assert writes[0]["targetShopIds[0]"]==["T"] and writes[0]["shopIdAndPlatformItemIdsMap[S][0]"]==["123"]
     assert writes[0]["platformAndRuleMap[lazada][isUseClaimSetting]"]==["0"]
     assert run("copy_product_cross_platform",confirmed)["isError"]
+    second={**item,"itemId":"I2","platformItemId":"456"}
+    state["items"]=[item,second]
+    batch={k:v for k,v in a.items() if k!="product_id"}
+    batch.update(product_ids=["I","I2"],acknowledge_batch=True)
+    name="copy_products_cross_platform_batch"
+    for bad in ({"acknowledge_batch":False},{"product_ids":["I","I"]},{"product_ids":["I","MISSING"]}):
+        assert run(name,{**batch,**bad})["isError"]
+    second["platformItemId"]="123";assert run(name,batch)["isError"];second["platformItemId"]="456"
+    second["promotionItemId"]="ACTIVE";assert run(name,batch)["isError"];second.pop("promotionItemId")
+    preview=run(name,batch)["structuredContent"]
+    assert preview["scope"]=="multiple_cross_platform_drafts" and preview["target"]["count"]==2
+    assert preview["target"]["draft_only"] and len(writes)==1
+    confirmed={**batch,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]}
+    second["title"]="Changed"
+    assert run(name,confirmed)["isError"] and len(writes)==1
+    second["title"]=item["title"]
+    result=run(name,confirmed)["structuredContent"]
+    assert result["upstream_dispatched"] and not result["completion_verified"]
+    assert writes[-1]["shopIdAndPlatformItemIdsMap[S][0]"]==["123"]
+    assert writes[-1]["shopIdAndPlatformItemIdsMap[S][1]"]==["456"]
+    assert writes[-1]["platformAndRuleMap[lazada][skipClaimed]"]==["1"]
+    assert run(name,confirmed)["isError"]

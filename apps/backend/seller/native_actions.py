@@ -612,6 +612,14 @@ class NativeCrossPlatformDraftCopy(NativeLifecycleList,NativeConfirmation):
     product_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
     acknowledge_draft_copy: bool = False
 
+class NativeCrossPlatformDraftBatchCopy(NativeLifecycleList,NativeConfirmation):
+    target_platform: Platform
+    target_store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+    product_ids: list[Annotated[str,Field(min_length=1,max_length=100,pattern=ID_PATTERN)]] = Field(min_length=2,max_length=20)
+    acknowledge_draft_copy: bool = False
+    acknowledge_batch: bool = False
+    intent_token: str | None = Field(None,max_length=16384)
+
 class NativeProductCopyTasks(NativeAccount):
     platform: Platform
 
@@ -792,6 +800,7 @@ ACTIONS = {
     "easyboss_native_publish_product_drafts_batch": ("product_drafts_publish_batch",NativeDraftBatchPublish),
     price_move.PO_IMPORT_TOOL: ("purchase_import",NativePurchaseImport),
     "easyboss_native_copy_product_cross_platform": (lifecycle.COPY_ACTION,NativeCrossPlatformDraftCopy),
+    "easyboss_native_copy_products_cross_platform_batch": (lifecycle.COPY_ACTION,NativeCrossPlatformDraftBatchCopy),
     "easyboss_native_stop_tiktok_promotion": ("tiktok_promotion_stop",NativeTikTokPromotionStop),
     "easyboss_native_set_shopee_shop_boost": ("shopee_shop_boost_toggle",NativeShopeeShopBoost),
     "easyboss_native_create_shopee_price_template": ("price_template_create",NativeShopeeTemplateCreate),
@@ -1174,7 +1183,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"single_shopee_top_picks" if action in top_picks_actions.ACTIONS else "logistics_rule_priorities" if action==logistics_rules.SORT_ACTION else "single_logistics_rule" if action==logistics_rules.ACTION else "native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else ("multiple_product_drafts" if action=="product_drafts_publish_batch" else "single_shopee_draft") if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else ("multiple_marketplace_products" if name=="easyboss_native_change_products_lifecycle_batch" else "single_marketplace_product") if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store_order_numbers" if action=="order_numbers" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"single_shopee_top_picks" if action in top_picks_actions.ACTIONS else "logistics_rule_priorities" if action==logistics_rules.SORT_ACTION else "single_logistics_rule" if action==logistics_rules.ACTION else "native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else ("multiple_product_drafts" if action=="product_drafts_publish_batch" else "single_shopee_draft") if action in draft_editor.ACTIONS else ("multiple_cross_platform_drafts" if name=="easyboss_native_copy_products_cross_platform_batch" else "single_cross_platform_draft") if action==lifecycle.COPY_ACTION else ("multiple_marketplace_products" if name=="easyboss_native_change_products_lifecycle_batch" else "single_marketplace_product") if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store_order_numbers" if action=="order_numbers" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
