@@ -66,12 +66,33 @@ it.each(['super_admin','account_admin','staff'] as Role[])('shows role-scoped pr
  expect(mobile.getAllByRole('button')).toHaveLength(5)
  expect(mobile.getByRole('button',{name:/Lainnya/})).toBeInTheDocument()
 })
+it('focuses before sending order push and falls back on rejected focus',async()=>{
+ const handlers:Record<string,(event:any)=>void>={}
+ const events:string[]=[]
+ const focused={postMessage:vi.fn(()=>events.push('message'))}
+ const client={url:'https://seller.ampelkuning.com/#orders',focus:vi.fn(async()=>{events.push('focus');return focused})}
+ const openWindow=vi.fn(async()=>null),matchAll=vi.fn(async()=>[client])
+ vm.runInNewContext(readFileSync('public/sw.js','utf8'),{self:{location:{origin:'https://seller.ampelkuning.com'},clients:{matchAll,openWindow},addEventListener:(n:string,f:(e:any)=>void)=>handlers[n]=f},URL,Date})
+ const click=async()=>{let pending:Promise<unknown>|undefined;handlers.notificationclick({notification:{close:vi.fn()},waitUntil:(p:Promise<unknown>)=>{pending=p}});await pending}
+ await click();expect(events).toEqual(['focus','message']);expect(focused.postMessage).toHaveBeenCalledWith(expect.objectContaining({type:'SELLER_ORDER_PUSH',url:'/#orders'}));expect(openWindow).not.toHaveBeenCalled()
+ client.focus.mockRejectedValueOnce(new Error('Android focus failed'));await click();expect(openWindow).toHaveBeenCalledWith('/#orders')
+ matchAll.mockResolvedValueOnce([]);await click();expect(openWindow).toHaveBeenCalledTimes(2)
+})
+it('opens fresh orders from worker message even when already on orders',async()=>{
+ const worker=new EventTarget();Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:worker})
+ try{
+  role='account_admin';location.hash='home';render(<App/>);await screen.findByRole('heading',{name:'Beranda'})
+  const push=()=>worker.dispatchEvent(new MessageEvent('message',{data:{type:'SELLER_ORDER_PUSH',url:'/#orders',ts:Date.now()}}))
+  act(()=>{push()});await screen.findByRole('heading',{name:'Pesanan & Kirim'});await waitFor(()=>expect(calls.filter(c=>c.path.includes('/dashboard/orders?')&&c.path.includes('refresh_snapshot=true'))).toHaveLength(1))
+  act(()=>{push()});await waitFor(()=>expect(calls.filter(c=>c.path.includes('/dashboard/orders?')&&c.path.includes('refresh_snapshot=true'))).toHaveLength(2))
+ }finally{Reflect.deleteProperty(navigator,'serviceWorker')}
+})
 it('checks Stage 3 manifest and cache protections',()=>{
  const manifest=JSON.parse(readFileSync('public/manifest.webmanifest','utf8'))
  expect(manifest.description).toBeTruthy()
  expect(manifest.shortcuts.map((s:{url:string})=>s.url)).toEqual(['/#orders','/#products','/#activity'])
  const sw=readFileSync('public/sw.js','utf8')
- expect(sw).toContain('seller-shell-push-v4')
+ expect(sw).toContain('seller-shell-push-v5')
  for(const path of ['/api','/oauth','/mcp'])expect(sw).toContain(path)
  const css=readFileSync('src/style.css','utf8')
  expect(css).toContain('44px');expect(css).toContain('safe-area-inset-bottom')
