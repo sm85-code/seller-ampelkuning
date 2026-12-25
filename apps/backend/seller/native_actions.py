@@ -29,7 +29,7 @@ from seller import draft_editor,voucher_actions,offline_orders,scan_returns,sku_
 from seller import operational_followup as operations
 from seller import shopee_price_template as shopee_template
 from seller import logistics_rule_actions as logistics_rules
-from seller import order_export,finance_detail
+from seller import order_export,finance_detail,sku_sales_ranking
 from seller.mcp_catalog import Reports
 from seller.warehouse_catalog_extra import slot_query
 from seller.order_work_stats import work_query, outbound_options
@@ -611,6 +611,16 @@ class NativeFinanceDetail(NativeAccount,Reports):
     format: Literal["rows","csv"] = "rows"
 
 
+class NativeSkuSalesRanking(NativeAccount):
+    platform: Platform
+    store_id: str = Field("",max_length=100,pattern=r"^[A-Za-z0-9_-]*$")
+    days: Literal[7,30] = 7
+    metric: Literal["units","sales_amount","paid_orders"] = "units"
+    page: int = Field(1,ge=1,le=1000)
+    page_size: Literal[20] = 20
+    format: Literal["rows","csv"] = "rows"
+
+
 class NativeLogisticsRuleList(NativeAccount):
     filter_status: Literal["all","enabled","disabled"] = "all"
     name_query: str = Field("",max_length=100)
@@ -798,6 +808,7 @@ ACTIONS = {
 }
 STATUS_TOOLS = {
     finance_detail.TOOL: NativeFinanceDetail,
+    sku_sales_ranking.TOOL: NativeSkuSalesRanking,
     order_export.TOOL: NativeOrderExport,
     logistics_rules.LIST: NativeLogisticsRuleList,
     logistics_rules.DETAIL: NativeWarehouseRecord,
@@ -871,6 +882,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name==sku_sales_ranking.TOOL:
+        return sku_sales_ranking.ranking(broker,cookies,args)
     if name==finance_detail.TOOL:
         return finance_detail.detail(broker,cookies,args)
     if name==order_export.TOOL:
