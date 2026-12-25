@@ -560,8 +560,15 @@ class NativeDraftEdit(NativeDraftDetail,NativeConfirmation):
     description: str | None = Field(None,min_length=20,max_length=3000)
     acknowledge_draft: bool = False
 
+class DraftSkuUpdate(Args):
+    sku: str = Field(min_length=1,max_length=100)
+    price: int | None = Field(None,gt=0,le=1000000000)
+    stock: int | None = Field(None,ge=0,le=100000)
+
 class NativeOtherDraftEdit(NativeDraftEdit):
     platform: Literal["tiktok","lazada"]
+    sku_updates: list[DraftSkuUpdate] = Field(default_factory=list,max_length=50)
+    intent_token: str | None = Field(None,max_length=16384)
 
 class NativeShopeeDraftEdit(NativeDraftEdit):
     platform: Literal["shopee"] = "shopee"
@@ -1164,7 +1171,7 @@ def execute_native(db,broker,user,name,args):
                 marketing_operations.check_response(response)
             if action in other_draft_editor.ACTIONS:
                 extra.update(other_draft_editor.check_response(action,response))
-                if action=="other_draft_edit":extra.update(other_draft_editor.verify_edit(broker,cookies,args))
+                if action=="other_draft_edit":extra.update(other_draft_editor.verify_edit(broker,cookies,args,fields))
             if action in draft_editor.ACTIONS:
                 extra.update(draft_editor.check_response(action,response))
             if action in operations.ACTIONS:
