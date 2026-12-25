@@ -1,7 +1,7 @@
 """Read-only, paginated order export using the verified Seller date filter."""
 import csv
 from io import StringIO
-from datetime import datetime,timedelta
+from datetime import date,datetime,timedelta
 from seller.easyboss import Denied
 from seller.mcp_read import xhr,project,string_ids
 from seller.order_period import read_period,period_range
@@ -17,7 +17,10 @@ def csv_cell(value):
     return value
 
 def export(b,c,a):
-    start,end=period_range("custom",a.date_from,a.date_to)
+    try:
+        start,end=period_range("custom",date.fromisoformat(a.date_from),date.fromisoformat(a.date_to))
+    except ValueError:
+        raise Denied("Tanggal ekspor tidak valid") from None
     if (end-start).days>31:
         raise Denied("Rentang ekspor maksimal 32 hari")
     result=xhr(b,c,"stores",{"platform":a.platform})

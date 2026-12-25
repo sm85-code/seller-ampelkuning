@@ -352,5 +352,6 @@ def test_mcp_order_export(mcp_env,monkeypatch):
     assert "'=BAD()" in data["csv"] and "-10" in data["csv"] and "private" not in data["csv"] and seen[-1]["shop_ids"]==["S"]
     assert run(store_id="X")["isError"]
     assert run(date_from="2026-01-01")["isError"]
+    assert run(date_from="2026-02-30")["isError"]
     stores["complete"]=False
     assert run()["isError"]

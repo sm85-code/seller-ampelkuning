@@ -1,5 +1,5 @@
 """Exact native sync/requery bindings captured in EasyBoss UI with writes blocked."""
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from time import time
 from typing import Annotated, Literal
@@ -583,8 +583,8 @@ class NativePurchaseDraftMulti(NativePurchaseDraftBase):
 class NativeOrderExport(NativeAccount):
     platform: Platform
     store_id: str = Field("",max_length=100,pattern=r"^[A-Za-z0-9_-]*$")
-    date_from: date
-    date_to: date
+    date_from: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     tab: Literal["waitProcess","waitShip","submitPlatform","waitReceiverConfirm","finished","closed","all"] = "all"
     page: int = Field(1,ge=1,le=1000)
     page_size: int = Field(20,ge=1,le=50)
