@@ -6,7 +6,21 @@ from test_mcp import mcp_env
 from test_dashboard import dashboard
 
 
-def test_scoped_product_catalog(dashboard):
+def catalog_fixture(monkeypatch):
+    from seller import product_catalog as cat
+    original=cat.xhr
+    def read(b,c,key,args,ids=()):
+        data=original(b,c,key,args,ids)
+        if key.startswith("products_"):
+            return {**data,"products":[{**r,"shopId":r["itemId"],
+                "skus":[{"outerSkuId":"SKU-"+r["itemId"],"skuSubName":"White"}]}
+                for r in data["products"]]}
+        return data
+    monkeypatch.setattr(cat,"xhr",read)
+
+
+def test_scoped_product_catalog(dashboard,monkeypatch):
+    catalog_fixture(monkeypatch)
     env,session=dashboard
     a,b,staff=map(session,("admin","other","staff"))
     url="/api/dashboard/product-catalog"
@@ -75,6 +89,7 @@ def test_scoped_product_catalog(dashboard):
 
 
 def test_catalog_fallback_fail_closed(dashboard,monkeypatch):
+    catalog_fixture(monkeypatch)
     from seller import product_catalog as cat
     from seller.easyboss import Denied
     from seller.models import StaffScope
