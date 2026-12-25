@@ -22,19 +22,22 @@ def test_other_draft_editor(mcp_env,monkeypatch):
     state={"repeat":[],"warning":[],"timing":"0","quota":10}
     monkeypatch.setattr(e,"xhr",lambda *a,**k:{"drafts":[{"collectBoxDetailId":"D","shopId":"S","title":"Example product"}]})
     sent=[]
+    original_detail={"collectBoxDetailId":"D","shopId":"S","title":"Example product","site":"ID","cid":"2","notes":"Original description","skuMap":{";;":{"itemNum":"M","price":10000,"stock":2}}}
+    current_detail=dict(original_detail)
     def handler(req):
         n=req.url.path.rsplit("/",1)[-1]
         if n=="getCategoryTreeBySite":return httpx.Response(200,json={"result":"success","cateTree":tree})
         if n=="getCategoryMetadata":return httpx.Response(200,json={"result":"success","categoryMetadata":{"categoryConfig":config,"categoryProductAttrList":attrs,"categorySaleAttrList":sale}})
         if n=="getShopWarehouseListMap":return httpx.Response(200,json={"result":"success","shopIdWarehouseListMap":{"S":wh}})
         if n=="getAttributeRuleList":return httpx.Response(200,json={"result":"success","attributeRuleList":rules})
-        if n=="getCollectItemInfo":return httpx.Response(200,json={"result":"success","collectItemInfo":{"collectBoxDetailId":"D","shopId":"S","title":"Example product","site":"ID"}})
+        if n=="getCollectItemInfo":return httpx.Response(200,json={"result":"success","collectItemInfo":current_detail})
         if n=="getMoveCollectSetting":return httpx.Response(200,json={"result":"success","moveCollectSetting":{"isTiming":state["timing"],"intervalMinute":"0"}})
         if n=="getCurrMonthPublishInfo":return httpx.Response(200,json={"result":"success","totalNum":state["quota"],"usedNum":0})
         if n=="checkRepeatMoveCollectBoxDetail":return httpx.Response(200,json={"result":"success","repeatMoveCollectBoxDetailList":state["repeat"]})
         if n=="checkMoveCollectBoxDetailByPriceWarning":return httpx.Response(200,json={"result":"success","priceWarningMoveCollectBoxDetailList":state["warning"]})
         if n in ("createCollectBoxItem","saveMoveCollectTask","saveCollectItemInfo"):
-            sent.append((n,parse_qs(req.content.decode())))
+            fields=parse_qs(req.content.decode());sent.append((n,fields))
+            if n=="saveCollectItemInfo":current_detail.update(json.loads(fields.get("collectItemInfoJson",fields.get("collectItemInfo"))[0]))
             return httpx.Response(200,json={"result":"success","collectBoxDetailId":"D"})
         return original.handle_request(req)
     monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
@@ -68,9 +71,18 @@ def test_other_draft_editor(mcp_env,monkeypatch):
     assert len(payload["skuMap"])==2 and payload["saleAttributeConfigList"][0]["name"]=="Color"
     edit={"record_id":"D","expected_title":"Example product","title":"Updated example product","description":"Updated description for mock test","acknowledge_draft":True}
     assert run("edit_other_product_draft",{**edit,"platform":"tiktok","acknowledge_draft":False})["isError"]
-    for platform,key in (("tiktok","collectItemInfoJson"),("lazada","collectItemInfo")):
-        execute("edit_other_product_draft",{**edit,"platform":platform})
+    for platform,key in (("tiktok","collectItemInfoJson"),("lazada","collectItemInfo"),("shopee","collectItemInfo")):
+        current_detail.clear();current_detail.update(original_detail)
+        target={"record_id":"D","expected_title":"Example product","platform":platform}
+        read=run("product_draft_detail",target)["structuredContent"]
+        assert read["variants"][0]["itemNum"]=="M" and read["description"]=="Original description"
+        edit_tool="edit_shopee_product_draft" if platform=="shopee" else "edit_other_product_draft"
+        assert run(edit_tool,{**edit,**target,"expected_snapshot_sha256":"0"*64})["isError"]
+        execute(edit_tool,{**edit,**target,"expected_snapshot_sha256":read["snapshot_sha256"]})
         assert sent[-1][0]=="saveCollectItemInfo" and json.loads(sent[-1][1][key][0])["title"]==edit["title"]
+        assert current_detail["skuMap"]==original_detail["skuMap"] and current_detail["notes"]==edit["description"]
+        assert ("collectBoxDetailId" in sent[-1][1])==(platform!="shopee")
+    current_detail.clear();current_detail.update(original_detail)
     pub={"platform":"lazada","record_id":"D","expected_title":"Example product","acknowledge_publish":True}
     for field,value,restore in (("repeat",[{}],[]),("warning",[{}],[]),("timing","1","0"),("quota",0,10)):
         state[field]=value;assert run("publish_other_product_draft",pub)["isError"];state[field]=restore

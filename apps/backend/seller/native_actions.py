@@ -482,14 +482,22 @@ class NativeOtherDraftCreate(NativeShopeeDraftCreate):
 class NativeOtherDraftPublish(NativeShopeeDraftPublish):
     platform: Literal["tiktok","lazada"]
 
-class NativeOtherDraftEdit(NativeStore,NativeConfirmation):
-    platform: Literal["tiktok","lazada"]
+class NativeDraftDetail(NativeStore):
     record_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
     page: int = Field(1,ge=1,le=1000)
     expected_title: str = Field(min_length=1,max_length=100)
+
+class NativeDraftEdit(NativeDraftDetail,NativeConfirmation):
+    expected_snapshot_sha256: str | None = Field(None,pattern=r"^[a-f0-9]{64}$")
     title: str | None = Field(None,min_length=10,max_length=100)
     description: str | None = Field(None,min_length=20,max_length=3000)
     acknowledge_draft: bool = False
+
+class NativeOtherDraftEdit(NativeDraftEdit):
+    platform: Literal["tiktok","lazada"]
+
+class NativeShopeeDraftEdit(NativeDraftEdit):
+    platform: Literal["shopee"] = "shopee"
 
 class NativeCrossPlatformDraftCopy(NativeLifecycleList,NativeConfirmation):
     target_platform: Platform
@@ -604,6 +612,7 @@ ACTIONS = {
     "easyboss_native_update_return_tracking": ("return_tracking",NativeReturnTracking),
     "easyboss_native_change_marketing_campaign": ("marketing_campaign_change",NativeMarketingChange),
     "easyboss_native_create_other_product_draft": ("other_draft_create",NativeOtherDraftCreate),
+    "easyboss_native_edit_shopee_product_draft": ("other_draft_edit",NativeShopeeDraftEdit),
     "easyboss_native_edit_other_product_draft": ("other_draft_edit",NativeOtherDraftEdit),
     "easyboss_native_publish_other_product_draft": ("other_draft_publish",NativeOtherDraftPublish),
     "easyboss_native_match_sku": ("sku_match",NativeSkuMatch),
@@ -683,6 +692,7 @@ STATUS_TOOLS = {
     aftersales_operations.RECORDS: NativeWarehouseRecord,
     marketing_operations.READ: NativeMarketingList,
     other_draft_editor.OPTIONS: NativeOtherDraftOptions,
+    other_draft_editor.DETAIL: NativeDraftDetail,
     sku_matching.READ: NativeSkuMatchList,
     scan_returns.SCAN: NativeScan,
     scan_returns.RETURN: NativeWarehouseRecord,
@@ -755,6 +765,8 @@ def status(broker,cookies,name,args):
         return aftersales_operations.records(broker,cookies,args)
     if name==marketing_operations.READ:
         return marketing_operations.listing(broker,cookies,args)
+    if name==other_draft_editor.DETAIL:
+        return other_draft_editor.detail(broker,cookies,args)
     if name==other_draft_editor.OPTIONS:
         return other_draft_editor.options(broker,cookies,args)
     if name==sku_matching.READ:
@@ -930,11 +942,11 @@ def execute_native(db,broker,user,name,args):
                 end=datetime.now(ZoneInfo("Asia/Jakarta"))
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
-            token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
+            token=[REDACTED]"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
             return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else "single_shopee_draft" if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else "single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
-            token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
+            token=[REDACTED] or "",purpose="request",account_id=args.account_id)
         except SecretError:
             raise Denied("Dry run wajib") from None
         if not isinstance(token,dict) or token.get("proof")!=proof or type(token.get("expires")) is not int or token["expires"]<time():
@@ -976,6 +988,7 @@ def execute_native(db,broker,user,name,args):
                 marketing_operations.check_response(response)
             if action in other_draft_editor.ACTIONS:
                 extra.update(other_draft_editor.check_response(action,response))
+                if action=="other_draft_edit":extra.update(other_draft_editor.verify_edit(broker,cookies,args))
             if action in draft_editor.ACTIONS:
                 extra.update(draft_editor.check_response(action,response))
             if action in operations.ACTIONS:
@@ -993,7 +1006,7 @@ def execute_native(db,broker,user,name,args):
             if action=="collect_claim":
                 collect.check_claim_response(response)
             result_status="accepted"
-            return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":action in ("po_edit_draft","stocktake_count") or action in promo_details.ACTIONS or action in aftersales_operations.ACTIONS,
+            return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":action in ("po_edit_draft","stocktake_count","other_draft_edit") or action in promo_details.ACTIONS or action in aftersales_operations.ACTIONS,
                     "parameters":parameters,"upstream_dispatched":True,**extra}
         finally:
             db.get(NativeDispatch,key).status=result_status
