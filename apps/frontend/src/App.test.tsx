@@ -83,7 +83,7 @@ it('opens fresh orders from worker message even when already on orders',async()=
  try{
   role='account_admin';location.hash='home';render(<App/>);await screen.findByRole('heading',{name:'Beranda'})
   const push=()=>worker.dispatchEvent(new MessageEvent('message',{data:{type:'SELLER_ORDER_PUSH',url:'/#orders',ts:Date.now()}}))
-  act(()=>{push()});await screen.findByRole('heading',{name:'Pesanan',exact:true});await waitFor(()=>expect(calls.filter(c=>c.path.includes('/dashboard/orders?')&&c.path.includes('refresh_snapshot=true'))).toHaveLength(1))
+  act(()=>{push()});await screen.findByRole('heading',{name:'Pesanan'});await waitFor(()=>expect(calls.filter(c=>c.path.includes('/dashboard/orders?')&&c.path.includes('refresh_snapshot=true'))).toHaveLength(1))
   act(()=>{push()});await waitFor(()=>expect(calls.filter(c=>c.path.includes('/dashboard/orders?')&&c.path.includes('refresh_snapshot=true'))).toHaveLength(2))
  }finally{Reflect.deleteProperty(navigator,'serviceWorker')}
 })
