@@ -27,8 +27,9 @@ def test_manual_billing_lifecycle(dashboard):
     assert initial["payment_instructions"]=="" and set(initial["rates"])=={"starter","bisnis","pro"}
     assert sa.put(base+"/config",json={"payment_instructions":"Transfer manual; konfirmasi ke pengurus."}).status_code==200
     assert sa.put(base+"/rates/missing",json={"amount_idr":10,"period_days":30}).status_code==404
-    assert sa.put(base+"/rates/starter",json={"amount_idr":125000,"period_days":30}).status_code==200
-    assert sa.put(base+"/rates/starter",json={"amount_idr":140000,"period_days":31}).status_code==200
+    assert sa.put("/api/admin/service-plans/custom",json={"name":"Custom","modules":["home","orders"]}).status_code==200
+    assert sa.put(base+"/rates/custom",json={"amount_idr":125000,"period_days":30}).status_code==200
+    assert sa.put(base+"/rates/custom",json={"amount_idr":140000,"period_days":31}).status_code==200
     assert sa.put(base+"/rates/starter",json={"amount_idr":-1,"period_days":30}).status_code==422
     assert owner.get("/api/billing/me").json()["payment_instructions"].startswith("Transfer manual")
     assert owner.get("/api/billing/me").json()["items"]==[]
