@@ -100,6 +100,55 @@ def test_operational_contract(monkeypatch):
     with pytest.raises(Denied):plan("po_submit",**review)
     order["goodsPurchaseOrderSkuList"][0]["purchaseNum"]="5";order["status"]="waitAudit"
     assert plan("po_approve",**{**review,"operation":"approve"})[1]["pass"]==1
+    rejected=plan("po_reject",**{**review,"operation":"reject","reason":"Supplier quote changed"})
+    assert rejected[1]=={"goodsPurchaseOrderIds":["P"],"pass":0,"reason":"Supplier quote changed"}
+    with pytest.raises(Denied):plan("po_reject",**{**review,"operation":"reject","reason":" "})
+    order["status"]="auditFail"
+    assert plan("po_submit",**review)[2]["status"]=="auditFail"
+    req["list"]=[draft];draft["status"]="inDraft"
+    deletion=plan("po_delete",**{**review,"operation":"delete"})
+    assert deletion[0].endswith("batchDeleteGoodsPurchaseOrder")
+    note=dict(record_id="P",page=1,tab="inDraft",note="New note",acknowledge_purchase=True)
+    update=plan("po_note",**note)
+    assert update[1]["accountNote"]=="New note"
+    with pytest.raises(Denied):plan("po_note",**{**note,"note":"Original"})
+    with pytest.raises(Denied):plan("po_note",**{**note,"acknowledge_purchase":False})
+    draft["goodsPurchaseOrderInternalSn"]=""
+    with pytest.raises(Denied):plan("po_delete",**{**review,"operation":"delete"})
+    with pytest.raises(Denied):plan("po_note",**note)
+    draft["goodsPurchaseOrderInternalSn"]="SN"
+    draft["confirmPaymentAmount"]=1
+    with pytest.raises(Denied):plan("po_delete",**{**review,"operation":"delete"})
+    draft["confirmPaymentAmount"]=0
+    draft["status"]="hasSend"
+    reason_map={"result":"success","cancelReasonMap":{x:x for x in ("outOfStock","exchangeGoods","dontWant","other")}}
+    def cancel_request(b,c,m,p,d):
+        return reason_map if p.endswith("getGoodsPurchaseOrderCancelReasonMap") else request(b,c,m,p,d)
+    monkeypatch.setattr(op,"request_json",cancel_request)
+    cancel=dict(record_id="P",page=1,tab="hasSend",reason="other",note="No shipment",acknowledge_purchase=True)
+    cancelled=plan("po_cancel",**cancel)
+    assert cancelled[1]=={"goodsPurchaseOrderId":"P","cancelReason":"other","cancelNote":"No shipment"}
+    for changes in ({"reason":"unknown"},{"acknowledge_purchase":False}):
+        with pytest.raises(Denied):plan("po_cancel",**{**cancel,**changes})
+    draft["status"]="waitAudit"
+    with pytest.raises(Denied):plan("po_cancel",**cancel)
+    reason_map["cancelReasonMap"]["other"]=""
+    with pytest.raises(BrokerError):op.cancellation_reasons(None,[])
+    reason_map["cancelReasonMap"]["other"]="Other"
+    req["total"]=2
+    with pytest.raises(BrokerError):op.verify_purchase_change(None,[],"po_note",SimpleNamespace(**note),update[1],update[2])
+    req["total"]=1
+    draft["accountNote"]="New note"
+    assert op.verify_purchase_change(None,[],"po_note",SimpleNamespace(**note),update[1],update[2])
+    draft["status"]="auditFail"
+    assert op.verify_purchase_change(None,[],"po_reject",SimpleNamespace(**review),rejected[1],rejected[2])
+    draft["status"]="cancel"
+    assert op.verify_purchase_change(None,[],"po_cancel",SimpleNamespace(**cancel),cancelled[1],cancelled[2])
+    with pytest.raises(BrokerError):op.verify_purchase_change(None,[],"po_reject",SimpleNamespace(**review),rejected[1],rejected[2])
+    with pytest.raises(BrokerError):op.verify_purchase_change(None,[],"po_delete",SimpleNamespace(**review),deletion[1],deletion[2])
+    req["list"]=[];req["total"]=0
+    assert op.verify_purchase_change(None,[],"po_delete",SimpleNamespace(**review),deletion[1],deletion[2])
+    req["list"]=[order];req["total"]=1
     order["status"]="hasSend"
     receive=dict(record_id="P",order_number="SN",warehouse_id="W",goods_sku_id="I",slot_id="C",quantity=3,acknowledge_stock_receipt=True)
     assert plan("po_receive",**receive)[1]["receiveGoodsPurchaseOrderList"][0]["receiveSkuList"][0]["storageList"][0]["receiveNum"]==3
@@ -150,7 +199,7 @@ def test_operational_confirmation(mcp_env,monkeypatch):
     original=env.broker._transport
     writes=[]
     def handler(req):
-        if req.url.path in (op.PO+"updateGoodsPurchaseOrder",op.PO+"batchSubmitAuditGoodsPurchaseOrder",op.PACK+"setRuleIsEnabled","/api/platform/shopee/move/collect_box/copyCollectBoxDetail"):
+        if req.url.path in (op.PO+"updateGoodsPurchaseOrder",op.PO+"updateGoodsPurchaseOrderAccountNote",op.PO+"batchSubmitAuditGoodsPurchaseOrder",op.PACK+"setRuleIsEnabled","/api/platform/shopee/move/collect_box/copyCollectBoxDetail"):
             writes.append((req.url.path,parse_qs(req.content.decode())))
             return httpx.Response(200,json={"result":"success","collectBoxCopyTaskId":"C","failCount":0,"totalCount":1})
         return original.handle_request(req)
@@ -158,6 +207,8 @@ def test_operational_confirmation(mcp_env,monkeypatch):
     def plan(b,c,action,args):
         if action=="po_edit_draft":
             return op.PO+"updateGoodsPurchaseOrder",{"goodsPurchaseOrderId":"P"},{"id":"P"}
+        if action=="po_note":
+            return op.PO+"updateGoodsPurchaseOrderAccountNote",{"goodsPurchaseOrderId":"P","accountNote":args.note},{"id":"P","number":"SN"}
         if action=="po_submit":
             return op.PO+"batchSubmitAuditGoodsPurchaseOrder",{"goodsPurchaseOrderIds":["P"]},{"id":"P"}
         if action=="draft_copy":
@@ -166,12 +217,16 @@ def test_operational_confirmation(mcp_env,monkeypatch):
         return op.PACK+"setRuleIsEnabled",{"opOrderPackageAutoArrangeRuleId":"R","isEnabled":"0"},{"id":"R"}
     monkeypatch.setattr(op,"plan",plan)
     monkeypatch.setattr(op,"verify_draft_edit",lambda *args: True)
+    monkeypatch.setattr(op,"verify_purchase_change",lambda *args:True)
+    monkeypatch.setattr(op,"cancellation_reasons",lambda *args:{"reasons":[{"value":"other","label":"Other"}]})
+    assert call(env.client,access,"easyboss_native_purchase_cancel_reasons",{"account_id":"A"})["structuredContent"]["reasons"][0]["value"]=="other"
     monkeypatch.setattr(op,"purchase_detail",lambda b,c,a:{"record_id":a.record_id})
     assert call(env.client,access,"easyboss_native_purchase_order_detail",{"account_id":"A","record_id":"P"})["structuredContent"]["record_id"]=="P"
     for name,params in (("review_purchase_order",{"record_id":"P","operation":"submit","acknowledge_purchase":True}),
                         ("change_auto_pack_rule",{"record_id":"R","operation":"disable","acknowledge_rule_change":True}),
                         ("copy_shopee_draft",{"record_id":"D","source_store_id":"S","target_store_id":"T","acknowledge_draft_copy":True}),
-                        ("edit_purchase_draft",{"record_id":"P","lines":[{"goods_sku_id":"I","quantity":2,"unit_price":10}],"acknowledge_draft":True})):
+                        ("edit_purchase_draft",{"record_id":"P","lines":[{"goods_sku_id":"I","quantity":2,"unit_price":10}],"acknowledge_draft":True}),
+                        ("update_purchase_note",{"record_id":"P","note":"New note","acknowledge_purchase":True})):
         tool="easyboss_native_"+name
         args={"account_id":"A",**params}
         preview=call(env.client,access,tool,args)["structuredContent"]
