@@ -174,3 +174,8 @@ body{font-size:var(--type-body);line-height:1.5}
  .content[data-page="orders"] .order-card-grid .order-footer{gap:3px}
  .content[data-page="orders"] .order-card-grid .order-footer>button{padding-inline:3px;font-size:.71875rem}
 }
+
+/* Print history is distinct from marketplace fulfilment status. */
+.order-status-line .label-print-status{font-weight:600;white-space:normal;overflow-wrap:anywhere;max-width:100%;font-size:var(--type-meta)}
+.order-status-line .label-printed{color:var(--success);background:color-mix(in srgb,var(--success) 10%,var(--panel));border:1px solid color-mix(in srgb,var(--success) 30%,var(--line))}
+.order-status-line .label-unprinted{color:var(--muted);background:var(--panel);border:1px solid var(--line)}

@@ -29,7 +29,7 @@ describe('Stage 2A shipping',()=>{
   }))
   render(<Dashboard account={account} menu="orders"/>)
   fireEvent.click((await screen.findAllByRole('button',{name:'Rincian'}))[0])
-  expect(await screen.findByRole('button',{name:'Cetak PDF resi'})).toBeInTheDocument()
+  expect(await within(await screen.findByRole('dialog',{name:'Detail Pesanan'})).findByRole('button',{name:'Cetak Resi'})).toBeInTheDocument()
   expect(screen.queryByRole('button',{name:'Proses & Atur Pengiriman'})).not.toBeInTheDocument()
   fireEvent.click(within(screen.getByRole('dialog',{name:'Detail Pesanan'})).getByRole('button',{name:'Tutup'}))
   const checkbox=await screen.findByRole('checkbox',{name:'Pilih resi ORDER-A'})

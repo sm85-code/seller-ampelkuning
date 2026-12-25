@@ -5,8 +5,8 @@ import {Records,Detail,Metrics,display,Skeleton} from '../ui/Records'
 import {columns} from '../i18n'
 import {useOnline,notify,ConfirmDialog} from '../ui/Feedback'
 import {Sheet} from '../ui/Sheet'
-import {LabelPdf,labelTarget} from '../ui/LabelPdf'
-export function ShippingActions({account,order,refresh,autoOpen=false}:{account:Account;order:Row;refresh:()=>void;autoOpen?:boolean}){
+import {LabelPdf,labelTarget,canRequestLabel,type LabelReceipt} from '../ui/LabelPdf'
+export function ShippingActions({account,order,refresh,autoOpen=false,onPrinted}:{account:Account;order:Row;refresh:()=>void;autoOpen?:boolean;onPrinted?: (r:LabelReceipt)=>void}){
  const [preview,setPreview]=useState<Row|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('')
  const [method,setMethod]=useState(''),[slot,setSlot]=useState(''),[slug,setSlug]=useState(''),[branchId,setBranchId]=useState(''),[tracking,setTracking]=useState('')
  const [labelOpen,setLabelOpen]=useState(false)
@@ -32,11 +32,11 @@ export function ShippingActions({account,order,refresh,autoOpen=false}:{account:
    if(action==='label')setLabelOpen(true)
   }catch(e){setError(err(e));notify(err(e),true);if(action==='arrange'&&sent)setPreview(null)}finally{pending.current=false;setBusy(false)}
  }
- useEffect(()=>{if(autoOpen){if(order.labelAvailable===true)setLabelOpen(true);else void run('options')}},[])
+ useEffect(()=>{if(autoOpen){if(canRequestLabel(order))setLabelOpen(true);else void run('options')}},[])
  return <div className="shipping-actions"><Alert message={preview?'':error}/>{message&&<p role="status">{message}</p>}
  {!account.write_enabled?<p className="notice">Mode tulis belum diaktifkan Super Admin.</p>:!canWrite?<p className="notice">Anda tidak memiliki izin tulis pesanan.</p>:null}
- {order.labelAvailable===true&&<button className="primary" disabled={busy||!online} onClick={()=>setLabelOpen(true)}>Cetak PDF resi</button>}
- {order.labelAvailable!==true&&<button className="quiet" disabled={busy||!online} onClick={()=>void run('options')}>{canWrite&&(!order.order_status||order.order_status==='to_process'||order.order_status==='unknown')?'Proses & Atur Pengiriman':'Periksa pengiriman / resi'}</button>}
+ {canRequestLabel(order)&&<button className="primary" disabled={busy||!online} onClick={()=>setLabelOpen(true)}>Cetak Resi</button>}
+ {!canRequestLabel(order)&&<button className="quiet" disabled={busy||!online} onClick={()=>void run('options')}>{canWrite&&(!order.order_status||order.order_status==='to_process'||order.order_status==='unknown')?'Proses & Atur Pengiriman':'Periksa pengiriman / resi'}</button>}
  {preview&&<Sheet title="Pratinjau Pengiriman" busy={busy} onClose={()=>setPreview(null)}>
  <Alert message={error}/><p>Nomor: {target.order_id}</p><p>Kurir: {display(preview.courier)}</p><p>Metode saat ini: {display(preview.collection_method)}</p>
  {canWrite&&preview.default_method===null&&<p className="notice">{Array.isArray(preview.supported_methods)&&preview.supported_methods.length>0?'Drop-off tidak tersedia. Pilih metode pengiriman secara eksplisit.':'Metode pengiriman belum tersedia untuk paket ini.'}</p>}
@@ -49,6 +49,6 @@ export function ShippingActions({account,order,refresh,autoOpen=false}:{account:
  <div className="actions">{canWrite&&Array.isArray(preview.supported_methods)&&preview.supported_methods.includes(method)&&<button className="primary" disabled={busy||!online||(method==='pickUp'&&Array.isArray(preview.pickup_slots)&&preview.pickup_slots.length>0&&!slot)||(method==='dropOff'&&((Array.isArray(preview.dropoff_slugs)&&preview.dropoff_slugs.length>0&&!slug)||(Array.isArray(preview.dropoff_branch_ids)&&preview.dropoff_branch_ids.length>0&&!branchId)))} onClick={()=>{if(window.confirm('Proses pesanan nyata ini dengan metode dan pilihan yang ditampilkan?'))void run('arrange')}}>Konfirmasi proses</button>}
  {preview.label_available===true&&<button className="quiet" disabled={busy} onClick={()=>void run('label')}>Cetak Resi</button>}
  </div></Sheet>}
- {labelOpen&&<LabelPdf targets={[labelTarget(account.id,order)]} onClose={()=>setLabelOpen(false)}/>}
+ {labelOpen&&<LabelPdf targets={[labelTarget(account.id,order)]} onClose={()=>setLabelOpen(false)} onPrinted={onPrinted}/>}
  </div>
 }
