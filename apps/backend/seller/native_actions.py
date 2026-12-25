@@ -571,7 +571,19 @@ class NativePurchaseDraftEdit(NativeWarehouseAction):
     intent_token: str | None = Field(None,max_length=16384)
 
 class NativePurchaseReview(NativeWarehouseAction):
-    operation: Literal["submit","approve"]
+    operation: Literal["submit","approve","reject","delete"]
+    reason: str = Field("",max_length=200)
+    acknowledge_purchase: bool = False
+
+class NativePurchaseCancel(NativeWarehouseAction):
+    tab: Literal["hasSend"] = "hasSend"
+    reason: Literal["outOfStock","exchangeGoods","dontWant","other"]
+    note: str = Field("",max_length=200)
+    acknowledge_purchase: bool = False
+
+class NativePurchaseNote(NativeWarehouseAction):
+    tab: Literal["all","inDraft","waitAudit","hasSend","finish","cancelAndReturn"] = "all"
+    note: str = Field(max_length=200)
     acknowledge_purchase: bool = False
 
 class NativePurchaseReceiveBase(NativeWarehouseSlotAccount,NativeConfirmation):
@@ -663,6 +675,8 @@ ACTIONS = {
     "easyboss_native_create_purchase_draft": ("po_create_draft",NativePurchaseDraft),
     "easyboss_native_review_purchase_order": ("po_review",NativePurchaseReview),
     "easyboss_native_receive_purchase_order": ("po_receive",NativePurchaseReceive),
+    "easyboss_native_cancel_purchase_order": ("po_cancel",NativePurchaseCancel),
+    "easyboss_native_update_purchase_note": ("po_note",NativePurchaseNote),
     "easyboss_native_change_auto_pack_rule": ("pack_change",NativePackRule),
     "easyboss_native_delete_price_template": ("price_template_delete",NativePriceTemplateDelete),
     "easyboss_native_toggle_shopee_boost": ("boost_toggle",NativeBoostToggle),
@@ -737,6 +751,7 @@ STATUS_TOOLS = {
     promo_details.DETAIL: NativeTikTokPromotion,
     promo_details.ITEMS: NativeTikTokPromotionItems,
     operations.PO_DETAIL: NativePurchaseDetail,
+    operations.PO_CANCEL_REASONS: NativeAccount,
     shopee_template.READ: NativeShopeeTemplateCalculate,
     lifecycle.READ: NativeLifecycleList,
     promotion.READ: NativePromotionExtension,
@@ -816,6 +831,8 @@ def status(broker,cookies,name,args):
         return followup.stocktake_items(broker,cookies,args)
     if name in (promo_details.DETAIL,promo_details.ITEMS):
         return promo_details.status(broker,cookies,name,args)
+    if name==operations.PO_CANCEL_REASONS:
+        return operations.cancellation_reasons(broker,cookies)
     if name==operations.PO_DETAIL:
         return operations.purchase_detail(broker,cookies,args)
     if name==shopee_template.READ:
@@ -1048,6 +1065,8 @@ def execute_native(db,broker,user,name,args):
                 operations.check_response(action,response)
             if action=="po_edit_draft":
                 operations.verify_draft_edit(broker,cookies,args,fields)
+            if action in ("po_reject","po_delete","po_cancel","po_note"):
+                extra["completion_verified"]=operations.verify_purchase_change(broker,cookies,action,args,fields,target)
             if action in promo_details.ACTIONS:
                 promo_details.verify(broker,cookies,action,args)
             if action==lifecycle.ACTION:

@@ -1,7 +1,8 @@
 """Typed actions from official EasyBoss PO, pack, price-template and boost forms.
 
 All dispatches use the shared native confirmation. PO creation is draft-only;
-receipt is bounded to one verified SKU and slot. No shipping/cancellation changes.
+receipt is bounded to verified SKUs and slots. Purchase-only rejection/cancellation
+requires explicit confirmation; marketplace orders are not touched.
 """
 from datetime import datetime
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ PO="/api/warehouse/goods_purchase/"
 PACK="/api/order/package_auto_arrange_rule/"
 BOOST="/api/platform/shopee/marketing/boost_item/"
 TEMPLATE="/api/platform/shopee/move/price_template/"
-ACTIONS={"draft_copy","po_create_draft","po_edit_draft","po_submit","po_approve","po_receive","pack_disable","pack_delete","price_template_delete","boost_toggle"}
+ACTIONS={"draft_copy","po_create_draft","po_edit_draft","po_submit","po_approve","po_reject","po_delete","po_cancel","po_note","po_receive","pack_disable","pack_delete","price_template_delete","boost_toggle"}
 
 def checked(result):
     if result.get("result") not in (True,"success") or result.get("errors"):
@@ -33,6 +34,7 @@ def quantity(v):
     raise Denied("Jumlah barang tidak terverifikasi")
 
 PO_DETAIL="easyboss_native_purchase_order_detail"
+PO_CANCEL_REASONS="easyboss_native_purchase_cancel_reasons"
 
 def purchase_lookup(broker,cookies,args,tab):
     from seller.warehouse_catalog_extra import PO_FILTERS
@@ -123,21 +125,84 @@ def verify_draft_edit(broker,cookies,args,fields):
         raise BrokerError("Perubahan draft belum terverifikasi; jangan ulangi sebelum memeriksa PO")
     return True
 
+def cancellation_reasons(broker,cookies):
+    result=checked(request_json(broker,cookies,"GET",PO+"getGoodsPurchaseOrderCancelReasonMap",None))
+    choices=result.get("cancelReasonMap")
+    expected={"outOfStock","exchangeGoods","dontWant","other"}
+    if not isinstance(choices,dict) or not expected<=set(choices) or any(not isinstance(choices[k],str) or not choices[k].strip() for k in expected):
+        raise BrokerError("Alasan pembatalan PO belum terverifikasi")
+    return {"reasons":[{"value":k,"label":choices[k]} for k in sorted(expected)]}
+
+
 def po_row(broker,cookies,args):
     from seller.warehouse_catalog_extra import PO_FILTERS
-    expected="inDraft" if args.operation=="submit" else "waitAudit"
+    expected="inDraft" if args.operation in ("submit","delete") else "waitAudit"
     raw=checked(request_json(broker,cookies,"POST",PO+"searchGoodsPurchaseOrderList",{**PO_FILTERS,"tab":expected,"page":args.page,"pageSize":20}))
     data=rows(raw,"list")
     total=raw.get("total")
     if type(total) is not int or len(data)!=min(20,max(0,total-(args.page-1)*20)):
         raise BrokerError("Pagination PO tidak konsisten")
     row=one(data,"goodsPurchaseOrderId",args.record_id)
-    if row.get("status")!=expected:
+    if row.get("status") not in (("inDraft","auditFail") if expected=="inDraft" else (expected,)):
         raise Denied("Status PO tidak sesuai")
     lines=rows(row,"goodsPurchaseOrderSkuList")
     if not lines or any(quantity(v.get("purchaseNum"))==0 for v in lines):
         raise Denied("Rincian PO belum terverifikasi")
     return row,expected
+
+def safe_unreceived(row):
+    lines=rows(row,"goodsPurchaseOrderSkuList")
+    if (row.get("createType")!="sku" or row.get("shippingList")!=[] or
+        quantity(row.get("confirmPaymentAmount"))!=0 or row.get("modifyInfo") not in (None,{}) or
+        not lines or any(quantity(v.get("receiveNum"))!=0 or quantity(v.get("returnNum"))!=0
+                        or v.get("boxSn") not in (None,"") for v in lines)):
+        raise Denied("PO harus belum dibayar, dikirim, diterima, diretur, atau diubah")
+
+
+def purchase_change(broker,cookies,action,args):
+    tab="hasSend" if action=="po_cancel" else args.tab
+    row=purchase_lookup(broker,cookies,args,tab)
+    state=row.get("status")
+    if not args.acknowledge_purchase:
+        raise Denied("Persetujuan dampak PO wajib")
+    number=row.get("goodsPurchaseOrderInternalSn")
+    if not isinstance(number,str) or not number or len(number)>100:
+        raise Denied("Nomor internal PO belum terverifikasi")
+    if action=="po_cancel":
+        if state!="hasSend":
+            raise Denied("Hanya PO hasSend yang dapat dibatalkan")
+        safe_unreceived(row)
+        if args.reason not in {r["value"] for r in cancellation_reasons(broker,cookies)["reasons"]}:
+            raise Denied("Alasan pembatalan tidak terverifikasi")
+        path=PO+"cancelGoodsPurchaseOrder"
+        fields={"goodsPurchaseOrderId":args.record_id,"cancelReason":args.reason,"cancelNote":args.note}
+    else:
+        if state not in ("inDraft","auditFail","waitAudit","hasSend","finish","cancel","return") or not isinstance(row.get("accountNote"),str) or row["accountNote"]==args.note:
+            raise Denied("Catatan atau status PO tidak sesuai")
+        path=PO+"updateGoodsPurchaseOrderAccountNote"
+        fields={"goodsPurchaseOrderId":args.record_id,"accountNote":args.note}
+    return path,fields,{"record_id":args.record_id,"number":number,"status":state,"po_sha256":fingerprint(row)}
+
+
+def verify_purchase_change(broker,cookies,action,args,fields,target):
+    from seller.warehouse_catalog_extra import PO_FILTERS
+    # Query exact internal SN on the complete result, never rely on old page
+    # position after a status transition.
+    number=target["number"]
+    raw=checked(request_json(broker,cookies,"POST",PO+"searchGoodsPurchaseOrderList",{
+        **PO_FILTERS,"tab":"all","goodsPurchaseOrderNumValue":number,"page":1,"pageSize":20}))
+    data=rows(raw,"list")
+    total=raw.get("total")
+    if type(total) is not int or total!=len(data) or total>20:
+        raise BrokerError("Readback PO tidak lengkap; periksa native sebelum mengulang")
+    matches=[r for r in data if str(r.get("goodsPurchaseOrderId"))==args.record_id and r.get("goodsPurchaseOrderInternalSn")==number]
+    if action=="po_delete":
+        if data:
+            raise BrokerError("Penghapusan draft belum terverifikasi")
+    elif len(matches)!=1 or (action=="po_reject" and matches[0].get("status")!="auditFail") or (action=="po_cancel" and matches[0].get("status")!="cancel") or (action=="po_note" and matches[0].get("accountNote")!=fields["accountNote"]):
+        raise BrokerError("Perubahan PO belum terverifikasi; periksa native sebelum mengulang")
+    return True
+
 
 def plan(broker,cookies,action,args):
     secrets=[c["value"] for c in cookies]
@@ -198,17 +263,29 @@ def plan(broker,cookies,action,args):
         else:
             target["sku"]=verified_skus[0]
         return PO+"addGoodsPurchaseOrder",fields,target
-    if action in ("po_submit","po_approve"):
+    if action in ("po_cancel","po_note"):
+        return purchase_change(broker,cookies,action,args)
+    if action in ("po_submit","po_approve","po_reject","po_delete"):
         row,expected=po_row(broker,cookies,args)
         if not args.acknowledge_purchase:
             raise Denied("Konfirmasi dampak pembelian diperlukan")
+        if action in ("po_reject","po_delete") and (not isinstance(row.get("goodsPurchaseOrderInternalSn"),str) or not row["goodsPurchaseOrderInternalSn"] or len(row["goodsPurchaseOrderInternalSn"])>100):
+            raise Denied("Nomor internal PO belum terverifikasi")
         fields={"goodsPurchaseOrderIds":[args.record_id]}
-        if action=="po_approve":
-            fields.update(pass_=1,reason="")
-            fields["pass"]=fields.pop("pass_")
-        return PO+("batchSubmitAuditGoodsPurchaseOrder" if action=="po_submit" else "batchAuditGoodsPurchaseOrder"),fields,{
+        if action=="po_reject":
+            if not args.reason.strip():
+                raise Denied("Alasan penolakan audit wajib")
+            fields.update({"pass":0,"reason":args.reason})
+        elif action=="po_approve":
+            fields.update({"pass":1,"reason":""})
+        elif action=="po_delete":
+            safe_unreceived(row)
+        path={"po_submit":"batchSubmitAuditGoodsPurchaseOrder","po_approve":"batchAuditGoodsPurchaseOrder",
+              "po_reject":"batchAuditGoodsPurchaseOrder","po_delete":"batchDeleteGoodsPurchaseOrder"}[action]
+        return PO+path,fields,{
             "record":project(row,("goodsPurchaseOrderId","goodsPurchaseOrderInternalSn","status","customCurrency","goodsPurchaseOrderAmount","goodsPurchaseTotalNum"),secrets),
-            "status":expected,"line_count":len(row["goodsPurchaseOrderSkuList"]),"po_sha256":fingerprint(row)}
+            "status":row["status"],"number":row.get("goodsPurchaseOrderInternalSn"),
+            "line_count":len(row["goodsPurchaseOrderSkuList"]),"po_sha256":fingerprint(row)}
     if action=="po_receive":
         if not args.acknowledge_stock_receipt:
             raise Denied("Konfirmasi penerimaan stok diperlukan")
