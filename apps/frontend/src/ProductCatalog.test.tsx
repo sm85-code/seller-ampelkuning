@@ -60,7 +60,7 @@ it('filters native status and only queues local catalogue refresh for permitted 
  fireEvent.click(await screen.findByRole('button',{name:'Sinkronkan'}))
  await waitFor(()=>expect(calls.find(x=>x.path==='/api/sync/datasets')?.body).toEqual({account_id:'A',dataset:'products:shopee:onsale'}))
  expect(calls.some(x=>x.path.includes('/product-actions/'))).toBe(false)
- fireEvent.click(screen.getByRole('button',{name:'Semua',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'Semua'}))
  await screen.findByRole('button',{name:'Sinkronkan'})
  fireEvent.click(screen.getByRole('button',{name:'Sinkronkan'}))
  await waitFor(()=>expect(calls.filter(x=>x.path==='/api/sync/datasets').map(x=>(x.body as {dataset:string}).dataset)).toEqual(['products:shopee:onsale','products:shopee:onsale','products:tiktok:onsale','products:lazada:onsale']))
