@@ -31,4 +31,6 @@ Production stays on GIO, seller.ampelkuning.com, easyboss-mcp.ampelkuning.com. E
 
 PR #99–#106 extend manual/retail orders, scan inspection and warehouse returns, SKU matching, TikTok/Lazada draft editors, marketing campaign lifecycle, aftersales bookkeeping and shelf inventory/transfer. Retail creation explicitly disables native automation and ticket printing. These tools retain Super Admin authorization, typed input, verified ownership/state, dry run and one-time confirmation. The three paid Hot Sale features remain excluded. No automatic cancellation or ERP connection.
 
+Shelf inventory empty-state: native POST with an explicit null goodsSkuList and total is normalized only when both slot counters are zero and an independent warehouse-scoped inventory POST confirms an empty list and zero total. GET is not a verified pagination alternative; its default rows must not be used. Nonempty and ambiguous responses retain strict identity and pagination guards.
+
 Empty upstream inventories, drafts and returns are not populated with fictitious transactions. CI uses isolated fixtures; successful reads and mocked write contracts are not evidence of a completed real transaction. The per-page inventory continues to identify operations without verified contracts; do not claim full native parity.

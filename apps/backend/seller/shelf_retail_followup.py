@@ -16,6 +16,17 @@ ACTIONS={"shelf_move_stock","retail_order_multi"}
 def inventory(b,c,a):
     slot=one(all_slots(b,c,a.warehouse_id),"warehouseShelfCellId",a.slot_id)
     z=checked(request_json(b,c,"POST",ROOT+"searchWarehouseShelfCellStorageGoodsSkuList",{"warehouseShelfCellId":a.slot_id,"page":a.page,"pageSize":20}))
+    # The native POST returns explicit null/null for an empty slot. Do not
+    # confuse this with GET's unscoped/default list or accept missing fields.
+    if z.get("goodsSkuList",[]) is None and z.get("total",0) is None:
+        if any(type(slot.get(k)) not in (int,str) or str(slot[k])!="0" for k in ("stockNum","stuffCount")):
+            raise BrokerError("Inventaris slot kosong belum terverifikasi")
+        from seller.warehouse_catalog_extra import INV_FILTERS
+        warehouse_inventory=checked(request_json(b,c,"POST","/api/warehouse/goods/searchGoodsSkuWarehouseList",{
+            **INV_FILTERS,"warehouseId":a.warehouse_id,"page":1,"pageSize":20}))
+        if type(warehouse_inventory.get("total")) is not int or warehouse_inventory["total"]!=0 or warehouse_inventory.get("goodsSkuWarehouseList")!=[]:
+            raise BrokerError("Inventaris gudang kosong belum terverifikasi")
+        return {"slot":slot,"rows":[],"total":0,**page_info(0,a),"evidence":"native_null_empty_confirmed_warehouse"}
     out=[]; secrets=[x["value"] for x in c]
     for r in rows(z,"goodsSkuList"):
         item=string_ids(project(r,("goodsSkuWarehouseId","goodsSkuWarehouseStorageId","stockNum","lockedStockNum","availableStockNum"),secrets),("goodsSkuWarehouseId","goodsSkuWarehouseStorageId"))
