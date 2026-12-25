@@ -250,6 +250,32 @@ def test_total_value_before_pagination(dashboard,monkeypatch):
         d.commit()
     merged=get(c,"orders",platform="shopee",**q).json()
     assert merged["total"]==56 and merged["orders"][0]["platformOrderSn"]=="NEW"
+    # Print history filtering must operate before global pagination and respect
+    # the same account/store/package identity as the print badge.
+    from seller.models import OrderLabelPrint
+    with DB(env.db) as d:
+        source=d.get(SyncDataset,("A","orders:shopee"))
+        records=[dict(row) for row in source.snapshot]
+        for row in records:
+            if row["platformOrderSn"]=="ORDER-1":
+                row["gmtPrintWaybill"]="2026-12-24 13:00:00"
+        source.snapshot=records
+        d.add(OrderLabelPrint(account_id="A",store_id="OTHER",order_id="ORDER-2",
+                              package_id="2",printed_at=now()))
+        d.commit()
+    printed=get(c,"orders",platform="shopee",print_status="printed",**q).json()
+    assert printed["total"]==2 and {row["platformOrderSn"] for row in printed["orders"]}=={"ORDER-1","ORDER-2"}
+    assert all(row["label_printed_at"] for row in printed["orders"])
+    unprinted=[get(c,"orders",platform="shopee",print_status="unprinted",page=i,**q).json() for i in (1,2,3)]
+    assert all(result["total"]==54 for result in unprinted)
+    assert sum(len(result["orders"]) for result in unprinted)==54
+    assert all(row["label_printed_at"] is None for result in unprinted for row in result["orders"])
+    assert unprinted[0]["status_counts"]["to_ship"]==54
+    scoped_prints=get(session("staff"),"orders",platform="shopee",print_status="printed",**q).json()
+    assert scoped_prints["total"]==1 and scoped_prints["orders"][0]["platformOrderSn"]=="ORDER-1"
+    assert get(c,"order-counts",platform="shopee",tab="waitShip",print_status="printed").json()["count"]==2
+    assert get(c,"orders",platform="shopee",tab="submitPlatform",print_status="unprinted",**q).json()["total"]==0
+    assert get(c,"orders",print_status="invalid",**q).status_code==422
     assert get(c,"orders",platform="shopee",refresh_snapshot=True,**q).json()["refresh_pending"]
     assert get(c,"stores",platform="shopee",for_menu="orders",snapshot_only=True).json()["total"] is None
     with DB(env.db) as d:
