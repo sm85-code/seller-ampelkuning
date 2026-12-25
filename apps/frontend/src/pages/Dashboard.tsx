@@ -19,10 +19,10 @@ const paths:Record<Menu,string>={home:'summary',stores:'stores',orders:'orders',
 const orderKeys=['platformOrderSn','platform','shopDisplay','order_phase','logisticsNo','orderAmount','gmtOrderStart','gmtLastDelivery']
 const orderTabs={all:'Semua',waitProcess:'Perlu Diproses',waitShip:'Menunggu Kirim',submitPlatform:'Menunggu Konfirmasi Platform',waitReceiverConfirm:'Sedang Dikirim / Menunggu Penerimaan',finished:'Selesai',closed:'Ditutup / Batal / Retur'}
 const productKeys=['picUrl','itemTitle','title','platform','shopDisplay','salePrice','originalPrice','stock','skuCount','status']
-export function Dashboard({account,menu}:{account:Account;menu:Menu}){
+export function Dashboard({account,menu,freshOrders=false}:{account:Account;menu:Menu;freshOrders?:boolean}){
  const mobile=useCompactScreen()
- const fromPush=menu==='orders'&&new URLSearchParams(location.search).has('order_push')
- const [platform,setPlatform]=useState(()=>{const saved=menu==='orders'?(fromPush?null:sessionStorage.getItem('seller-order-platform')):menu==='reports'?sessionStorage.getItem('seller-report-platform'):null;return saved!==null&&['','shopee','tiktok','lazada'].includes(saved)?saved:menu==='orders'?'':'shopee'}),[tab,setTab]=useState(()=>fromPush?'all':sessionStorage.getItem('seller-order-tab')||'all'),[status,setStatus]=useState('onsale'),[keyword,setKeyword]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1),[store,setStore]=useState(''),[from,setFrom]=useState(()=>defaultOrderPeriod().from),[to,setTo]=useState(()=>defaultOrderPeriod().to),[basis,setBasis]=useState('start'),[data,setData]=useState<Row|null>(null),[detail,setDetail]=useState<Row|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[reload,setReload]=useState(0)
+ const fromPush=menu==='orders'&&(freshOrders||new URLSearchParams(location.search).has('order_push'))
+ const [platform,setPlatform]=useState(()=>{const saved=menu==='orders'?(fromPush?null:sessionStorage.getItem('seller-order-platform')):menu==='reports'?sessionStorage.getItem('seller-report-platform'):null;return saved!==null&&['','shopee','tiktok','lazada'].includes(saved)?saved:menu==='orders'?'':'shopee'}),[tab,setTab]=useState(()=>fromPush?'all':sessionStorage.getItem('seller-order-tab')||'all'),[status,setStatus]=useState('onsale'),[keyword,setKeyword]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1),[store,setStore]=useState(''),[from,setFrom]=useState(()=>defaultOrderPeriod().from),[to,setTo]=useState(()=>defaultOrderPeriod().to),[basis,setBasis]=useState('start'),[data,setData]=useState<Row|null>(null),[detail,setDetail]=useState<Row|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[reload,setReload]=useState(fromPush?1:0)
  const initialPeriod=()=>menu==='orders'&&!fromPush&&sessionStorage.getItem('seller-order-period')==='all'?{...emptyOrderPeriod}:defaultOrderPeriod()
  const [orderPeriod,setOrderPeriod]=useState<OrderPeriod>(initialPeriod),[pendingPeriod,setPendingPeriod]=useState<OrderPeriod>(initialPeriod)
  const [printStatus,setPrintStatus]=useState<PrintStatus>('all'),[pendingPrintStatus,setPendingPrintStatus]=useState<PrintStatus>('all')
@@ -43,7 +43,7 @@ export function Dashboard({account,menu}:{account:Account;menu:Menu}){
  const [autoShipping,setAutoShipping]=useState(false)
  const [counts,setCounts]=useState<Record<string,number|null>>({})
  const refreshAfterDetail=useRef(false)
- const refreshWanted=useRef(false)
+ const refreshWanted=useRef(fromPush)
  const refreshList=()=>{if(menu==="orders")refreshWanted.current=true;setReload(n=>n+1)}
  const activeFilter=menu==='orders'&&platform==='shopee'&&['waitProcess','waitShip'].includes(tab)
  const combinedActive=menu==='orders'&&!platform&&['waitProcess','waitShip'].includes(tab)
