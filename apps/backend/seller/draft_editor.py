@@ -12,7 +12,7 @@ from seller.retail_shelf_actions import one,fingerprint
 ROOT="/api/platform/shopee/move/collect_box/"
 MOVE="/api/platform/shopee/move/move_collect/"
 OPTIONS="easyboss_native_shopee_draft_editor_options"
-ACTIONS={"shopee_draft_create","shopee_draft_publish"}
+ACTIONS={"shopee_draft_create","shopee_draft_publish","product_drafts_publish_batch"}
 
 def require(condition,message):
     if not condition:raise Denied(message)
@@ -140,7 +140,49 @@ def publish_plan(b,c,a):
         "record_id":a.record_id,"title":a.expected_title,"store_id":a.store_id,"snapshot_sha256":fingerprint(detail),
         "settings_sha256":fingerprint(settings),"publishes_to_marketplace":True,"account_settings_unchanged":True}
 
+def publish_batch_plan(b,c,a):
+    """Queue 2–10 explicitly identified drafts, never auto-create or change settings."""
+    ids=[v.record_id for v in a.drafts]
+    require(a.acknowledge_publish and len(set(ids))==len(ids),
+            "Persetujuan publikasi massal dan ID draft unik wajib")
+    require(product_lifecycle.shop(b,c,a).get("site")=="ID","Hanya toko Indonesia")
+    root="/api/platform/"+a.platform+"/move/collect_box/"
+    move="/api/platform/"+a.platform+"/move/move_collect/"
+    data=xhr(b,c,"drafts_"+a.platform,{"platform":a.platform,"status":"unpublished","page":a.page,"page_size":20},[a.store_id])
+    selected=[]
+    for item in a.drafts:
+        row=one(data["drafts"],"collectBoxDetailId",item.record_id)
+        require(row.get("shopId")==a.store_id and row.get("title")==item.expected_title,
+                "Identitas draft atau judul berubah")
+        detail=checked(b,c,"GET",root+"getCollectItemInfo?"+urlencode({"detailId":item.record_id}),None).get("collectItemInfo")
+        require(isinstance(detail,dict) and str(detail.get("collectBoxDetailId"))==item.record_id
+                and str(detail.get("shopId"))==a.store_id and detail.get("title")==item.expected_title
+                and detail.get("site")=="ID" and detail.get("promotionId") in (None,"","0",0),
+                "Detail draft berubah atau terikat promosi")
+        selected.append({"record_id":item.record_id,"title":item.expected_title,"snapshot_sha256":fingerprint(detail)})
+    settings=checked(b,c,"GET",move+"getMoveCollectSetting",None).get("moveCollectSetting")
+    require(isinstance(settings,dict) and settings.get("isTiming")=="0" and str(settings.get("intervalMinute"))=="0",
+            "Pengaturan publikasi tidak langsung")
+    if a.platform=="shopee":
+        require(settings.get("itemStatus")=="NORMAL" and settings.get("mainImageIsShopNameWatermark")=="0"
+                and settings.get("isAddPromotion") in (None,"0",0) and settings.get("siteAndSettingMap")==[],
+                "Pengaturan publikasi Shopee bukan immediate standar")
+    quota=checked(b,c,"GET","/api/auth/account/getCurrMonthPublishInfo",None)
+    require(type(quota.get("totalNum")) is int and type(quota.get("usedNum")) is int
+            and 0<=quota["usedNum"]<=quota["totalNum"]-len(ids),"Kuota publikasi massal tidak mencukupi")
+    repeat=checked(b,c,"POST",move+"checkRepeatMoveCollectBoxDetail",{"detailIds":ids})
+    require(repeat.get("repeatMoveCollectBoxDetailList")==[],"Draft duplikat atau pemeriksaan tidak diketahui")
+    warning=checked(b,c,"POST",move+"checkMoveCollectBoxDetailByPriceWarning",{"detailIds":ids})
+    require(warning.get("priceWarningMoveCollectBoxDetailList")==[],"Peringatan harga belum diselesaikan")
+    return move+"saveMoveCollectTask",{"detailIds":ids,"isCheckPriceWarning":"1","isPublishRemainNum":0},{
+        "platform":a.platform,"store_id":a.store_id,"drafts":selected,"count":len(ids),
+        "remaining_quota":quota["totalNum"]-quota["usedNum"],
+        "settings_sha256":fingerprint(settings),"publishes_to_marketplace":True,"account_settings_unchanged":True}
+
+
 def plan(b,c,action,a):
+    if action=="product_drafts_publish_batch":
+        return publish_batch_plan(b,c,a)
     return create_plan(b,c,a) if action=="shopee_draft_create" else publish_plan(b,c,a)
 
 def check_response(action,result):
