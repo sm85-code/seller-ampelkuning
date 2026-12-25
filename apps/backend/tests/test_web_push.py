@@ -123,7 +123,7 @@ def test_push_sync_and_retry(dashboard,monkeypatch):
         rejected.append(order("20",gmtOrderStart=""))
         records.append(rejected[-1])
         refresh(d,"orders:shopee:waitProcess")
-        deliveries=d.scalars(select(PushDelivery)).all() 
+        deliveries=d.scalars(select(PushDelivery)).all()
         actual={(d.get(PushDevice,x.device_id).user_id,x.store_id) for x in deliveries}
         assert actual=={("admin","A"),("admin","X"),("super","A"),("super","X"),("staff","A")}
         assert all(x.payload["title"]=="Pesanan Baru • Shopee" for x in deliveries)
