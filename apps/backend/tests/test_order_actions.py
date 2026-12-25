@@ -147,6 +147,16 @@ def test_binding_and_response_validation():
     with pytest.raises(Denied): exact_order({"total":2,"packageList":[]},t)
     with pytest.raises(BrokerError): exact_order({"total":1,"packageList":[{}]},t)
     with pytest.raises(Denied): exact_order({"total":1,"packageList":[{"shopId":"A","orderInfo":{"platformOrderSn":"ORDER-A"}}]},t)
+    from seller.order_actions import LabelOrder, exact_label_order, OrderNotFound
+    from seller.order_label_history import native_stamp
+    target=LabelOrder(**TARGET,package_id="P")
+    with pytest.raises(Denied): exact_label_order({"total":2,"packageList":[]},target)
+    with pytest.raises(OrderNotFound): exact_label_order({"total":0,"packageList":[]},target)
+    package={"shopId":"A","opOrderPackageId":"P","orderInfo":{"platformOrderSn":"ORDER-A"}}
+    assert exact_label_order({"total":2,"packageList":[package,{**package,"opOrderPackageId":"Q"}]},target)[2]=="P"
+    assert native_stamp("2026-12-25 14:00:00").isoformat()=="2026-12-25T06:00:00+00:00"
+    assert native_stamp("2026-12-25T14:00:00").isoformat()=="2026-12-25T14:00:00+00:00"
+    assert native_stamp("invalid") is None
     row={"isSplit":0}
     assert blocked({"isSplit":1},{})
     assert blocked(row,{"appRefundStatus":"1"})

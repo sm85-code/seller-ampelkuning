@@ -5,6 +5,7 @@ import {ProductPhoto} from './ProductPhoto'
 import {DataFields,DataSection,rowArray,rowObject,shopName} from './CommerceDetails'
 import {notify} from './Feedback'
 import {courierText} from './trackingText'
+import {labelClosed,latestPrint} from './LabelPdf'
 
 export function OrderSummary({rows,counts,activeTab,onSelect,tabs,totalAmount,missingAmountCount,totalCount}:{rows:Row[];counts?:Record<string,number|null>;activeTab?:string;onSelect?:(tab:string)=>void;tabs?:Record<string,string>;totalAmount?:unknown;missingAmountCount?:unknown;totalCount?:unknown}){
  const count=(status:string)=>counts?counts[status]??'—':rows.filter(r=>r.order_status===status).length
@@ -36,7 +37,8 @@ function Items({row,detail=false}:{row:Row;detail?:boolean}){
 }
 export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;action?:ReactNode;shipping?:ReactNode;selection?:ReactNode;detail?:boolean}){
  const state=phase(row),tracking=row.logisticsNo||row.trackingNo
- const closed=['cancelled','return','unpaid','cancel_requested'].includes(state)||['cancelled','return','unpaid'].includes(String(row.order_status))
+ const closed=labelClosed(row)
+ const printed=latestPrint(row.label_printed_at,row.seller_printed_at,row.gmtPrintWaybill)
  const urgency=['to_process','to_ship','packed','ready_to_ship','awaiting_collection','to_process_easyboss'].includes(state)?deadline(row.gmtLastDelivery):''
  return <article className={'order-card '+(detail?'order-card-detail':'')}>
  {detail?<header className={'order-identities '+(selection?'has-selection':'')}>
@@ -53,7 +55,7 @@ export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;
   <div className="order-header-id"><small className="identity-label">No. Resi</small><CopyNumber value={tracking} label="Nomor resi" empty="-"/></div>
  </header>}
  <Items row={row} detail={detail}/>
- <div className="order-status-line"><span className={'status-badge status-'+state}>{orderStatus(row)}</span>{!closed&&(row.gmtPrintWaybill?<small>Resi dicetak {formatWib(row.gmtPrintWaybill)}</small>:row.gmtPrintWaybill===null?<small>Resi Belum Tercatat Dicetak</small>:null)}
+ <div className="order-status-line"><span className={'status-badge status-'+state}>{orderStatus(row)}</span>{printed?<span className="status-badge label-print-status label-printed" title="Waktu terbaru pengambilan PDF resmi dari Seller atau cetak yang tercatat di EasyBoss">Resi Dicetak · {formatWib(printed)}</span>:!closed?<span className="status-badge label-print-status label-unprinted">Resi Belum Tercatat Dicetak</span>:null}
  {state==='packed'&&<small>Belum dikonfirmasi siap dikirim di Lazada.</small>}</div>
  <dl className="order-dates order-facts"><div><dt>Tanggal Pesan</dt><dd>{formatWib(row.gmtOrderStart)}</dd></div><div className={urgency?'deadline':''}><dt>Batas Kirim</dt><dd>{formatWib(row.gmtLastDelivery)}{urgency&&<small>{urgency}</small>}</dd></div><div><dt>Metode Bayar</dt><dd>{String(row.isCod)==='1'?'COD':display(row.paymentMethod)}</dd></div><div><dt>Kota Tujuan</dt><dd>{display(row.city)}</dd></div></dl>
  <div className="order-money"><div><small>Toko</small><strong>{shopName(row)}</strong>{shopName(row)==='Nama toko belum tersedia'&&row.shopId!=null&&<small>ID toko: {display(row.shopId)}</small>}</div><div><small>Nilai Pesanan</small><strong>{formatField('orderAmount',row.orderAmount,row.currency)}</strong>{row.platform==='shopee'&&row.shopeeNetIncome!=null&&(!closed||Number(row.shopeeNetIncome)!==0)&&<div className="net-income"><small>Pendapatan Bersih{row.shopeeIncomeSettled===true?'':' (belum final)'}</small><strong>{formatRupiah(row.shopeeNetIncome)}</strong></div>}</div></div>
@@ -73,7 +75,7 @@ export function OrderDetail({row}:{row:Row}){
  return <div className="order-detail"><OrderCard row={row} detail/>
  <DataSection title="Pembayaran dan Nilai Transaksi" open><DataFields row={payment} keys={['productAmount','discountAmount','payAmount','estimatedShippingFee','actualShippingCost','commissionFee','escrowAmount','refundAmount','currency','gmtPay','gmtSettlement']} currency={row.currency}/>{Object.keys(extra).length>0&&<DataFields row={extra} currency={row.currency}/>}</DataSection>
  <DataSection title="Rincian Pendapatan dari EasyBoss"><p className="muted">Rincian pencairan marketplace. Ongkos kirim aktual ditampilkan pada bagian pembayaran & nilai transaksi.</p><DataFields row={settlement} currency={row.currency}/></DataSection>
- <DataSection title="Pengiriman dan Logistik" open><DataFields row={row} keys={['logisticsNo','logisticsCompany','logisticsMethod','deliveryOption','gmtReadyToShip','gmtDelivery','gmtFinish','gmtPrintWaybill','sellerNote','cancelBy','cancelReason','gmtRefund']}/></DataSection>
+ <DataSection title="Pengiriman dan Logistik" open><DataFields row={row} keys={['logisticsNo','logisticsCompany','logisticsMethod','deliveryOption','gmtReadyToShip','gmtDelivery','gmtFinish','label_printed_at','gmtPrintWaybill','seller_printed_at','sellerNote','cancelBy','cancelReason','gmtRefund']}/></DataSection>
  <DataSection title="Referensi dan Status Sumber"><p className="muted">Informasi sumber untuk pencocokan dengan EasyBoss atau marketplace. Status operasional Seller mengikuti kondisi pengiriman terkini.</p><DataFields row={row} keys={['platformPackageId','appPackageNo','platformPackageNo','platformOrderStatus','platformPackageStatus','logisticsChannel']}/></DataSection>
  {row.recipient!=null&&<DataSection title="Informasi Penerima"><DataFields row={rowObject(row.recipient)}/></DataSection>}
  </div>

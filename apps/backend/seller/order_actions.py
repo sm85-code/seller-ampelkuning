@@ -35,8 +35,8 @@ ARRANGE = "/api/order/package/arrangeOpOrderPackages"
 LABEL = "/api/order/waybill/getPackageIdAndWaybillPdfBase64Map"
 LABEL_STATES = {
     "shopee": {"SHIPPED", "TO_CONFIRM_RECEIVE", "COMPLETED"},
-    "tiktok": {"AWAITING_COLLECTION", "IN_TRANSIT", "DELIVERED", "COMPLETED"},
-    "lazada": {"packed", "ready_to_ship", "shipped", "delivered"},
+    "tiktok": {"AWAITING_COLLECTION", "IN_TRANSIT", "PARTIALLY_SHIPPING", "DELIVERED", "COMPLETED"},
+    "lazada": {"packed", "ready_to_ship", "shipped", "delivered", "confirmed"},
 }
 Action = Literal["options", "arrange", "label"]
 class OrderNotFound(Denied):
@@ -52,6 +52,9 @@ class OrderTarget(Args):
                           description="Nomor pesanan platform sebagai string: field platformOrderSn dari easyboss_list_orders. Bukan opOrderPackageId.")
     store_id: str = Field(min_length=1, max_length=100, pattern=ID_PATTERN,
                           description="ID toko sebagai string: field shopId dari pesanan yang sama.")
+
+class LabelOrder(OrderTarget):
+    package_id: str | None = Field(None,min_length=1,max_length=100,pattern=ID_PATTERN)
 
 class ArrangeOrder(OrderTarget, ShippingSelection):
     dry_run: bool = True
@@ -154,6 +157,20 @@ def exact_order(result, target):
         raise OrderNotFound(NOT_FOUND_HINT)
     return row, info, package_id
 
+def exact_label_order(result,target):
+    package_id=getattr(target,"package_id",None)
+    if package_id is None:
+        return exact_order(result,target)
+    items=result.get("packageList")
+    total=result.get("total")
+    if not isinstance(items,list) or type(total) is not int or total!=len(items) or total>5:
+        raise Denied("Daftar paket tidak lengkap")
+    matches=[r for r in items if isinstance(r,dict) and str(r.get("opOrderPackageId"))==package_id]
+    if len(matches)!=1:
+        raise OrderNotFound(NOT_FOUND_HINT)
+    return exact_order({"total":1,"packageList":matches},target)
+
+
 def blocked(row, info):
     return (row.get("isSplit") != 0 or any(row.get(k) for k in ("isOnHoldOrder", "isPendingStatus", "cancelOrder", "returnOrder"))
             or str(row.get("isIsolation")) == "1" or info.get("gmtRefund") or info.get("opOrderReturns")
@@ -170,13 +187,27 @@ def preview(row, info, package_id, target, cookies):
             "label_available": label_allowed(row, info)}
 
 def label_allowed(row, info):
+    from seller.mcp_read import normalized_status
+    state=normalized_status({**info,**{k:row.get(k) for k in ("platformPackageStatus","cancelOrder","returnOrder","appPackageOperateStatus")}},"all")
+    if state in ("cancelled","return","unpaid"):
+        return False
+    returns=info.get("opOrderReturns")
+    closed_returns=(state=="completed" and isinstance(returns,list) and bool(returns)
+        and all(isinstance(r,dict) and (r.get("status"),r.get("platformReturnStatus")) in
+                (("fail","CANCELLED"),("closed","RETURN_OR_REFUND_REQUEST_CANCEL")) for r in returns))
+    # Keep active refund/return, isolation and pending guards. Split packages
+    # are eligible only with issued tracking and exact package identity.
+    guard_row={**row,"isSplit":0} if row.get("isSplit")==1 and row.get("logisticsNo") and row.get("opOrderPackageId") else row
+    guard_info={**info,"opOrderReturns":[]} if closed_returns else info
+    if blocked(guard_row,guard_info):
+        return False
     platform = info.get("platform")
     if platform == "shopee" and info.get("platformOrderStatus") == "PROCESSED":
-        return (not blocked(row, info) and (raw_shopee_booked(row, info) or
+        return ((raw_shopee_booked(row, info) or
                 (row.get("appPackageOperateStatus") == "wait_ship" and bool(row.get("logisticsNo")))))
     if platform == "lazada" and info.get("platformOrderStatus") == "pending":
-        return not blocked(row, info) and row.get("platformPackageStatus") in LABEL_STATES["lazada"]
-    return (platform in LABEL_STATES and not blocked(row, info)
+        return row.get("platformPackageStatus") in LABEL_STATES["lazada"]
+    return (platform in LABEL_STATES
             and info.get("platformOrderStatus") in LABEL_STATES[platform]
             and (platform != "lazada" or not row.get("platformPackageStatus") or row["platformPackageStatus"] in LABEL_STATES[platform]))
 
@@ -230,8 +261,10 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
             cookies = broker._box.open(ciphertext, purpose="cookie", account_id=target.account_id)
             broker._identity(context, cookies, "cookie")
             tab = "waitProcess" if action == "arrange" else "all"
-            row, info, pid = exact_order(xhr(broker, cookies, "search", target.order_id, tab=tab), target)
-            require_tiktok_active(broker,cookies,info.get("platform"),target.store_id)
+            found=xhr(broker, cookies, "search", target.order_id, tab=tab)
+            row, info, pid = (exact_label_order if action=="label" else exact_order)(found,target)
+            if action!="label":
+                require_tiktok_active(broker,cookies,info.get("platform"),target.store_id)
             details = preview(row, info, pid, target, cookies)
             if action == "options" and details["supported_methods"]:
                 try:
@@ -325,6 +358,9 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                 details.update(pdf_label(xhr(broker, cookies, "label", target.order_id, pid), pid))
             if check_access(db, actor_id, target, action == "arrange") != (context, ciphertext):
                 raise Denied("Sesi berubah")
+            if action=="label" and channel=="dashboard":
+                from seller.order_label_history import record_print
+                details["seller_printed_at"]=record_print(db,target,pid)
             outcome = "ok"
             return details
     except (IdentityMismatch, SecretError):

@@ -126,6 +126,18 @@ class OrderWriteIntent(Base):
     package_id: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class OrderLabelPrint(Base):
+    """Successful Seller PDF retrieval; no label bytes or recipient data stored."""
+    __tablename__ = "order_label_prints"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id"), nullable=False)
+    store_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    order_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    package_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    printed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    __table_args__ = (Index("ix_order_label_prints_package","account_id","store_id","order_id","package_id","printed_at"),)
+
+
 class MCPOAuthClient(Base):
     __tablename__ = "mcp_oauth_clients"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

@@ -21,7 +21,8 @@ from seller.home_overview import read_home, permissions as home_permissions
 from seller.sales_report import report_summary
 from seller.store_display import display_names, store_key
 from seller.shipping_contract import ShippingInputError
-from seller.order_actions import OrderTarget, ArrangeOrder, execute
+from seller.order_actions import OrderTarget, LabelOrder, ArrangeOrder, execute
+from seller.order_label_history import attach_prints
 from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, PhotoUpload, ProductDenied, execute_product
 
 router = APIRouter(prefix="/api")
@@ -66,6 +67,8 @@ def read(db, request, user, aid, menu, key, args, store_id=None, *, record_audit
             # Never return counts, completeness or next-page hints derived from other stores.
             result = {field: result[field], "total": None, "complete": False,
                       "page": args.get("page", 1), "scope_filtered": True}
+        if key in ("orders","order_detail"):
+            result=attach_prints(db,aid,result)
         outcome = "ok"
         return result
     except Denied:
@@ -236,6 +239,7 @@ def period_orders(request, db, user, aid, store_id, query, bounds, *, include_to
         db.expire_all()
         if scope_for(db, user, aid, "orders", store_id) != allowed:
             fail(403, "Izin toko berubah. Muat ulang pesanan.")
+        result=attach_prints(db,aid,result)
         outcome = "ok"
         return result
     except Denied:
@@ -264,7 +268,7 @@ def orders(request: Request, account_id: str, platform: str = "", tab: str = "al
             resolve("orders",{"platform":platform,"tab":tab,"page":page,"page_size":page_size})
         except Denied:
             fail(403,"Akun atau parameter tidak diizinkan.")
-        return active_page(shopee_active(request,db,user,account_id,store_id),tab,page,page_size)
+        return attach_prints(db,account_id,active_page(shopee_active(request,db,user,account_id,store_id),tab,page,page_size))
     return read(db, request, user, account_id, "orders", "orders",
                 {"platform": platform, "tab": tab, "page": page, "page_size": page_size}, store_id, prefer_snapshot=prefer_snapshot)
 
@@ -389,7 +393,7 @@ def arrange_shipment(payload: ArrangeOrder, request: Request, user: User = Depen
     return order_action(request, user, db, "arrange", payload)
 
 @router.post("/dashboard/order-actions/label")
-def shipping_label(payload: OrderTarget, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
+def shipping_label(payload: LabelOrder, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
     # This endpoint only retrieves the already-issued PDF. Revalidate account,
     # store, package and lifecycle on every attempt. Never replay arrange.
     for attempt in range(2):
