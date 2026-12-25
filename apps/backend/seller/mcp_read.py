@@ -399,6 +399,9 @@ def _overview_data(broker, cookies):
         return dict(zip(jobs, pool.map(probe, jobs)))
 
 def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=False):
+    if key == "_dashboard_product_catalog":
+        from seller.product_catalog import live_catalog
+        return live_catalog(broker,cookies,arguments)
     if key == "_dashboard_sales_report":
         from seller.sales_report import native_finance
         return native_finance(broker,cookies,arguments)
@@ -498,6 +501,8 @@ def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_
         report_queries(arguments)
     elif key == "_dashboard_period_orders":
         resolve("orders", arguments["query"])
+    elif key == "_dashboard_product_catalog":
+        resolve("products_"+arguments["query"]["platform"],arguments["query"])
     elif key not in ("status", "_dashboard_overview", "_dashboard_shopee_active"):
         resolve(key, arguments)
     with broker._locked(account_id):

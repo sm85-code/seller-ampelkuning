@@ -311,3 +311,10 @@
 .store-card-meta .marketplace-logo{height:14px;width:14px}
 .store-card-meta .store-card-id,.store-card-meta .store-card-region{border-left:1px solid var(--line);padding-left:7px}
 @media(max-width:360px){.store-list-card{padding:8px;gap:5px}.store-card-meta{gap:5px}.store-card-meta .store-card-id,.store-card-meta .store-card-region{padding-left:5px}.store-card-meta .platform-pill{padding:2px 4px}}
+
+
+/* One catalogue refresh action, kept beside the section title at all widths. */
+.content[data-page="products"] .panel-head:has(.catalog-sync-button){flex-wrap:nowrap;align-items:center}
+.content[data-page="products"] .panel-head:has(.catalog-sync-button) h2{flex:1 1 auto;min-width:0}
+.catalog-sync-button{flex:none;white-space:nowrap;min-height:44px}
+.catalog-update{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin:-3px 0 10px}

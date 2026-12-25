@@ -12,6 +12,19 @@ def test_scoped_product_catalog(dashboard):
     url="/api/dashboard/product-catalog"
     def get(c,**args):return c.get(url,params={"account_id":"A",**args})
     assert get(a).status_code==404
+    assert get(b,fallback_live=True).status_code==403
+    fallback=get(a,fallback_live=True).json()
+    assert fallback["source"]=="live" and fallback["total"]==1 and fallback["can_refresh"]
+    assert fallback["products"][0]["shopId"]=="A" and fallback["synced_at"]
+    assert fallback["sync_status"]=="not_synced"
+    scoped=get(staff,fallback_live=True,keyword="SKU-A",search_by="sku").json()
+    assert scoped["source"]=="live" and scoped["total"]==1 and scoped["scoped_total"] and not scoped["can_refresh"]
+    assert get(a,fallback_live=True,keyword="White",search_by="sku").json()["total"]==1
+    assert get(a,fallback_live=True,keyword="A",search_by="id").json()["total"]==1
+    assert get(a,fallback_live=True,keyword="SKU-A",search_by="title").json()["total"]==0
+    assert get(a,fallback_live=True,status="offline").json()["products"][0]["status"]=="forsale"
+    assert get(a,fallback_live=True,store_id="B").json()["total"]==0
+    assert get(a,fallback_live=True,native_status="forsale").json()["total"]==0
     assert get(b).status_code==403
     assert get(staff,store_id="B").status_code==403
     products=[
@@ -60,6 +73,46 @@ def test_scoped_product_catalog(dashboard):
         d.get(User,"admin").module_overrides={"products":False};d.commit()
     assert get(a).status_code==403 and get(staff).status_code==403
 
+
+def test_catalog_fallback_fail_closed(dashboard,monkeypatch):
+    from seller import product_catalog as cat
+    from seller.easyboss import Denied
+    from seller.models import StaffScope
+    env,session=dashboard
+    a,staff=map(session,("admin","staff"))
+    url="/api/dashboard/product-catalog"
+    def get(c,**args):return c.get(url,params={"account_id":"A","fallback_live":True,**args})
+    def bad_read(*args,**kwargs):raise Denied("denied")
+    with monkeypatch.context() as m:
+        m.setattr(cat,"run_account",bad_read)
+        assert get(a).status_code==403
+    original=cat.xhr
+    for kind in ("incomplete","foreign","pagination"):
+        def bad_xhr(b,c,key,args,ids=()):
+            data=original(b,c,key,args,ids)
+            if key=="stores" and kind=="incomplete":return {**data,"complete":False}
+            if key.startswith("products_") and kind=="foreign":return {**data,"products":[{"shopId":"OTHER","itemId":"X","status":"onsale"}]}
+            if key.startswith("products_") and kind=="pagination":return {**data,"total":10}
+            return data
+        with monkeypatch.context() as m:
+            m.setattr(cat,"xhr",bad_xhr)
+            assert get(a).status_code==503
+    def duplicate(b,c,key,args,ids=()):
+        data=original(b,c,key,args,ids)
+        if key.startswith("products_"):return {**data,"products":data["products"]*2,"total":2}
+        return data
+    with monkeypatch.context() as m:
+        m.setattr(cat,"xhr",duplicate)
+        assert get(a,keyword="A").status_code==503
+    actual=cat.run_account
+    def changed(*args,**kw):
+        result=actual(*args,**kw)
+        with DB(env.db) as d:
+            d.get(StaffScope,("staff","A")).store_ids=["B"];d.commit()
+        return result
+    with monkeypatch.context() as m:
+        m.setattr(cat,"run_account",changed)
+        assert get(staff).status_code==403
 
 def test_catalog_mcp(dashboard):
     from seller.mcp_main import invoke

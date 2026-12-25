@@ -156,7 +156,7 @@ def mcp_env(db,monkeypatch):
             return httpx.Response(200,json={"result":"success","packageList":orders,"total":1})
         if path in [CATALOG[k].path for k in CATALOG if k.startswith("products_")]:
             assert parse_qs(req.content.decode())["shopId[0]"]==[a]
-            items=[{"itemId":a,"title":"Product "+a,"password":"hidden","status":parse_qs(req.content.decode())["status"][0]}]
+            items=[{"itemId":a,"shopId":a,"skus":[{"outerSkuId":"SKU-"+a,"skuSubName":"White"}],"title":"Product "+a,"password":"hidden","status":parse_qs(req.content.decode())["status"][0]}]
             if mode["error"]=="bad-product":
                 del items[0]["itemId"]
             if mode["error"]=="duplicate-product":
