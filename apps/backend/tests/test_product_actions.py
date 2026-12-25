@@ -237,7 +237,7 @@ def test_null_lazada_and_mcp(product_mock):
     assert listing[PRODUCT_DETAIL]["annotations"]["readOnlyHint"] is True
     assert PRODUCT_WRITE not in {x["name"] for x in directory(LEGACY_SCOPE)}
     _,tokens=login(e.client)
-    token=[REDACTED]"access_token"]
+    token=tokens["access_token"]
     assert call(e.client,token,PRODUCT_DETAIL,TARGET)["structuredContent"]["sku_available"]
     assert call(e.client,token,PRODUCT_WRITE,{**TARGET,"price":4})["structuredContent"]["dry_run"]
     assert call(e.client,token,PRODUCT_WRITE,{**TARGET,"price":4,"dry_run":False})["isError"]
