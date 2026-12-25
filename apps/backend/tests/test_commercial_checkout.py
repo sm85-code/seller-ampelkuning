@@ -145,6 +145,8 @@ def test_cancel_and_vip(dashboard):
     assert other.post(cancel,json={"revision":1}).status_code==404
     assert owner.post(cancel,json={"revision":2}).status_code==409
     assert owner.post(cancel,json={"revision":1}).json()["payment_status"]=="cancelled"
+    empty=owner.get('/api/billing/me',params={'page':2,'page_size':1}).json()
+    assert empty['items']==[] and empty['total']==0 and empty['page']==1
     assert owner.get("/api/service/me").json()["status"]=="vip"
     assert owner.post(cancel,json={"revision":2}).status_code==409
     assert owner.post(url+"/"+first["id"]+"/transfer",json={"revision":2}).status_code==409
@@ -154,3 +156,11 @@ def test_cancel_and_vip(dashboard):
     assert second["id"]!=first["id"]
     assert owner.post(url+"/"+second["id"]+"/transfer",json={"revision":1}).status_code==200
     assert owner.post(url+"/"+second["id"]+"/cancel",json={"revision":2}).status_code==409
+    third=owner.post(url,json={"plan_id":"bisnis","duration_months":1}).json()
+    for page,expected in ((1,third["id"]),(2,second["id"]),(3,second["id"])):
+        result=owner.get("/api/billing/me",params={"page":page,"page_size":1}).json()
+        assert result["total"]==2 and result["page"]==min(page,2)
+        assert [r["id"] for r in result["items"]]==[expected]
+    admin_result=sa.get("/api/admin/billing/invoices",params={"customer_id":"admin","page_size":10}).json()
+    assert admin_result["total"]==3
+    assert any(r["id"]==first["id"] and r["status"]=="cancelled" for r in admin_result["items"])

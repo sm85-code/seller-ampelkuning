@@ -115,22 +115,56 @@ it('requires explicit VIP package confirmation and displays the configured trans
  await waitFor(()=>expect(go).toHaveBeenCalledWith('billing'))
  expect(writes).toEqual([{plan_id:'starter',duration_months:1}])
 })
-it('cancels only after confirmation and removes payment actions',async()=>{
+it('cancels only after confirmation and removes the invoice from customer history',async()=>{
  const settings={bank_name:'BCA',bank_account:'1234567890',bank_holder:'Uji',whatsapp:'081234567890',discount_3:10,discount_6:15,annual_free_months:2}
  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
  const writes:unknown[]=[]
  vi.stubGlobal('fetch',vi.fn(async(path:string,init?:RequestInit)=>{
   if(path.endsWith('/cancel')){writes.push(JSON.parse(String(init?.body)));return json({...invoice,status:'cancelled',payment_status:'cancelled',revision:2})}
-  return json({items:[invoice],total:1,page:1,page_size:20,commercial_settings:settings,service})
+  return json({items:writes.length?[]:[invoice],total:writes.length?0:1,page:1,page_size:20,commercial_settings:settings,service})
  }))
  render(<BillingCustomer/>)
  const cancel=await screen.findByRole('button',{name:'Batalkan Tagihan'})
  fireEvent.click(cancel)
  expect(writes).toHaveLength(0)
  fireEvent.click(cancel)
- expect(await screen.findByText('Dibatalkan')).toBeInTheDocument()
+ expect(await screen.findByText('Belum Ada Tagihan.')).toBeInTheDocument()
+ expect(screen.queryByText('INV-TEST')).not.toBeInTheDocument()
+ expect(screen.queryByText('Dibatalkan')).not.toBeInTheDocument()
+ expect(screen.getByText(/0 tagihan/i)).toBeInTheDocument()
  expect(confirm).toHaveBeenCalledTimes(2)
  expect(writes).toEqual([{revision:1}])
  expect(screen.queryByRole('button',{name:'Saya Sudah Transfer'})).not.toBeInTheDocument()
  expect(screen.queryByRole('button',{name:'Batalkan Tagihan'})).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Muat Ulang'}))
+ expect(await screen.findByText('Belum Ada Tagihan.')).toBeInTheDocument()
+})
+it('refills a page after cancellation and moves back when the last page disappears',async()=>{
+ vi.spyOn(window,'confirm').mockReturnValue(true)
+ let rows=Array.from({length:22},(_,i)=>({...invoice,id:'test-'+i,number:'INV-'+i}))
+ const reads:number[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(path:string)=>{
+  if(path.endsWith('/cancel')){
+   const id=path.split('/').at(-2)
+   rows=rows.filter(r=>r.id!==id)
+   return json({status:'cancelled'})
+  }
+  const page=Number(new URL(path,'https://example.invalid').searchParams.get('page'))
+  reads.push(page)
+  return json({items:rows.slice((page-1)*20,page*20),total:rows.length,page,page_size:20,service})
+ }))
+ render(<BillingCustomer/>)
+ await screen.findByText('INV-0')
+ fireEvent.click(screen.getAllByRole('button',{name:'Batalkan Tagihan'})[0])
+ await screen.findByText('INV-20')
+ expect(screen.queryByText('INV-0')).not.toBeInTheDocument()
+ expect(screen.getByText(/21 tagihan/i)).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Berikutnya'}))
+ await screen.findByText('INV-21')
+ fireEvent.click(screen.getByRole('button',{name:'Batalkan Tagihan'}))
+ await screen.findByText('INV-1')
+ expect(screen.queryByText('INV-21')).not.toBeInTheDocument()
+ expect(screen.getByText(/Halaman 1.*20 tagihan/i)).toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'Berikutnya'})).toBeDisabled()
+ expect(reads).toEqual([1,1,2,1])
 })
