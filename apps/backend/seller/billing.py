@@ -108,11 +108,15 @@ def invoices_page(db,customer_id,status,page,page_size,admin=False):
     q=select(BillingInvoice)
     if customer_id:
         q=q.where(BillingInvoice.customer_id==customer_id)
+    if not admin:
+        q=q.where(BillingInvoice.status!="cancelled")
     if status=="verifying":
         q=q.where(BillingInvoice.status=="unpaid",BillingInvoice.customer_transferred_at.is_not(None))
     elif status:
         q=q.where(BillingInvoice.status==status)
     total=db.scalar(select(func.count()).select_from(q.subquery()))
+    if not admin:
+        page=min(page,max(1,(total+page_size-1)//page_size))
     rows=db.scalars(q.order_by(BillingInvoice.created_at.desc(),BillingInvoice.id).offset((page-1)*page_size).limit(page_size))
     return {"items":[invoice_view(r,admin) for r in rows],"total":total,"page":page,"page_size":page_size}
 
