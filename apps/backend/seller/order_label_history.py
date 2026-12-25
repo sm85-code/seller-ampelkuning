@@ -1,5 +1,8 @@
 """Overlay local successful PDF retrievals on scoped order projections."""
 from datetime import datetime, timedelta, timezone
+from typing import Literal
+
+PrintStatus = Literal["all", "unprinted", "printed"]
 from sqlalchemy import select, func, tuple_
 from seller.models import OrderLabelPrint, now
 
@@ -48,3 +51,17 @@ def attach_prints(db,account_id,result):
         enriched.append({**row,"seller_printed_at":seller.isoformat() if seller else None,
                          "label_printed_at":latest.isoformat() if latest else None})
     return {**result,"orders":enriched}
+
+
+def filter_prints(db, account_id, rows, status: PrintStatus):
+    """Filter the complete scoped list using the same timestamps as the card."""
+    if status == "all":
+        return rows
+    enriched = attach_prints(db, account_id, {"orders": rows})["orders"]
+    if status == "printed":
+        return [row for row in enriched if row["label_printed_at"] is not None]
+    closed = ("cancelled", "return", "unpaid", "cancel_requested")
+    return [row for row in enriched if row["label_printed_at"] is None
+            and row.get("order_status") not in closed and row.get("order_phase") not in closed
+            and (row.get("labelAvailable") is True or row.get("order_status") == "completed"
+                 or row.get("logisticsNo") or row.get("trackingNo"))]
