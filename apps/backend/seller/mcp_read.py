@@ -190,6 +190,9 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
     if key.startswith("products_"):
         products=[]
         for row in rows(result,"itemList"):
+            from seller.mcp_catalog import native_product_status
+            if row.get("status")!=native_product_status(a.status):
+                raise BrokerError("Status produk native tidak sesuai filter")
             item=string_ids(project(row,PRODUCT_FIELDS,secrets),("itemId","platformItemId","shopId"))
             if "skus" in row:
                 item["skus"]=[string_ids(project(s,SKU_FIELDS,secrets),("itemSkuId","platformSkuId","outerSkuId"))

@@ -18,17 +18,21 @@ def test_scoped_product_catalog(dashboard):
         {"itemId":"001","platformItemId":"PL-1","shopId":"A","itemTitle":"Partisi putih","status":"onsale","itemSku":"MAIN-A",
          "skus":[{"itemSkuId":"S-1","platformSkuId":"PS-1","outerSkuId":"SKU-ALPHA","skuSubName":"Merah"}]},
         {"itemId":"002","shopId":"B","itemTitle":"Partisi hitam","status":"forsale","skus":[{"outerSkuId":"SKU-SECRET"}]},
-        {"itemId":"003","shopId":"A","title":"Kandang","outerSkuId":"MAIN-C","skus":None},
+        {"itemId":"003","shopId":"A","title":"Kandang","status":"onsale","outerSkuId":"MAIN-C","skus":None},
     ]
     with DB(env.db) as d:
         d.add(SyncDataset(account_id="A",dataset="products:shopee:onsale",status="success",
-                          snapshot=products,row_count=3,synced_at=now(),interval_minutes=60))
+                          snapshot=[products[0],products[2]],row_count=2,synced_at=now(),interval_minutes=60))
+        d.add(SyncDataset(account_id="A",dataset="products:shopee:offline",status="success",
+                          snapshot=[products[1]],row_count=1,synced_at=now(),interval_minutes=60))
         d.commit()
     before=len(env.seen)
     v=get(a,keyword="partisi").json()
-    assert v["total"]==2 and not v["stale"] and not v["scoped_total"] and v["can_refresh"]
-    assert v["native_statuses"]==["forsale","onsale"]
-    assert get(a,native_status="forsale").json()["total"]==1
+    assert v["total"]==1 and not v["stale"] and not v["scoped_total"] and v["can_refresh"]
+    assert v["native_statuses"]==["onsale"]
+    assert get(a,native_status="forsale").json()["total"]==0
+    assert get(a,status="offline").json()["native_statuses"]==["forsale"]
+    assert get(a,status="offline",keyword="partisi").json()["total"]==1
     assert get(staff,native_status="forsale").json()["total"]==0
     assert get(staff).json()["native_statuses"]==["onsale"] and not get(staff).json()["can_refresh"]
     assert get(a,keyword="001",search_by="id").json()["products"][0]["itemId"]=="001"
@@ -36,11 +40,13 @@ def test_scoped_product_catalog(dashboard):
     for q in ("MAIN-A","SKU-ALPHA","S-1","PS-1","Merah","MAIN-C"):
         assert get(a,keyword=q,search_by="sku").json()["total"]==1
     assert get(a,keyword="SKU-ALPHA",search_by="title").json()["total"]==0
-    assert get(a,store_id="B").json()["total"]==1
+    assert get(a,store_id="B").json()["total"]==0
     page=get(staff,page=1,page_size=1).json()
     assert page["total"]==2 and page["scoped_total"] and page["next_page"]==2
     assert get(staff,page=2,page_size=1).json()["products"][0]["itemId"]=="003"
     assert get(staff,keyword="SECRET").json()["total"]==0
+    with DB(env.db) as d:
+        slot=d.get(SyncDataset,("A","products:shopee:offline"));slot.snapshot=products;slot.row_count=3;d.commit()
     assert get(a,status="offline").status_code==404
     assert get(a,page_size=51).status_code==422
     assert len(env.seen)==before
@@ -65,7 +71,7 @@ def test_catalog_mcp(dashboard):
         user=d.get(User,"super")
         assert invoke(d,env.broker,user,name,args,SCOPE)["isError"]
         d.add(SyncDataset(account_id="A",dataset="products:shopee:onsale",status="success",
-              snapshot=[{"shopId":"A","itemId":"P","itemNum":"PARENT-01"}],row_count=1,synced_at=now(),interval_minutes=60))
+              snapshot=[{"shopId":"A","itemId":"P","status":"onsale","itemNum":"PARENT-01"}],row_count=1,synced_at=now(),interval_minutes=60))
         d.commit()
         assert invoke(d,env.broker,user,name,args,SCOPE)["structuredContent"]["total"]==1
         assert invoke(d,env.broker,user,name,args,LEGACY_SCOPE)["structuredContent"]["total"]==1

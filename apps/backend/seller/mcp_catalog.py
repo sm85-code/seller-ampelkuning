@@ -111,6 +111,10 @@ class OrderCounts(Args):
 class OrderDetail(Args):
     order_number: str = Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
 
+def native_product_status(status):
+    """Seller's legacy offline selector is EasyBoss's actual forsale tab."""
+    return "forsale" if status=="offline" else "onsale"
+
 class Products(Page):
     platform: Platform = "shopee"
     status: Literal["onsale","offline"] = "onsale"
@@ -244,7 +248,7 @@ def payload(key,a,shop_ids=()):
     if key=="order_detail":
         return {"pageSize":5,"page":1,"appPackageTab":"all","platformOrderSns":a.order_number}
     if key.startswith("products_"):
-        return {"status":a.status,"sortType":"desc","sortField":"platformCreate","keywordType":"title",
+        return {"status":native_product_status(a.status),"sortType":"desc","sortField":"platformCreate","keywordType":"title",
                 "keywordContent":a.keyword,"shopId":list(shop_ids),"pageNo":a.page,"pageSize":a.page_size}
     if key in ("warehouse_goods_single","warehouse_goods_counts"):
         filters={"platformOuterSkuIdRp":"ss","goodsMode":"single","sortField":"gmtCreate","sortType":"desc"}

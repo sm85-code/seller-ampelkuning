@@ -102,9 +102,11 @@ def test_snapshot_pagination_and_fail_closed(monkeypatch):
     def read(key,args):
         assert key=='products_shopee' and args['status']=='offline'
         page=args['page']
-        return {'products':[{'itemId':str(page),'shopId':'S'}], 'total':2,
+        return {'products':[{'itemId':str(page),'shopId':'S','status':'forsale'}], 'total':2,
                 'complete':page==2,'next_page':None if page==2 else 2}
     assert len(eng.fetch_snapshot('products:shopee:offline',read))==2
+    with pytest.raises(eng.SyncError,match='product_status_mismatch'):
+        eng.fetch_snapshot('products:shopee:offline',lambda k,a:{**read(k,a),'products':[{'itemId':'P','status':'onsale'}]})
     def stores(key,args):
         assert key=='stores' and args=={'platform':'lazada'}
         return {'stores':[{'shopId':'S'}],'total':1,'complete':True}
@@ -214,7 +216,7 @@ def test_cache_and_scheduler(dashboard,monkeypatch):
         slot=d.get(SyncDataset,("A","orders:shopee"))
         slot.status="success";slot.synced_at=now();slot.row_count=2;slot.snapshot=[{"shopId":"A","platformOrderSn":"CACHE1"},{"shopId":"A","platformOrderSn":"CACHE2"}]
         product=d.get(SyncDataset,("A","products:shopee:onsale"))
-        product.status="success";product.synced_at=now();product.row_count=1;product.snapshot=[{"itemId":"CACHE","shopId":"A"}]
+        product.status="success";product.synced_at=now();product.row_count=1;product.snapshot=[{"itemId":"CACHE","shopId":"A","status":"onsale"}]
         d.commit()
         assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"all","page":1,"page_size":1})["next_page"]==2
         assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"all","page":2,"page_size":1})["complete"]
@@ -228,6 +230,11 @@ def test_cache_and_scheduler(dashboard,monkeypatch):
         assert eng.cached_read(d,"A","orders",{"platform":"shopee","tab":"closed","page":1,"page_size":1}) is None
         assert eng.cached_read(d,"A","products_shopee",{"platform":"shopee","status":"onsale","keyword":"filter","page":1,"page_size":1}) is None
         assert eng.cached_read(d,"A","products_shopee",{"platform":"shopee","status":"onsale","keyword":"","page":1,"page_size":1})["products"][0]["itemId"]=="CACHE"
+        old=product.snapshot
+        product.snapshot=[{"itemId":"CACHE","status":"forsale"}]
+        d.flush()
+        assert eng.cached_read(d,"A","products_shopee",{"platform":"shopee","status":"onsale","keyword":"","page":1,"page_size":1}) is None
+        product.snapshot=old;d.flush()
         d.get(SyncDataset,("A","tracking:normal")).interval_minutes=None;d.commit()
         eng.seed_schedules(d);assert d.get(SyncDataset,("A","tracking:normal")).interval_minutes is None
         assert eng.cached_overview(d,"A") is not None
