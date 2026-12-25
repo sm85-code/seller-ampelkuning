@@ -159,7 +159,7 @@ def test_native_variant_reorder_preserves_models(product_mock,monkeypatch):
             fresh["logisticList"][0]["estimatedShippingFee"]=len(reads)*100
             return httpx.Response(200,json={"result":"success","itemDetail":fresh})
         if path.endswith("getVariationTree"):
-            return httpx.Response(200,json={"result":"success","standardiseVariationList":[{"variationName":"Standard"}]})
+            return httpx.Response(200,json={"result":"success","standardiseVariationList":[{"variationName":"Standard","variationId":11,"variationGroupList":[{"variationGroupId":12,"variationOptionList":[{"variationOptionId":13,"variationOptionName":"One"},{"variationOptionId":14,"variationOptionName":"Two"}]}]}]})
         if path.endswith("saveEditItem"):
             assert args["shopId"]==["A"] and args["platformItemId"]==["PLATFORM"]
             detail=json.loads(args["itemDetailJson"][0]);writes.append(deepcopy(detail))
@@ -185,3 +185,17 @@ def test_native_variant_reorder_preserves_models(product_mock,monkeypatch):
     assert {m["modelId"]:{k:v for k,v in m.items() if k!="tierIndexList"} for m in detail["modelList"]}=={m["modelId"]:{k:v for k,v in m.items() if k!="tierIndexList"} for m in original["modelList"]}
     for bad in ({**original,"modelList":[]},{**original,"standardiseTierVariation":[]},{**original,"modelList":[original["modelList"][0]]*2}):
         with pytest.raises(Denied):variants.snapshot(bad,[])
+    detail=deepcopy(original)
+    detail["standardiseTierVariation"]=[{"variationId":11,"variationName":"Standard","variationGroupId":12,"variationOptionList":[{"variationOptionId":13,"variationOptionName":"One"},{"variationOptionId":14,"variationOptionName":"Two"}]}]
+    standard_axis={"source_index":0,"name":"Standard","options":[{"source_index":1,"name":"Two"},{"source_index":0,"name":"One"}]}
+    args={"attribute":"variants","variant_axes":[standard_axis]}
+    dry=post(c,"attribute",**args)
+    assert dry.status_code==200,dry.text
+    assert post(c,"attribute",attribute="variants",variant_axes=[{**standard_axis,"name":"Renamed"}]).status_code==403
+    assert post(c,"attribute",attribute="variants",variant_axes=[{**standard_axis,"options":[{"source_index":1,"name":"Other"},{"source_index":0,"name":"One"}]}]).status_code==403
+    applied=post(c,"attribute",**args,dry_run=False,confirm=True,intent_token=dry.json()["intent_token"])
+    assert applied.status_code==200 and applied.json()["applied"],applied.text
+    assert [o["variationOptionId"] for o in detail["standardiseTierVariation"][0]["variationOptionList"]]==[14,13]
+    assert detail["standardiseTierVariation"][0]["variationGroupId"]==12
+    assert {m["modelId"]:m["tierIndexList"] for m in detail["modelList"]}=={"SKU":[1],"SKU2":[0]}
+    variants.verify_standard({"variationId":11,"variationName":"Standard","variationOptionList":[{"variationOptionId":0,"variationOptionName":"Custom"}]},[{"variationId":11,"variationName":"Standard"}],[])

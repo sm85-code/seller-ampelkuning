@@ -55,6 +55,25 @@ def site_for(detail):
     require(site=="ID")
     return site
 
+def parent_rules(raw):
+    if not isinstance(raw,list) or len(raw)>100:
+        return None
+    result=[]
+    for p in raw:
+        if not isinstance(p,dict) or set(p)!={"parentAttributeId","parentValueId","isMandatory"} or type(p["isMandatory"]) is not bool:
+            return None
+        result.append({"id":ident(p["parentAttributeId"]),"value":ident(p["parentValueId"]),"required":p["isMandatory"]})
+    return result
+
+def matching(rules,selected):
+    return [p for p in rules or [] if p["value"] in selected.get(p["id"],[])]
+
+def active(rules,selected):
+    return rules is not None and (not rules or bool(matching(rules,selected)))
+
+def mandatory(rules,selected,base):
+    return any(p["required"] for p in matching(rules,selected)) if rules else base
+
 def custom_schema(a,secrets):
     # Native Shopee TEXT_FILED serializes custom values with valueId=0.
     if a.get("inputType")!="TEXT_FILED" or a.get("attributeType") not in ("STRING_TYPE","NO_VALIDATE_TYPE","FLOAT_TYPE","INT_TYPE"):
@@ -63,27 +82,24 @@ def custom_schema(a,secrets):
         return None
     units=a.get("attributeUnit")
     parents=a.get("parentAttributeList")
-    if not isinstance(units,list) or len(units)>100 or not isinstance(parents,list) or len(parents)>1:
+    if not isinstance(units,list) or len(units)>100 or not isinstance(parents,list):
         return None
     if any(not isinstance(u,str) or not u or len(u)>30 or safe_value(u,secrets)!=u for u in units):
         return None
-    parent=None
-    if parents:
-        p=parents[0]
-        if not isinstance(p,dict) or set(p)!={"parentAttributeId","parentValueId","isMandatory"} or type(p["isMandatory"]) is not bool:
-            return None
-        parent={"id":ident(p["parentAttributeId"]),"value":ident(p["parentValueId"]),"required":p["isMandatory"]}
-    return {"type":a["attributeType"],"units":units,"parent":parent}
+    rules=parent_rules(parents)
+    if rules is None:
+        return None
+    return {"type":a["attributeType"],"units":units,"parent":rules[0] if len(rules)==1 else None,"parents":rules}
 
 
 def custom_row(spec,value,unit,selected,secrets,required):
     require(spec is not None)
-    parent=spec["parent"]
-    require(parent is None or parent["value"] in selected.get(parent["id"],[]))
+    rules=spec["parents"]
     require(value==value.strip() and safe_value(value,secrets)==value and all(ord(c)>=32 for c in value))
     if not value:
-        require(not unit and not required and not (parent and parent["required"]))
+        require(not unit and (not active(rules,selected) or not mandatory(rules,selected,required)))
         return []
+    require(active(rules,selected))
     require(unit in spec["units"] if spec["units"] else not unit)
     if spec["type"] in ("FLOAT_TYPE","INT_TYPE"):
         require(bool(re.fullmatch(r"[0-9]{1,12}" if spec["type"]=="INT_TYPE" else r"[0-9]{1,12}(?:\.[0-9]{1,6})?",value)))
@@ -130,11 +146,12 @@ def schema(broker,cookies,target,cid,site):
             original=label(v.get("originalValue" if sh else "name"),secrets)
             display=label((v.get("translateValue") or original) if sh else original,secrets)
             options[vkey]={"id":vkey,"name":display,"original":original,
-                            "dependent":bool(v.get("parentAttributeList"))}
+                            "parents":parent_rules(v.get("parentAttributeList",[])) if sh else ([] if not v.get("parentAttributeList") else None)}
         multiple=a.get("inputType") in ("MULTIPLE_SELECT","MULTIPLE_SELECT_COMBO_BOX") if sh else a.get("isMultipleSelected") is True
-        editable=(a.get("inputType") in ("DROP_DOWN","COMBO_BOX","MULTIPLE_SELECT","MULTIPLE_SELECT_COMBO_BOX") and not a.get("parentAttributeList") and not a.get("attributeUnit") if sh else a.get("attributeType")==3)
+        rules=parent_rules(a.get("parentAttributeList",[])) if sh else []
+        editable=(a.get("inputType") in ("DROP_DOWN","COMBO_BOX","MULTIPLE_SELECT","MULTIPLE_SELECT_COMBO_BOX") and rules is not None and not a.get("attributeUnit") if sh else a.get("attributeType")==3)
         attrs[key]={"id":key,"name":name,"required":a["isMandatory"],"multiple":multiple,"editable":editable,
-                    "options":options,"custom":custom_schema(a,secrets) if sh else None}
+                    "options":options,"parents":rules,"custom":custom_schema(a,secrets) if sh else None}
     return attrs,brandmap,config
 
 def canonical_rows(rows,platform,detail=False):
@@ -171,8 +188,8 @@ def editor_options(broker,cookies,target,detail):
     current=canonical_rows(detail.get("attributeList" if target.platform=="shopee" else "productAttributes") or [],target.platform,True) if chosen==cid else {}
     out=[]
     for a in attrs.values():
-        opts=[{"id":v["id"],"name":v["name"]} for v in a["options"].values() if not v["dependent"]]
-        out.append({k:a[k] for k in ("id","name","required","multiple","editable","custom")}|{"options":opts,"current":current.get(a["id"],[])})
+        opts=[{"id":v["id"],"name":v["name"],"parents":v["parents"]} for v in a["options"].values() if v["parents"] is not None]
+        out.append({k:a[k] for k in ("id","name","required","multiple","editable","custom","parents")}|{"options":opts,"current":current.get(a["id"],[])})
     term=target.brand_query.casefold().strip()
     choices=[{"id":key,"name":b["brandName"]} for key,b in brands.items() if term in b["brandName"].casefold() or term==key][:100]
     current_brand=detail.get("brand")
@@ -214,31 +231,38 @@ def plan(broker,cookies,target,detail,item,old):
     current_rows={ident(a["attributeId"]):a for a in old[attrkey]} if chosen==cid else {}
     custom=target.category_custom_values or {}
     require(not custom or (sh and chosen==cid and set(custom)<=set(attrs) and not set(custom)&set(selection)))
-    selected={aid:[v[0] for v in vals] for aid,vals in original.items()}
+    selected={aid:[v[0] for v in vals] for aid,vals in original.items()} if chosen==cid else {}
     selected.update(selection)
+    selected.update({aid:["0"] if change.value else [] for aid,change in custom.items()})
     newrows=[]
     for aid,a in attrs.items():
         values=selection.get(aid)
+        rules=a["parents"]
+        # Match the native OR semantics. Unsupported rules are never guessed.
+        visible=active(rules,selected) and (not a["options"] or any(active(v["parents"],selected) for v in a["options"].values()))
+        need=visible and mandatory(rules,selected,a["required"])
         if aid in custom:
             change=custom[aid]
             rowvalues=custom_row(a["custom"],change.value,change.unit,selected,secrets,a["required"])
         elif values is not None:
             require(a["editable"] and len(values)<=100 and len(set(values))==len(values) and (a["multiple"] or len(values)<=1))
-            require(all(v in a["options"] and not a["options"][v]["dependent"] for v in values))
+            require(all(v in a["options"] and active(a["options"][v]["parents"],selected) for v in values))
             chosen_values=[a["options"][v] for v in values]
             rowvalues=[{"valueId":int(v["id"]),"valueName":v["name"],"valueUnit":"","originalValueName":v["original"]} if sh else {"valueId":v["id"],"valueName":v["original"]} for v in chosen_values]
         else:
             rowvalues=deepcopy(current_rows.get(aid,{}).get("valueList" if sh else "attributeValues",[]))
             if sh:
                 rowvalues=[{**v,"originalValueName":v.get("valueName","")} for v in rowvalues]
-        if custom and a["custom"] and a["custom"]["parent"]:
-            parent=a["custom"]["parent"]
-            active=parent["value"] in selected.get(parent["id"],[])
-            require(active or not rowvalues)
-            require(not (active and parent["required"]) or bool(rowvalues))
-        require(not a["required"] or bool(rowvalues))
+        # Validate retained values too, even when only a parent was edited.
+        # Legacy unknown choices are retained only if they are still visible.
+        require(rules is not None or not (selection or custom))
+        require(visible or not rowvalues)
+        for v in rowvalues:
+            option=a["options"].get(str(v["valueId"]))
+            require(option is None or active(option["parents"],selected))
+        require(not need or bool(rowvalues))
         if sh:
-            newrows.append({"attributeId":int(aid),"attributeName":a["name"],"isRequire":a["required"],"valueList":rowvalues,"unit":(rowvalues[0].get("valueUnit") or "") if rowvalues else ""})
+            newrows.append({"attributeId":int(aid),"attributeName":a["name"],"isRequire":need,"valueList":rowvalues,"unit":(rowvalues[0].get("valueUnit") or "") if rowvalues else ""})
         elif rowvalues:
             newrows.append({"attributeId":aid,"attributeName":a["name"],"attributeValues":rowvalues})
     # Keep legacy attributes not present in a refreshed schema when editing the

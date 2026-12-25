@@ -1,6 +1,6 @@
 """Shopee native live variant editor: preserve every model identity.
 The official full editor saves itemDetailJson, not the generic batch SKU form.
-Only existing custom axes/options are accepted; no SKU creation or deletion.
+Existing custom and verified category-standard axes can be reordered; no SKU creation or deletion.
 """
 from copy import deepcopy
 from itertools import product
@@ -25,6 +25,34 @@ def name(v,c):
     require(isinstance(v,str) and v.strip()==v and 1<=len(v)<=30 and safe_value(v,[x["value"] for x in c],30)==v and all(ord(x)>=32 for x in v))
     return v
 
+def identity(v):
+    require(type(v) in (int,str) and str(v).isascii() and str(v).isdigit() and len(str(v))<=30)
+    return str(v)
+
+def axis_ids(axis):
+    vid=identity(axis.get("variationId"))
+    gid=identity(axis.get("variationGroupId") or 0)
+    return vid,gid
+
+def verify_standard(axis,standard,c):
+    vid,gid=axis_ids(axis)
+    matches=[a for a in standard if str(a.get("variationId"))==vid and a["variationName"]==axis["variationName"]]
+    require(len(matches)==1)
+    groups=matches[0].get("variationGroupList") or []
+    require(isinstance(groups,list) and all(isinstance(g,dict) for g in groups))
+    options=[]
+    if groups:
+        matched=[g for g in groups if str(g.get("variationGroupId",0))==gid]
+        require(len(matched)==1)
+        options=matched[0].get("variationOptionList") or []
+    else:
+        require(gid=="0")
+    require(isinstance(options,list) and all(isinstance(o,dict) for o in options))
+    for opt in axis["variationOptionList"]:
+        oid=identity(opt["variationOptionId"])
+        choices=[o for o in options if o.get("variationOptionName")==opt["variationOptionName"]]
+        require((oid=="0" and not choices) or (len(choices)==1 and str(choices[0].get("variationOptionId"))==oid))
+
 def stable(d):
     """Canonicalize only identified unordered collections, never variant options."""
     value=deepcopy(d)
@@ -47,12 +75,16 @@ def snapshot(d,c):
     models=d.get("modelList")
     require(isinstance(axes,list) and 1<=len(axes)<=2 and isinstance(models,list) and 2<=len(models)<=100)
     for axis in axes:
-        require(isinstance(axis,dict) and axis.get("variationId")==0 and axis.get("variationGroupId",0)==0)
+        require(isinstance(axis,dict))
+        vid,gid=axis_ids(axis)
+        require(vid!="0" or gid=="0")
         name(axis.get("variationName"),c)
         opts=axis.get("variationOptionList")
         require(isinstance(opts,list) and 1<=len(opts)<=100)
         for opt in opts:
-            require(isinstance(opt,dict) and opt.get("variationOptionId")==0)
+            require(isinstance(opt,dict))
+            oid=identity(opt.get("variationOptionId"))
+            require(vid!="0" or oid=="0")
             name(opt.get("variationOptionName"),c)
         require(len({o["variationOptionName"].casefold() for o in opts})==len(opts))
     require(len({a["variationName"].casefold() for a in axes})==len(axes))
@@ -68,7 +100,7 @@ def snapshot(d,c):
         seen.add(tuple(idx));ids.add(str(m["modelId"]))
         out[str(m["modelId"])]={"indices":idx,"sku":sku,"price":number(m["priceInfo"].get("originalPrice")),"stock":number(m["stockInfo"].get("currentStock")),"reserved":number(m["stockInfo"].get("reservedStock",0))}
     require(seen==combos)
-    return {"other_fields_sha256":digest(stable({k:d.get(k) for k in ("itemName","description","categoryId","attributeList","brand","imageUrls","logisticList","dimension","weight","preOrder","sizeChartInfo","certificationInfoList","itemSku")})),"axes":[{"name":a["variationName"],"options":[o["variationOptionName"] for o in a["variationOptionList"]]} for a in axes],"models":out}
+    return {"other_fields_sha256":digest(stable({k:d.get(k) for k in ("itemName","description","categoryId","attributeList","brand","imageUrls","logisticList","dimension","weight","preOrder","sizeChartInfo","certificationInfoList","itemSku")})),"axes":[{"name":a["variationName"],"variation_id":axis_ids(a)[0],"group_id":axis_ids(a)[1],"options":[o["variationOptionName"] for o in a["variationOptionList"]],"option_ids":[identity(o["variationOptionId"]) for o in a["variationOptionList"]]} for a in axes],"models":out}
 
 def plan(b,c,a,pid):
     d=read(b,c,a,pid)
@@ -82,18 +114,25 @@ def plan(b,c,a,pid):
     standard=rows(r,"standardiseVariationList")
     require(all(isinstance(x,dict) and isinstance(x.get("variationName"),str) for x in standard))
     blocked={x["variationName"].casefold() for x in standard}
-    require(not blocked.intersection({x["name"].casefold() for x in before["axes"]}|{x.name.casefold() for x in requested}))
     new=deepcopy(d)
     axes=[];maps=[]
     for spec in requested:
         axis=deepcopy(d["standardiseTierVariation"][spec.source_index])
         opts=axis["variationOptionList"]
         require(sorted(x.source_index for x in spec.options)==list(range(len(opts))))
+        vid,_=axis_ids(axis)
+        if vid=="0":
+            require(axis["variationName"].casefold() not in blocked and spec.name.casefold() not in blocked)
+            axis.pop("variationGroupId",None)
+        else:
+            verify_standard(axis,standard,c)
+            require(spec.name==axis["variationName"])
         axis["variationName"]=name(spec.name,c)
-        axis.pop("variationGroupId",None)
         mapped=[]
         for option in spec.options:
-            o=deepcopy(opts[option.source_index]);o["variationOptionName"]=name(option.name,c);mapped.append(o)
+            o=deepcopy(opts[option.source_index])
+            require(vid=="0" or option.name==o["variationOptionName"])
+            o["variationOptionName"]=name(option.name,c);mapped.append(o)
         axis["variationOptionList"]=mapped;axes.append(axis)
         maps.append({o.source_index:i for i,o in enumerate(spec.options)})
     new["standardiseTierVariation"]=axes

@@ -142,5 +142,10 @@ def test_catalogue_custom_value_guard():
     assert cat.custom_row(parent,"REG-EXAMPLE","",{"1":["2"]},[],False)
     with pytest.raises(Denied):cat.custom_row(parent,"REG-EXAMPLE","",{"1":["1"]},[],False)
     with pytest.raises(Denied):cat.custom_row(parent,"","",{"1":["2"]},[],False)
+    assert cat.custom_row(parent,"","",{"1":["1"]},[],False)==[]
+    multi=cat.custom_schema({**base,"parentAttributeList":[{"parentAttributeId":1,"parentValueId":2,"isMandatory":True},{"parentAttributeId":3,"parentValueId":4,"isMandatory":False}]},[])
+    assert cat.custom_row(multi,"example","",{"3":["4"]},[],False)
+    assert cat.custom_row(multi,"","",{"3":["4"]},[],False)==[]
+    assert cat.parent_rules("invalid") is None
     assert cat.canonical_rows([{"attributeId":1,"attributeValueList":[{"valueId":0,"customValue":"custom","valueUnit":"cm"}]}],"shopee",True)=={"1":[["0","cm","custom"]]}
     assert cat.canonical_rows([{"attributeId":1,"valueList":[{"valueId":0,"valueName":"custom","valueUnit":"cm"}]}],"shopee")=={"1":[["0","cm","custom"]]}

@@ -3,10 +3,11 @@ import {api,err,type Account,type Row} from '../api'
 import {Alert} from '../App'
 import {Sheet} from '../ui/Sheet'
 import {notify,useOnline} from '../ui/Feedback'
-type Choice={id:string;name:string}
+type ParentRule={id:string;value:string;required:boolean}
+type Choice={id:string;name:string;parents?:ParentRule[]|null}
 type CustomValue={value:string;unit:string}
-type CustomSpec={type:string;units:string[];parent:{id:string;value:string;required:boolean}|null}
-type Attribute={id:string;name:string;required:boolean;multiple:boolean;editable:boolean;options:Choice[];current:string[][];custom?:CustomSpec|null}
+type CustomSpec={type:string;units:string[];parent:ParentRule|null;parents?:ParentRule[]}
+type Attribute={id:string;name:string;required:boolean;multiple:boolean;editable:boolean;options:Choice[];current:string[][];custom?:CustomSpec|null;parents?:ParentRule[]|null}
 type CategoryData={categories:Choice[];selected:string;current:string;attributes:Attribute[];brands:Choice[];brand_id:string;size_chart_supported:boolean}
 export function CategoryEditor({account,product,platform,status,refresh}:{account:Account;product:Row;platform:string;status:string;refresh:()=>void}){
  const [data,setData]=useState<CategoryData|null>(null),[category,setCategory]=useState(''),[filter,setFilter]=useState(''),[brand,setBrand]=useState(''),[brandQuery,setBrandQuery]=useState(''),[changes,setChanges]=useState<Record<string,string[]>>({}),[ack,setAck]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[preview,setPreview]=useState<Row|null>(null)
@@ -27,12 +28,19 @@ export function CategoryEditor({account,product,platform,status,refresh}:{accoun
   }catch(e){setError(err(e))}finally{pending.current=false;setBusy(false)}
  }
  const migration=!!data&&category!==data.current
- const customActive=(a:Attribute)=>!a.custom?.parent||(changes[a.custom.parent.id]??data?.attributes.find(p=>p.id===a.custom?.parent?.id)?.current.map(v=>v[0])??[]).includes(a.custom.parent.value)
  const currentCustom=(a:Attribute):CustomValue=>customChanges[a.id]??{value:a.current[0]?.[2]??'',unit:a.current[0]?.[1]??''}
- const customInvalid=data?.attributes.some(a=>a.custom&&Object.prototype.hasOwnProperty.call(customChanges,a.id)&&(!customActive(a)||!!currentCustom(a).value.trim()&&a.custom.units.length>0&&!a.custom.units.includes(currentCustom(a).unit)))
- const missing=data?.attributes.some(a=>a.custom&&!migration?customActive(a)&&(a.required||a.custom.parent?.required)&&!currentCustom(a).value.trim():a.required&&!(changes[a.id]??a.current.map(v=>v[0])).length)
+ const selectedIds=(id:string)=>Object.prototype.hasOwnProperty.call(customChanges,id)?(customChanges[id].value?['0']:[]):changes[id]??data?.attributes.find(p=>p.id===id)?.current.map(v=>v[0])??[]
+ const matches=(rules:ParentRule[]|null|undefined)=>rules?.filter(p=>selectedIds(p.id).includes(p.value))??[]
+ const active=(rules:ParentRule[]|null|undefined)=>rules!==null&&(!rules?.length||matches(rules).length>0)
+ const rulesFor=(a:Attribute)=>a.parents!==undefined?a.parents:a.custom?.parents??(a.custom?.parent?[a.custom.parent]:[])
+ const optionsFor=(a:Attribute)=>a.options.filter(o=>active(o.parents))
+ const customActive=(a:Attribute)=>active(rulesFor(a))&&(!a.options.length||optionsFor(a).length>0)
+ const required=(a:Attribute)=>customActive(a)&&(rulesFor(a)?.length?matches(rulesFor(a)).some(p=>p.required):a.required)
+ const customInvalid=data?.attributes.some(a=>a.custom&&!!currentCustom(a).value&&(!customActive(a)||a.custom.units.length>0&&!a.custom.units.includes(currentCustom(a).unit)))
+ const dependentInvalid=data?.attributes.some(a=>!a.custom&&selectedIds(a.id).some(id=>!customActive(a)||a.options.some(o=>o.id===id&&!active(o.parents))))
+ const missing=data?.attributes.some(a=>required(a)&&(a.custom&&!migration?!currentCustom(a).value.trim():!selectedIds(a.id).length))
  const changed=!!data&&(migration||Object.keys(changes).length>0||Object.keys(customChanges).length>0||platform==='shopee'&&brand!==data.brand_id)
- const valid=!!data&&changed&&!missing&&!customInvalid&&(!migration||ack)&&(platform!=='shopee'||!!brand)&&!data.size_chart_supported
+ const valid=!!data&&changed&&!missing&&!customInvalid&&!dependentInvalid&&(!migration||ack)&&(platform!=='shopee'||!!brand)&&!data.size_chart_supported
  async function submit(real:boolean){
   if(pending.current||!online||!valid)return
   if(real&&(typeof preview?.intent_token!=='string'||!window.confirm('Simpan perubahan kategori, atribut atau merek? Periksa dampaknya pada produk.')))return
@@ -59,12 +67,12 @@ export function CategoryEditor({account,product,platform,status,refresh}:{accoun
  {platform==='shopee'&&<><label>Cari Merek<input value={brandQuery} disabled={busy} onChange={e=>setBrandQuery(e.target.value)}/></label><button className="quiet" disabled={busy||!online} onClick={()=>void load(category,brandQuery,true)}>Cari merek terdaftar</button><label>Merek<select disabled={busy} value={brand} onChange={e=>{setBrand(e.target.value);setPreview(null)}}><option value="">Pilih merek</option>{data.brands.map(b=><option value={b.id} key={b.id}>{b.name}</option>)}</select></label></>}
  {data.size_chart_supported&&<p className="muted">Kategori ini mempunyai aturan ukuran khusus. Gunakan editor resmi untuk menghindari hilangnya tabel ukuran.</p>}
  {data.attributes.map(a=>{const current=a.current.map(v=>v[0]),selected=changes[a.id]??current;return <div className="data-section-body" key={a.id}>
- <strong>{a.name}{a.required?' *':''}</strong>
+ <strong>{a.name}{required(a)?' *':''}</strong>
  {a.custom&&!migration?<>
  {customActive(a)?<><input aria-label={a.name} value={currentCustom(a).value} maxLength={200} inputMode={['FLOAT_TYPE','INT_TYPE'].includes(a.custom.type)?'decimal':'text'} disabled={busy} onChange={e=>editCustom(a.id,{...currentCustom(a),value:e.target.value})}/>
- {a.custom.units.length>0&&<label>Satuan<select aria-label={a.name+' - Satuan'} value={currentCustom(a).unit} disabled={busy||!currentCustom(a).value} onChange={e=>editCustom(a.id,{...currentCustom(a),unit:e.target.value})}><option value="">Pilih Satuan</option>{a.custom.units.map(u=><option key={u} value={u}>{u}</option>)}</select></label>}</>:<p className="muted">Aktif setelah pilihan atribut induk sesuai aturan kategori.</p>}
+ {a.custom.units.length>0&&<label>Satuan<select aria-label={a.name+' - Satuan'} value={currentCustom(a).unit} disabled={busy||!currentCustom(a).value} onChange={e=>editCustom(a.id,{...currentCustom(a),unit:e.target.value})}><option value="">Pilih Satuan</option>{a.custom.units.map(u=><option key={u} value={u}>{u}</option>)}</select></label>}</>:<><p className="muted">Aktif setelah pilihan atribut induk sesuai aturan kategori.</p>{currentCustom(a).value&&<button className="quiet" disabled={busy} onClick={()=>editCustom(a.id,{value:"",unit:""})}>Kosongkan nilai yang tidak aktif</button>}</>}
  {Object.prototype.hasOwnProperty.call(customChanges,a.id)&&<button className="quiet" disabled={busy} onClick={()=>{setCustomChanges(v=>Object.fromEntries(Object.entries(v).filter(([k])=>k!==a.id)));setPreview(null)}}>Pulihkan nilai awal</button>}
- </>:!a.editable||!a.options.length?<p className="muted">{a.current.map(v=>v[2]||v[0]).join(', ')||'Belum terisi'} · Gunakan editor resmi untuk nilai khusus.</p>:a.multiple?<div className="variant-list">{a.options.filter(o=>selected.includes(o.id)||selected.every(id=>a.options.some(v=>v.id===id))).map(o=><label className="select-order" key={o.id}><input type="checkbox" checked={selected.includes(o.id)} disabled={busy} onChange={e=>editValues(a.id,e.target.checked?[...selected,o.id]:selected.filter(id=>id!==o.id))}/>{o.name}</label>)}{selected.some(id=>!a.options.some(o=>o.id===id))&&<p className="muted">Nilai lama dipertahankan. Kosongkan secara eksplisit untuk memilih nilai baru.</p>}{!a.required&&<button className="quiet" disabled={busy} onClick={()=>editValues(a.id,[])}>Kosongkan atribut</button>}</div>:<select aria-label={a.name} value={selected[0]??''} disabled={busy} onChange={e=>editValues(a.id,e.target.value?[e.target.value]:[])}><option value="">Tidak diisi</option>{current.filter(id=>!a.options.some(o=>o.id===id)).map(id=><option key={id} value={id} disabled>Nilai lama: {a.current.find(v=>v[0]===id)?.[2]||id}</option>)}{a.options.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select>}
+ </>:!customActive(a)?<><p className="muted">Atribut tidak aktif karena pilihan induk.</p>{a.editable&&selected.length>0&&<button className="quiet" disabled={busy} onClick={()=>editValues(a.id,[])}>Kosongkan nilai yang tidak aktif</button>}</>:!a.editable||!a.options.length?<p className="muted">{a.current.map(v=>v[2]||v[0]).join(', ')||'Belum terisi'} · Gunakan editor resmi untuk nilai khusus.</p>:a.multiple?<div className="variant-list">{a.options.filter(o=>selected.includes(o.id)||active(o.parents)).map(o=><label className="select-order" key={o.id}><input type="checkbox" checked={selected.includes(o.id)} disabled={busy||!active(o.parents)&&!selected.includes(o.id)} onChange={e=>editValues(a.id,e.target.checked?[...selected,o.id]:selected.filter(id=>id!==o.id))}/>{o.name}</label>)}{selected.some(id=>!a.options.some(o=>o.id===id))&&<p className="muted">Nilai lama dipertahankan. Kosongkan secara eksplisit untuk memilih nilai baru.</p>}{!required(a)&&<button className="quiet" disabled={busy} onClick={()=>editValues(a.id,[])}>Kosongkan atribut</button>}</div>:<select aria-label={a.name} value={selected[0]??''} disabled={busy} onChange={e=>editValues(a.id,e.target.value?[e.target.value]:[])}><option value="">Tidak diisi</option>{current.filter(id=>!a.options.some(o=>o.id===id)).map(id=><option key={id} value={id} disabled>Nilai lama: {a.current.find(v=>v[0]===id)?.[2]||id}</option>)}{a.options.map(o=><option key={o.id} value={o.id} disabled={!active(o.parents)}>{o.name}</option>)}</select>}
  {Object.prototype.hasOwnProperty.call(changes,a.id)&&<button className="quiet" disabled={busy} onClick={()=>{setChanges(v=>Object.fromEntries(Object.entries(v).filter(([k])=>k!==a.id)));setPreview(null)}}>Pulihkan nilai awal</button>}
  </div>})}
  <button className="primary" disabled={!valid||busy||!online} onClick={()=>void submit(false)}>Pratinjau kategori &amp; atribut</button>
