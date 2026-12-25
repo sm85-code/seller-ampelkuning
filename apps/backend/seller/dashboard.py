@@ -15,6 +15,7 @@ from seller.mcp_read import run_account
 from seller.sync_engine import cached_read, cached_overview
 from seller.mcp_catalog import Platform, resolve
 from seller.operational_orders import ACTIVE_TABS, active_counts, active_page, scoped_rows
+from seller.order_period import Period, period_range
 from seller.store_display import display_names, store_key
 from seller.shipping_contract import ShippingInputError
 from seller.order_actions import OrderTarget, ArrangeOrder, execute
@@ -184,10 +185,44 @@ def shopee_active(request,db,user,aid,store_id):
         audit(db,user.id,"dashboard_shopee_active",outcome,account=aid)
         db.commit()
 
+def selected_period(period, date_from, date_to):
+    try:
+        return period_range(period, date_from, date_to)
+    except Denied as exc:
+        fail(422, str(exc))
+
+
+def period_orders(request, db, user, aid, store_id, query, bounds):
+    allowed = scope_for(db, user, aid, "orders", store_id)
+    outcome = "failed"
+    try:
+        result = run_account(db, request.app.state.broker, aid, "_dashboard_period_orders",
+                             {"query": query, "range": bounds, "shop_ids": allowed})
+        db.refresh(user)
+        db.flush()
+        db.expire_all()
+        if scope_for(db, user, aid, "orders", store_id) != allowed:
+            fail(403, "Izin toko berubah. Muat ulang pesanan.")
+        outcome = "ok"
+        return result
+    except Denied:
+        fail(403, "Akun atau parameter tidak diizinkan.")
+    except BrokerError:
+        fail(503, "Data pesanan terfilter belum dapat diverifikasi. Muat ulang untuk mencoba lagi.")
+    finally:
+        audit(db, user.id, "dashboard_order_period", outcome, account=aid)
+        db.commit()
+
+
 @router.get("/dashboard/orders")
 def orders(request: Request, account_id: str, platform: str = "", tab: str = "all",
            page: int = 1, page_size: int = 20, store_id: str | None = None,
-           user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False):
+           user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False,
+           period: Period = "all", date_from: date | None = None, date_to: date | None = None):
+    bounds = selected_period(period, date_from, date_to)
+    if bounds is not None:
+        return period_orders(request, db, user, account_id, store_id,
+                             {"platform": platform, "tab": tab, "page": page, "page_size": page_size}, bounds)
     if platform=="shopee" and tab in ACTIVE_TABS:
         try:
             resolve("orders",{"platform":platform,"tab":tab,"page":page,"page_size":page_size})
@@ -199,7 +234,13 @@ def orders(request: Request, account_id: str, platform: str = "", tab: str = "al
 
 @router.get("/dashboard/order-counts")
 def order_counts(request: Request, account_id: str, platform: Platform = "shopee", tab: str = "all",
-                 store_id: str | None = None, user: User = Depends(current), db: DB = Depends(db_dep)):
+                 store_id: str | None = None, user: User = Depends(current), db: DB = Depends(db_dep),
+                 period: Period = "all", date_from: date | None = None, date_to: date | None = None):
+    bounds = selected_period(period, date_from, date_to)
+    if bounds is not None:
+        data = period_orders(request, db, user, account_id, store_id,
+                             {"platform": platform, "tab": tab, "page": 1, "page_size": 20}, bounds)
+        return {"count": data["total"], "tab": tab, **({"status_counts": data["status_counts"]} if "status_counts" in data else {})}
     if platform=="shopee" and tab in ACTIVE_TABS:
         counts=active_counts(shopee_active(request,db,user,account_id,store_id))
         return {"count":counts[ACTIVE_TABS[tab]],"tab":tab,"status_counts":counts}

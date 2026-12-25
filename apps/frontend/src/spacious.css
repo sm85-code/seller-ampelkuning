@@ -169,6 +169,28 @@
  .content[data-page="tracking"] .tracking-store-filter select{min-width:0;width:100%;max-width:none}
  .topbar .theme select,:root[data-text-size="comfortable"] .topbar .theme select{width:180px;max-width:100%;padding-right:30px}
 }
+/* Order filters share a compact accessible sheet on desktop and mobile. */
+.order-period-fields,.order-period-dates{display:grid;gap:10px;min-width:0}
+.order-period-dates{grid-template-columns:minmax(0,1fr)}
+.order-period-fields label{display:flex;flex-direction:column;gap:4px;min-width:0}
+.order-period-fields input,.order-period-fields select{width:100%;min-width:0;max-width:100%;box-sizing:border-box;min-height:44px}
+.order-period-fields p{margin:0;overflow-wrap:anywhere}
+.order-filter-bar .filter-summary>span{white-space:normal;overflow-wrap:anywhere}
+@media(min-width:641px){
+ .order-period-dates{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .order-filter-bar{display:grid;grid-template-columns:minmax(130px,1fr) minmax(0,2fr);align-items:end;gap:10px;margin:0 0 12px;min-width:0}
+ .order-filter-bar .order-status-select{min-width:0;margin:0}
+ .order-filter-bar .order-status-select select{width:100%;min-width:0;max-width:100%}
+ .order-filter-bar .mobile-filter-row{display:flex;align-items:end;gap:8px;min-width:0}
+ .order-filter-bar .search-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:end;flex:1;min-width:0;margin:0}
+ .order-filter-bar .search-form label,.order-filter-bar .search-form input{min-width:0;width:100%}
+ .order-filter-bar .filter-trigger{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;flex:none;white-space:nowrap}
+ .order-filter-bar .filter-count{background:var(--primary);color:var(--primary-text);border-radius:999px;min-width:19px;text-align:center;padding:0 4px}
+ .order-filter-bar .filter-summary{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+ .order-filter-bar .filter-summary>span{padding:4px 9px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:.75rem}
+ .mobile-filter-fields{display:grid;gap:12px;min-width:0}
+ .filter-sheet-actions{display:flex;gap:8px}
+}
 @media(max-width:640px){
  .topbar{padding:4px 9px;gap:3px 6px}
  .topbar .mobile-brand .brand img{width:72px}
