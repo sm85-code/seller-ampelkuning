@@ -537,6 +537,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_product_report","easyboss_native_sales_distribution","easyboss_native_product_sales","easyboss_native_store_report",
         "easyboss_native_list_drafts","easyboss_native_draft_counts",
         "easyboss_native_create_supplier","easyboss_native_rename_supplier","easyboss_native_delete_supplier",
+        "easyboss_native_tax_setting_detail","easyboss_native_update_tax_setting",
         "easyboss_native_promotion_extension_settings","easyboss_native_update_promotion_extension","easyboss_native_price_warning_calculate","easyboss_native_price_warning_initialize","easyboss_native_price_warning_update","easyboss_native_move_goods_options","easyboss_native_move_goods_import",
         "easyboss_native_calculate_shopee_price_template","easyboss_native_create_shopee_price_template","easyboss_native_update_shopee_price_template",
         "easyboss_native_shopee_voucher_limits","easyboss_native_shopee_voucher_detail","easyboss_native_create_shopee_voucher","easyboss_native_change_shopee_voucher",
@@ -558,7 +559,7 @@ def test_stage3_exact_mcp_directory():
         "easyboss_native_sync_orders","easyboss_native_sync_order_numbers","easyboss_native_sync_products","easyboss_native_retry_tracking","easyboss_native_reactivate_tracking","easyboss_native_order_sync_status","easyboss_native_product_sync_status",
     }
     legacy={t["name"] for t in directory(LEGACY_SCOPE)}
-    assert len(legacy) == 190
+    assert len(legacy) == 191
     assert "easyboss_native_system_tax_settings" in legacy
     assert "easyboss_native_delete_supplier" not in legacy
     assert {"easyboss_sync_status","easyboss_list_tracking","easyboss_get_tracking"}.issubset(legacy)

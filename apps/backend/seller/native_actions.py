@@ -4,7 +4,7 @@ from hashlib import sha256
 from time import time
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
-from pydantic import Field
+from pydantic import Field, SecretStr
 from sqlalchemy.exc import IntegrityError
 from seller.crypto import SecretError
 from seller.auth import audit
@@ -28,6 +28,7 @@ from seller import product_lifecycle as lifecycle
 from seller import draft_editor,voucher_actions,offline_orders,scan_returns,sku_matching,other_draft_editor,marketing_operations,aftersales_operations,shelf_retail_followup
 from seller import operational_followup as operations
 from seller import shopee_price_template as shopee_template
+from seller import tax_settings
 from seller.warehouse_catalog_extra import slot_query
 from seller.order_work_stats import work_query, outbound_options
 import json
@@ -88,6 +89,12 @@ class NativeOrderSync(NativeConfirmation):
 class NativeStore(NativeAccount):
     platform: Platform
     store_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
+
+
+class NativeTaxSetting(NativeStore,NativeConfirmation):
+    country: str = Field(min_length=1,max_length=20,pattern=ID_PATTERN)
+    tax_number: SecretStr = Field(min_length=1,max_length=100)
+    acknowledge_tax_setting: bool = False
 
 
 class NativeOrderNumberSync(NativeStore,NativeConfirmation):
@@ -646,6 +653,7 @@ class NativeBoostToggle(NativeConfirmation):
     acknowledge_account_scope: bool = False
 
 ACTIONS = {
+    tax_settings.TOOL: (tax_settings.ACTION, NativeTaxSetting),
     "easyboss_native_move_shelf_stock": ("shelf_move_stock",NativeShelfMove),
     "easyboss_native_create_retail_order_multi": ("retail_order_multi",NativeRetailMulti),
     "easyboss_native_update_return_note": ("return_note",NativeReturnNote),
@@ -752,6 +760,7 @@ STATUS_TOOLS = {
     promo_details.ITEMS: NativeTikTokPromotionItems,
     operations.PO_DETAIL: NativePurchaseDetail,
     operations.PO_CANCEL_REASONS: NativeAccount,
+    tax_settings.READ: NativeStore,
     shopee_template.READ: NativeShopeeTemplateCalculate,
     lifecycle.READ: NativeLifecycleList,
     promotion.READ: NativePromotionExtension,
@@ -801,6 +810,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name==tax_settings.READ:
+        return tax_settings.detail(broker,cookies,args)
     if name==shelf_retail_followup.INVENTORY:
         return shelf_retail_followup.inventory(broker,cookies,args)
     if name==shelf_retail_followup.TASK:
@@ -959,6 +970,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=promo_details.plan(broker,cookies,action,args)
         elif action==promotion.ACTION:
             path,fields,target=promotion.plan(broker,cookies,args,context.upstream_id)
+        elif action==tax_settings.ACTION:
+            path,fields,target=tax_settings.plan(broker,cookies,args)
         elif action=="purchase_import":
             path,fields,target=price_move.purchase_import_plan(broker,cookies,args)
         elif action in price_move.ACTIONS:
@@ -991,8 +1004,11 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=suppliers.prepare(broker,cookies,action,args)
         else:
             path,fields=plan(broker,cookies,action,args)
-        parameters=args.model_dump(exclude={"dry_run","confirm","intent_token","file_base64"})
+        parameters=args.model_dump(exclude={"dry_run","confirm","intent_token","file_base64","tax_number"})
         proof={"actor":actor_id,"name":name,"args":parameters,"fields":fields,"session":sha256(cipher.encode()).hexdigest()}
+        if action==tax_settings.ACTION:
+            proof["tax_state"]=target.pop("_private_snapshot")
+            proof["fields"]=sha256(json.dumps(fields,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
         if action in offline_orders.ACTIONS:
             proof["args"]=sha256(json.dumps(parameters,sort_keys=True,separators=(",",":")).encode()).hexdigest()
             proof["fields"]=sha256(json.dumps(fields,sort_keys=True,separators=(",",":")).encode()).hexdigest()
@@ -1000,7 +1016,7 @@ def execute_native(db,broker,user,name,args):
 
         if target is not None:
             proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in sku_matching.ACTIONS or action in scan_returns.ACTIONS or action in offline_orders.ACTIONS or action in transactions.DRAFT_ACTIONS or action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in other_draft_editor.ACTIONS or action in marketing_operations.ACTIONS or action in aftersales_operations.ACTIONS or action in shelf_retail_followup.ACTIONS or action in voucher_actions.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
-        if action in other_draft_editor.ACTIONS or action in shelf_retail_followup.ACTIONS or action=="retail_prices_batch":
+        if action in other_draft_editor.ACTIONS or action in shelf_retail_followup.ACTIONS or action in ("retail_prices_batch",tax_settings.ACTION):
             proof={"digest":sha256(json.dumps(proof,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()}
         if args.dry_run:
             # Fixed-day native UI also includes a start/end timestamp. It sends
@@ -1011,7 +1027,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else "single_shopee_draft" if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else "single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store_order_numbers" if action=="order_numbers" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"account_tax_settings_single_store" if action==tax_settings.ACTION else "native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else "single_shopee_draft" if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else "single_marketplace_product" if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store_order_numbers" if action=="order_numbers" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
@@ -1042,6 +1058,8 @@ def execute_native(db,broker,user,name,args):
             else:
                 response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
             ensure_success(response)
+            if action==tax_settings.ACTION:
+                extra.update(tax_settings.verify(broker,cookies,fields,args))
             if action in retail_shelf.ACTIONS:
                 extra.update(retail_shelf.verify(broker,cookies,action,args,fields,target,response))
             if action in scan_returns.ACTIONS:
