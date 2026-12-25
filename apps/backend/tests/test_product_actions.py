@@ -47,11 +47,11 @@ def product_mock(dashboard,monkeypatch):
             assert args["shopId[0]"]==["A"]
             if state["mode"]=="readfail" and state["saves"]:
                 raise httpx.ReadTimeout("synthetic")
-            row={"itemId":"ITEM","platformItemId":"PLATFORM","shopId":"A","itemTitle":state["title"],"skuCount":str(len(skus)),
+            row={"itemId":"ITEM","platformItemId":"PLATFORM","shopId":"A","itemTitle":state["title"],"status":args["status"][0],"skuCount":str(len(skus)),
                  "skus":skus,"password":"never-return"}
             page=int(args["pageNo"][0])
             if state["mode"]=="pagination" and page==1:
-                return httpx.Response(200,json={"result":"success","itemList":[{"itemId":"OTHER","shopId":"A"}],"total":51})
+                return httpx.Response(200,json={"result":"success","itemList":[{"itemId":"OTHER","shopId":"A","status":"onsale"}],"total":51})
             items=[row,row] if state["mode"]=="duplicate" else [row]
             total=51 if state["mode"]=="pagination" else len(items)
             return httpx.Response(200,json={"result":"success","itemList":items,"total":total})
@@ -452,10 +452,18 @@ def test_rest_generic_denial_and_non_object_response(product_mock,monkeypatch):
 
 def test_exact_numeric_ids_and_null_skus():
     large=1731404968159577438
-    item={"itemId":large,"platformItemId":large+1,"shopId":large+2,"skuCount":"1",
+    item={"status":"onsale","itemId":large,"platformItemId":large+1,"shopId":large+2,"skuCount":"1",
           "skus":[{"itemSkuId":large+3,"platformSkuId":large+4,"outerSkuId":17,
                    "salePrice":None,"originalPrice":100,"stock":8}]}
-    result=output("products_tiktok",{"itemList":[item,{"itemId":1,"skus":None}],"total":2},Products(platform="tiktok"),[])
+    result=output("products_tiktok",{"itemList":[item,{"itemId":1,"status":"onsale","skus":None}],"total":2},Products(platform="tiktok"),[])
+    for platform in ("shopee","tiktok","lazada"):
+        from seller.mcp_catalog import resolve,payload
+        key="products_"+platform
+        _,args=resolve(key,{"platform":platform,"status":"offline"})
+        assert payload(key,args,["S"])["status"]=="forsale"
+        assert output(key,{"itemList":[{"itemId":"P","status":"forsale"}],"total":1},args,[])["total"]==1
+        with pytest.raises(BrokerError,match="Status produk native"):
+            output(key,{"itemList":[{"itemId":"P","status":"onsale"}],"total":1},args,[])
     a,b=result["products"]
     assert (a["itemId"],a["platformItemId"],a["shopId"])==(str(large),str(large+1),str(large+2))
     assert a["skus"][0]["platformSkuId"]==str(large+4) and a["skus"][0]["outerSkuId"]=="17"

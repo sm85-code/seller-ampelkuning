@@ -7,7 +7,7 @@ from seller.auth import current,db_dep,fail
 from seller.dashboard import scope_for
 from seller.mcp_catalog import Platform
 from seller.models import SyncDataset,User,now
-from seller.sync_engine import eligible
+from seller.sync_engine import eligible, valid_product_snapshot
 
 router=APIRouter(prefix="/api/dashboard")
 
@@ -32,7 +32,7 @@ def fields(row,mode):
 
 def search_snapshot(db,account_id,scope,platform,status,store_id,keyword,mode,page,page_size,native_status=""):
     slot=db.get(SyncDataset,(account_id,f"products:{platform}:{status}"))
-    if not slot or slot.synced_at is None:
+    if not slot or slot.synced_at is None or not valid_product_snapshot(slot,status):
         fail(404,"Snapshot katalog belum tersedia. Sinkronkan produk terlebih dahulu.")
     stamp=slot.synced_at.replace(tzinfo=timezone.utc)
     stale=bool(slot.error_code) or stamp+timedelta(minutes=(slot.interval_minutes or 60)+5)<=now()

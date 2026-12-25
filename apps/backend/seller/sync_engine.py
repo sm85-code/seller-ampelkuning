@@ -11,6 +11,7 @@ from sqlalchemy import and_, or_, select
 from seller.models import EasyBossAccount, User, SyncDataset, now, uid
 from seller.service import modules_for
 from seller.mcp_read import run_account
+from seller.mcp_catalog import native_product_status
 from seller.easyboss import BrokerError, Denied
 from seller.web_push import config as push_config, queue_orders
 
@@ -198,6 +199,8 @@ def fetch_snapshot(dataset, read):
             elif domain == "tracking":
                 identity = row.get("opOrderPackageLogisticsTraceId")
             else:
+                if row.get("status")!=native_product_status(variant):
+                    raise SyncError("product_status_mismatch")
                 identity = row.get("itemId") or row.get("platformItemId")
             if identity is None or str(identity) == "":
                 raise SyncError("missing_identity")
@@ -291,6 +294,11 @@ def fresh_slot(db, account_id, dataset):
     return slot
 
 
+def valid_product_snapshot(slot,status):
+    rows=slot.snapshot
+    return isinstance(rows,list) and len(rows)==slot.row_count and all(
+        isinstance(row,dict) and row.get("status")==native_product_status(status) for row in rows)
+
 def cached_read(db, account_id, key, args):
     """Use only exact, fully collected query shapes; never approximate tab/search."""
     from seller.mcp_catalog import resolve
@@ -308,6 +316,8 @@ def cached_read(db, account_id, key, args):
     _, parsed = resolve(key,args)
     slot = fresh_slot(db,account_id,dataset)
     if slot is None:
+        return None
+    if field=="products" and not valid_product_snapshot(slot,parsed.status):
         return None
     if field=="orders":
         from seller.order_lifecycle import shopee_booked
