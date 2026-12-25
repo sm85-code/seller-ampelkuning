@@ -197,7 +197,7 @@ def label_allowed(row, info):
                 (("fail","CANCELLED"),("closed","RETURN_OR_REFUND_REQUEST_CANCEL")) for r in returns))
     # Keep active refund/return, isolation and pending guards. Split packages
     # are eligible only with issued tracking and exact package identity.
-    guard_row={**row,"isSplit":0} if row.get("isSplit")==1 and row.get("logisticsNo") else row
+    guard_row={**row,"isSplit":0} if row.get("isSplit")==1 and row.get("logisticsNo") and row.get("opOrderPackageId") else row
     guard_info={**info,"opOrderReturns":[]} if closed_returns else info
     if blocked(guard_row,guard_info):
         return False
