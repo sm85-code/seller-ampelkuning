@@ -160,11 +160,30 @@ body{font-size:var(--type-body);line-height:1.5}
 .content[data-page="orders"] .panel:has(.order-card-grid){container-type:inline-size}
 .content[data-page="orders"] .order-card-grid{display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch;gap:12px}
 .content[data-page="orders"] .order-card-grid .order-card{display:flex;flex-direction:column;min-width:0;height:auto}
-.content[data-page="orders"] .order-card-grid .order-identities{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"number number" "tracking tracking" "meta courier";align-items:center;gap:2px 8px}
-.content[data-page="orders"] .order-card-grid .order-identities .copy-number{width:100%;container-type:normal;justify-content:flex-start;gap:4px}
-.content[data-page="orders"] .order-card-grid .order-identities .copy-number strong{font-size:var(--type-identifier);white-space:normal;overflow:visible;overflow-wrap:anywhere;word-break:normal;flex:0 1 auto;max-width:100%;min-width:0;letter-spacing:0}
-.content[data-page="orders"] .order-card-grid .order-identities .copy-number .icon-button{flex:none;width:30px;min-width:30px;min-height:44px;height:44px;padding:3px}
-.content[data-page="orders"] .order-card-grid .order-courier{display:block;overflow:visible;-webkit-line-clamp:unset;overflow-wrap:anywhere}
+/* Three aligned rows: metadata, order number, tracking number. The detail
+   sheet retains its independent layout. Long values wrap instead of scrolling. */
+.content[data-page="orders"] .order-card-grid .order-list-header{display:grid;gap:2px;min-width:0;padding-bottom:3px}
+.content[data-page="orders"] .order-list-header .order-header-meta{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,max-content);align-items:center;gap:8px;min-height:30px}
+.content[data-page="orders"] .order-list-header .order-header-buyer{display:flex;align-items:center;gap:4px;min-width:0}
+.content[data-page="orders"] .order-list-header .order-header-buyer>.platform-pill{flex:none;white-space:nowrap;padding:2px 5px;font-size:var(--type-meta);gap:4px}
+.content[data-page="orders"] .order-list-header .order-header-buyer>.platform-pill .marketplace-logo{width:14px;height:14px}
+.content[data-page="orders"] .order-list-header .order-header-buyer>.platform-lazada .marketplace-logo{width:40px}
+.content[data-page="orders"] .order-list-header .order-buyer{min-width:0;overflow-wrap:anywhere;line-height:1.25}
+.content[data-page="orders"] .order-list-header .order-courier{display:block;text-align:right;min-width:0;max-width:9rem;white-space:normal;overflow:visible;overflow-wrap:anywhere;line-height:1.25;color:var(--muted)}
+.content[data-page="orders"] .order-list-header .order-selection{flex:none;margin:0}
+.content[data-page="orders"] .order-list-header .select-order{min-height:30px;gap:0!important;margin:0}
+.content[data-page="orders"] .order-list-header .select-order input[type=checkbox]{width:17px!important;height:17px!important;min-height:17px!important;flex-basis:17px!important}
+.content[data-page="orders"] .order-list-header .select-order-text{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.content[data-page="orders"] .order-list-header .order-header-id{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:6px;min-height:32px}
+.content[data-page="orders"] .order-list-header .identity-label{font-size:var(--type-meta);font-weight:400;color:var(--muted);white-space:nowrap;line-height:1.25}
+.content[data-page="orders"] .order-list-header .copy-number{justify-content:flex-end;gap:4px;min-width:0;text-align:right;align-items:center}
+.content[data-page="orders"] .order-list-header .copy-number strong{font-size:var(--type-identifier);font-variant-numeric:tabular-nums;line-height:1.25;white-space:normal;overflow:visible;overflow-wrap:anywhere;word-break:normal;min-width:0;letter-spacing:0;flex:0 1 auto;max-width:100%}
+.content[data-page="orders"] .order-list-header .copy-number .icon-button{flex:none;width:32px;min-width:32px;min-height:32px;height:32px;padding:3px}
+@media(max-width:380px){
+ .content[data-page="orders"] .order-list-header .order-header-meta{gap:5px}
+ .content[data-page="orders"] .order-list-header .order-header-buyer{gap:3px}
+ .content[data-page="orders"] .order-list-header .order-courier{max-width:5.5rem}
+}
 .content[data-page="orders"] .order-card-grid .order-footer{display:flex;flex-wrap:nowrap;align-items:stretch;gap:4px;margin-top:auto;padding-top:9px}
 .content[data-page="orders"] .order-card-grid .order-footer>button{flex:1 1 auto;min-width:0;white-space:nowrap;font-size:.75rem;line-height:1.3;padding:6px 4px;min-height:44px}
 @container (min-width:660px){
