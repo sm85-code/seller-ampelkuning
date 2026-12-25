@@ -156,6 +156,10 @@ def test_logistics_rule_followup(mcp_env,monkeypatch):
         writes.append((op,fields))
         if state["readback"]:
             if op=="deleteLogisticsMatchRuleRule":state["rows"]=[]
+            elif op=="updateLogisticsMatchRuleSort":
+                for r in state["rows"]:
+                    r["sort"]=int(fields[f"logisticsMatchRuleIdAndSortMap[{r['logisticsMatchRuleId']}]"][0])
+                state["rows"].sort(key=lambda r:r["sort"])
             else:row["isEnabled"]=fields["isEnabled"][0]
         return httpx.Response(200,json={"result":"success"})
     monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
@@ -202,3 +206,27 @@ def test_logistics_rule_followup(mcp_env,monkeypatch):
     assert result["completion_verified"] and not result["refresh_orders"]
     assert run(rule.LIST)["structuredContent"]["total"]==0
     assert all(op in ("setLogisticsMatchRuleIsEnabled","deleteLogisticsMatchRuleRule") for op,_ in writes)
+    state["rows"]=[{**row,"sort":10},{**row,"logisticsMatchRuleId":"R2","ruleName":"Other","sort":30}]
+    def sort_args(**kw):
+        return {"rule_ids":["R2","R"],"acknowledge_rule_change":True,
+                "expected_snapshot_sha256":run(rule.LIST)["structuredContent"]["snapshot_sha256"],**kw}
+    for overrides in ({"acknowledge_rule_change":False},{"rule_ids":["R","R2"]},{"rule_ids":["R","missing"]},
+                      {"expected_snapshot_sha256":"0"*64}):
+        assert run(rule.SORT_TOOL,**sort_args(**overrides))["isError"]
+    state["rows"][1]["logisticsType"]="third"
+    assert run(rule.SORT_TOOL,**sort_args())["isError"]
+    state["rows"][1]["logisticsType"]="self"
+    state["rows"][1]["sort"]=10
+    assert run(rule.SORT_TOOL,**sort_args())["isError"]
+    state["rows"][1]["sort"]=30
+    def confirm_sort():
+        a=sort_args()
+        p=run(rule.SORT_TOOL,**a)["structuredContent"]
+        assert p["scope"]=="logistics_rule_priorities" and not p["upstream_dispatched"]
+        return {**a,"dry_run":False,"confirm":True,"intent_token":p["intent_token"]}
+    state["readback"]=False
+    assert run(rule.SORT_TOOL,**confirm_sort())["isError"]
+    state["readback"]=True
+    result=run(rule.SORT_TOOL,**confirm_sort())["structuredContent"]
+    assert result["completion_verified"] and not result["refresh_orders"]
+    assert [(r["logisticsMatchRuleId"],r["sort"]) for r in state["rows"]]==[("R2",10),("R",30)]
