@@ -79,3 +79,76 @@ def test_source_changes_and_limit(monkeypatch):
     monkeypatch.setattr(op,"MAX_PAGES",1)
     with pytest.raises(BrokerError,match="batas"):
         op.collect_shopee_active(lambda q:response([projected(1)],total=2,complete=False,next_page=2))
+
+def test_order_period_filter(dashboard, monkeypatch):
+    from datetime import date, datetime, timedelta
+    from seller import order_period as period, dashboard as view
+    from seller.easyboss import Denied
+    _, session = dashboard
+    c = session("admin")
+    today = datetime.now(period.WIB).date()
+    assert period.period_range("all", None, None) is None
+    for key, start in (("today",today),("last7",today-timedelta(days=6)),("last30",today-timedelta(days=29)),("month",today.replace(day=1))):
+        assert period.period_range(key,None,None,today=today)==(start,today)
+    dates = dict(date_from="2026-12-24",date_to="2026-12-24")
+    examples = [package(i,shop, "PROCESSED",True) for i,shop in ((1,"A"),(2,"A"),(3,"A"),(4,"A"),(5,"OTHER"),(6,"A"))]
+    for row,stamp in zip(examples,("2026-12-24 00:59:59","2026-12-24 01:00:00","2026-12-25 00:59:59","2026-12-25 01:00:00","2026-12-24 12:00:00","2026-12-24 11:00:00")):
+        row["orderInfo"]["gmtOrderStart"]=stamp
+    examples[-1]["orderInfo"]["platform"]="tiktok"
+    state={"bad":None}
+    seen=[]
+    def upstream(broker,cookies,method,path,fields):
+        assert method=="POST" and path=="/api/order/package/searchOrderPackageList"
+        seen.append(fields)
+        if state["bad"]=="result":return {"result":"fail"}
+        if fields["appPackageTab"] in ("waitShip","submitPlatform"): rows=[]
+        else:
+            rows=[r for r in examples if (not fields["platform"] or r["orderInfo"]["platform"]==fields["platform"])
+                  and ("shopIds" not in fields or r["shopId"] in fields["shopIds"])
+                  and fields["gmtOrderStartFrom"]<=r["orderInfo"]["gmtOrderStart"]<=fields["gmtOrderStartTo"]]
+        rows=sorted(rows,key=lambda r:r["orderInfo"]["gmtOrderStart"],reverse=True)
+        total=len(rows)
+        page,size=fields["page"],fields["pageSize"]
+        batch=rows[(page-1)*size:page*size]
+        if state["bad"]=="pagination":total+=30
+        if state["bad"] in ("date","range"):
+            batch=[{**rows[0],"orderInfo":{**rows[0]["orderInfo"],"gmtOrderStart":None if state["bad"]=="date" else "2026-12-26 01:00:00"}}]
+            total=1
+        return {"result":"success","packageList":batch,"total":total}
+    monkeypatch.setattr(period,"request_json",upstream)
+    q=dict(platform="shopee",**dates)
+    r=get(c,"orders",page_size=1,**q)
+    assert r.status_code==200
+    assert r.json()["total"]==3 and r.json()["next_page"]==2 and r.json()["source"]=="period_live"
+    assert r.json()["orders"][0]["platformOrderSn"]=="ORDER-3"
+    assert seen[-1]["gmtOrderStartFrom"]=="2026-12-24 01:00:00" and seen[-1]["gmtOrderStartTo"]=="2026-12-25 00:59:59"
+    assert get(c,"orders",page=2,page_size=1,**q).json()["orders"][0]["platformOrderSn"]=="ORDER-5"
+    assert get(c,"orders",platform="",**dates).json()["total"]==4
+    assert get(c,"orders",platform="tiktok",**dates).json()["total"]==1
+    assert get(c,"orders",platform="lazada",**dates).json()["total"]==0
+    assert get(c,"orders",tab="finished",**q).json()["total"]==3
+    assert get(c,"order-counts",platform="shopee",tab="finished",**dates).json()["count"]==3
+    assert get(c,"order-counts",platform="shopee",tab="waitShip",**dates).json()["status_counts"]=={"to_process":0,"to_ship":3}
+    assert get(c,"orders",tab="waitProcess",**q).json()["total"]==0
+    scoped=get(session("staff"),"orders",**q).json()
+    assert scoped["total"]==2 and scoped["scoped_total"] and seen[-1]["shopIds"]==["A"]
+    assert get(session("staff"),"orders",store_id="OTHER",**q).status_code==403
+    assert get(c,"orders",period="last7",**q).status_code==422
+    assert get(c,"orders",period="custom",date_from="2026-12-25",date_to="2026-12-24").status_code==422
+    assert get(c,"orders",date_from="2026-12-25").status_code==422
+    assert get(c,"orders",date_from="9999-12-31",date_to="9999-12-31").status_code==422
+    assert get(c,"orders",page=0,**q).status_code==403
+    assert get(c,"orders",period="today").json()["date_to"]==today.isoformat()
+    for problem in ("result","pagination","date","range"):
+        state["bad"]=problem
+        assert get(c,"orders",**q).status_code==503
+    state["bad"]=None
+    original_scope=view.scope_for
+    calls=[]
+    def changed_scope(*args,**kwargs):
+        value=original_scope(*args,**kwargs)
+        calls.append(value)
+        return value if len(calls)==1 else ["A"]
+    with monkeypatch.context() as m:
+        m.setattr(view,"scope_for",changed_scope)
+        assert get(c,"orders",**q).status_code==403
