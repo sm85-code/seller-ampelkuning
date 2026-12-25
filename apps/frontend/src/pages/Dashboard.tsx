@@ -15,17 +15,18 @@ import {platformReads,combinePlatformRows,combineReports} from '../ui/Marketplac
 import {OrderSummary,OrderDetail,phase} from '../ui/OrderCards'
 import {ProductDetail,rowObject,shopName} from '../ui/CommerceDetails'
 import {LabelPdf,labelTarget,type LabelTarget} from '../ui/LabelPdf'
-import {OrderPeriodFields,defaultOrderPeriod,chooseOrderPeriod,validOrderPeriod,orderPeriodParams,orderPeriodLabel,type OrderPeriod} from '../ui/OrderPeriod'
+import {OrderPeriodFields,emptyOrderPeriod,defaultOrderPeriod,chooseOrderPeriod,validOrderPeriod,orderPeriodParams,orderPeriodLabel,type OrderPeriod} from '../ui/OrderPeriod'
 const paths:Record<Menu,string>={home:'summary',stores:'stores',orders:'orders',products:'products',collect_box:'collect-box',reports:'reports'}
 const orderKeys=['platformOrderSn','platform','shopDisplay','order_phase','logisticsNo','orderAmount','gmtOrderStart','gmtLastDelivery']
 const orderTabs={all:'Semua',waitProcess:'Perlu Diproses',waitShip:'Menunggu Kirim',submitPlatform:'Menunggu Konfirmasi Platform',waitReceiverConfirm:'Sedang Dikirim / Menunggu Penerimaan',finished:'Selesai',closed:'Ditutup / Batal / Retur'}
 const productKeys=['picUrl','itemTitle','title','platform','shopDisplay','salePrice','originalPrice','stock','skuCount','status']
 export function Dashboard({account,menu}:{account:Account;menu:Menu}){
  const mobile=useCompactScreen()
- const [platform,setPlatform]=useState(menu==='orders'?'':'shopee'),[tab,setTab]=useState(()=>sessionStorage.getItem('seller-order-tab')||'all'),[status,setStatus]=useState('onsale'),[keyword,setKeyword]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1),[store,setStore]=useState(''),[from,setFrom]=useState(()=>defaultOrderPeriod().from),[to,setTo]=useState(()=>defaultOrderPeriod().to),[basis,setBasis]=useState('start'),[data,setData]=useState<Row|null>(null),[detail,setDetail]=useState<Row|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[reload,setReload]=useState(0)
- const [orderPeriod,setOrderPeriod]=useState<OrderPeriod>(defaultOrderPeriod),[pendingPeriod,setPendingPeriod]=useState<OrderPeriod>(defaultOrderPeriod)
+ const [platform,setPlatform]=useState(()=>{const saved=menu==='orders'?sessionStorage.getItem('seller-order-platform'):menu==='reports'?sessionStorage.getItem('seller-report-platform'):null;return saved!==null&&['','shopee','tiktok','lazada'].includes(saved)?saved:menu==='orders'?'':'shopee'}),[tab,setTab]=useState(()=>sessionStorage.getItem('seller-order-tab')||'all'),[status,setStatus]=useState('onsale'),[keyword,setKeyword]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1),[store,setStore]=useState(''),[from,setFrom]=useState(()=>defaultOrderPeriod().from),[to,setTo]=useState(()=>defaultOrderPeriod().to),[basis,setBasis]=useState('start'),[data,setData]=useState<Row|null>(null),[detail,setDetail]=useState<Row|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[reload,setReload]=useState(0)
+ const initialPeriod=()=>menu==='orders'&&sessionStorage.getItem('seller-order-period')==='all'?{...emptyOrderPeriod}:defaultOrderPeriod()
+ const [orderPeriod,setOrderPeriod]=useState<OrderPeriod>(initialPeriod),[pendingPeriod,setPendingPeriod]=useState<OrderPeriod>(initialPeriod)
  const dateParams=menu==='orders'?orderPeriodParams(orderPeriod):{}
- useEffect(()=>{if(menu==='orders')sessionStorage.removeItem('seller-order-tab')},[menu])
+ useEffect(()=>{if(menu==='orders'){for(const k of ['seller-order-tab','seller-order-platform','seller-order-period'])sessionStorage.removeItem(k)}if(menu==='reports')sessionStorage.removeItem('seller-report-platform')},[menu])
  const [catalogSource,setCatalogSource]=useState('snapshot'),[searchBy,setSearchBy]=useState('all'),[nativeStatus,setNativeStatus]=useState(''),[catalogQueue,setCatalogQueue]=useState(false)
  const params:Record<string,string|number>={account_id:account.id,...(reload===0&&(menu==="orders"||menu==="products"||menu==="stores")?{prefer_snapshot:"true"}:{})}
  if(menu!=='collect_box')params.platform=platform

@@ -253,3 +253,36 @@
 .marketplace-tabs .chip{width:100%;min-width:0;min-height:var(--filter-control-height,44px);padding:8px 4px;white-space:normal;border-radius:9px;font-size:.875rem;text-align:center;line-height:1.2}
 .marketplace-tabs .chip[aria-pressed=true]{background:var(--primary);color:var(--primary-text,#fff);border-color:var(--primary)}
 @media(max-width:640px){.marketplace-tabs{width:100%;gap:5px;margin-bottom:10px}.marketplace-tabs .chip{font-size:.75rem}}
+
+/* Home: compact connection strip, two daily cards, four operational metrics. */
+.content[data-page="home"] .home-connection-strip{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;padding:7px 11px;background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:7px;min-width:0}
+.home-connection-strip>strong{font-size:.8125rem;line-height:1.3;min-width:0}
+.home-connection-strip .status-badge{white-space:nowrap;font-size:.6875rem}
+.home-connection-strip button{min-height:44px;padding:6px 10px;white-space:nowrap;font-size:.75rem}
+.home-snapshot-stamp,.home-metric-note{font-size:.6875rem;margin:5px 0 11px;line-height:1.5}
+.content[data-page="home"] .home-today-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:5px}
+.content[data-page="home"] .home-today-grid .overview-metric{min-height:0;padding:15px;gap:5px}
+.content[data-page="home"] .home-today-grid .metric strong{font-size:clamp(1.15rem,3.4vw,1.9rem);line-height:1.25;overflow-wrap:anywhere}
+.content[data-page="home"] .home-totals{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.content[data-page="home"] .home-totals .overview-metric{min-height:0;align-content:center;padding:13px;gap:5px}
+.content[data-page="home"] .home-marketplaces{grid-template-columns:minmax(0,1fr);gap:8px;margin-bottom:16px}
+.content[data-page="home"] .home-marketplace{grid-template-columns:minmax(0,1fr) minmax(0,4fr);align-items:center;gap:12px;padding:12px 15px}
+.content[data-page="home"] .home-marketplace dl{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.content[data-page="home"] .home-marketplace dd{font-size:1.2rem;line-height:1.2;margin:3px 0 0}
+.content[data-page="home"] .home-marketplace-error{grid-column:1/-1}
+@media(max-width:849px){
+ .content[data-page="home"] .home-totals{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .content[data-page="home"] .home-totals .overview-metric,.content[data-page="home"] .home-today-grid .overview-metric{padding:10px}
+ .content[data-page="home"] .home-marketplace{grid-template-columns:minmax(0,1fr);gap:8px;padding:10px}
+ .content[data-page="home"] .home-marketplace dl{gap:6px}
+ .content[data-page="home"] .home-marketplace dt{font-size:.6875rem}
+ .content[data-page="home"] .home-marketplace dd{font-size:1.05rem}
+ .content[data-page="home"] .home-quick-actions{grid-template-columns:minmax(0,1fr);gap:7px}
+ .content[data-page="home"] .home-quick-actions .primary{grid-column:auto}
+}
+@media(max-width:360px){
+ .content[data-page="home"] .home-connection-strip{gap:5px;padding:5px 7px}
+ .home-connection-strip>strong{font-size:.72rem}
+ .home-connection-strip button{padding:6px 7px}
+ .content[data-page="home"] .home-marketplace dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

@@ -162,3 +162,61 @@ def test_order_counts_scope(dashboard):
     assert get(session("staff"),"order-counts",tab="waitReceiverConfirm").json()=={"count":4,"tab":"waitReceiverConfirm"}
     assert get(session("admin"),"order-counts",tab="invalid").status_code==403
     assert get(session("admin"),"order-counts",platform="tiktok").status_code==503
+
+
+def test_home_snapshot_summary(dashboard,monkeypatch):
+    from seller.models import SyncDataset, Session
+    from seller.order_period import period_range, native_bounds
+    from seller import dashboard as dash
+    env,session=dashboard
+    c=session("admin")
+    def no_live(*args,**kw):
+        pytest.fail("Home snapshot must not contact EasyBoss")
+    monkeypatch.setattr(dash,"run_account",no_live)
+    flags={"snapshot_only":True}
+    cold=get(c,"overview",**flags).json()
+    assert cold["refresh_pending"] and cold["totals"]["orders_today"] is None
+    assert cold["account"]["connection_source"]=="stored_session"
+    lower,_=native_bounds(*period_range("today",None,None))
+    stamp=lower.isoformat(" ",timespec="seconds")
+    with DB(env.db) as d:
+        for platform in ("shopee","tiktok","lazada"):
+            stores=d.get(SyncDataset,("A","stores:"+platform))
+            stores.snapshot=[{"platform":platform,"shopId":"A","status":"normal","operational_status":"active"},
+                             {"platform":platform,"shopId":"OTHER","status":"disabled","operational_status":"inactive"}]
+            stores.row_count=2;stores.status="success";stores.synced_at=now();stores.requested_at=now()-timedelta(minutes=1)
+            orders=d.get(SyncDataset,("A","orders:"+platform))
+            orders.snapshot=[{"platform":platform,"shopId":shop,"opOrderPackageId":str(i),"platformOrderSn":str(i),"gmtOrderStart":stamp,
+                              "currency":"IDR","orderAmount":str(1000*i),"order_status":status,"appPackageOperateStatus":workflow}
+                             for i,shop,status,workflow in ((1,"A","to_process","wait_audit"),(2,"A","to_ship","wait_ship"),(3,"A","shipping","ship_success"),(4,"OTHER","cancelled","ship_fail"),(5,"OTHER","return","ship_success"),(6,"OTHER","unpaid","wait_audit"))]
+            orders.row_count=6;orders.status="success";orders.synced_at=now()-timedelta(minutes=20);orders.requested_at=orders.synced_at
+        d.get(EasyBossAccount,"A").write_enabled=True
+        d.commit()
+    r=get(c,"overview",**flags).json()
+    assert r["source"]=="snapshot" and r["stale"] and r["refresh_pending"]
+    assert r["totals"]=={"store_count":6,"active_store_count":3,"orders_to_process":3,"orders_to_ship":3,"orders_shipping":3,"orders_today":18,"turnover_today":"18000"}
+    assert all(p["orders_today"]==6 and p["turnover_today"]=="6000" for p in r["platforms"])
+    assert r["write_mode"]["user_can_write_orders"] and r["account"]["connection"]=="terhubung"
+    scoped=get(session("staff"),"overview",**flags).json()
+    assert scoped["scope_filtered"] and scoped["totals"]["orders_today"]==9 and scoped["totals"]["turnover_today"]=="18000"
+    assert scoped["totals"]["store_count"]==3 and not scoped["write_mode"]["user_can_write_orders"]
+    assert get(session("other"),"overview",**flags).status_code==403
+    with DB(env.db) as d:
+        d.get(StaffScope,("staff","A")).menus={"home":["read"]}
+        d.delete(d.get(Session,"A"))
+        stores=d.get(SyncDataset,("A","stores:tiktok"))
+        stores.snapshot=[{"platform":"tiktok","shopId":"A","status":"normal","operational_status":"unknown"}];stores.row_count=1
+        d.commit()
+    restricted=get(session("staff"),"overview",**flags).json()
+    assert all(v is None for v in restricted["totals"].values())
+    assert restricted["account"]["connection"]=="bermasalah"
+    assert get(c,"overview",**flags).json()["totals"]["active_store_count"] is None
+    original=dash.scope_for
+    calls=[]
+    def changed(*args,**kw):
+        result=original(*args,**kw)
+        calls.append(result)
+        return result if len(calls)==1 else ["A"]
+    with monkeypatch.context() as m:
+        m.setattr(dash,"scope_for",changed)
+        assert get(c,"overview",**flags).status_code==403
