@@ -4,10 +4,13 @@ import {Alert} from '../App'
 import {Sheet} from '../ui/Sheet'
 import {notify,useOnline} from '../ui/Feedback'
 type Choice={id:string;name:string}
-type Attribute={id:string;name:string;required:boolean;multiple:boolean;editable:boolean;options:Choice[];current:string[][]}
+type CustomValue={value:string;unit:string}
+type CustomSpec={type:string;units:string[];parent:{id:string;value:string;required:boolean}|null}
+type Attribute={id:string;name:string;required:boolean;multiple:boolean;editable:boolean;options:Choice[];current:string[][];custom?:CustomSpec|null}
 type CategoryData={categories:Choice[];selected:string;current:string;attributes:Attribute[];brands:Choice[];brand_id:string;size_chart_supported:boolean}
 export function CategoryEditor({account,product,platform,status,refresh}:{account:Account;product:Row;platform:string;status:string;refresh:()=>void}){
  const [data,setData]=useState<CategoryData|null>(null),[category,setCategory]=useState(''),[filter,setFilter]=useState(''),[brand,setBrand]=useState(''),[brandQuery,setBrandQuery]=useState(''),[changes,setChanges]=useState<Record<string,string[]>>({}),[ack,setAck]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[preview,setPreview]=useState<Row|null>(null)
+ const [customChanges,setCustomChanges]=useState<Record<string,CustomValue>>({})
  const pending=useRef(false),online=useOnline()
  if(!account.write_enabled||!account.permissions.products?.includes('write')||status!=='onsale')return null
  if(!['shopee','tiktok'].includes(platform))return <details className="data-section"><summary>Editor Lanjutan Lazada</summary><p>Kategori, merek, struktur variasi dan foto yang tidak didukung editor Seller perlu diubah melalui editor asli EasyBoss. ID produk: {String(product.platformItemId??'—')}.</p><a href="https://www.easyboss.com/lazada/item/item" target="_blank" rel="noopener noreferrer">Buka daftar produk Lazada di EasyBoss</a></details>
@@ -20,19 +23,22 @@ export function CategoryEditor({account,product,platform,status,refresh}:{accoun
    const d=(res.detail as Row)?.categoryEditor as CategoryData
    if(!d||!Array.isArray(d.categories)||!Array.isArray(d.attributes))throw new Error('Pilihan kategori belum tersedia.')
    setData(d);setCategory(d.selected)
-   if(!preserve){setBrand(d.brand_id);setChanges({});setAck(false);setBrandQuery('')}
+   if(!preserve){setBrand(d.brand_id);setChanges({});setCustomChanges({});setAck(false);setBrandQuery('')}
   }catch(e){setError(err(e))}finally{pending.current=false;setBusy(false)}
  }
  const migration=!!data&&category!==data.current
- const missing=data?.attributes.some(a=>a.required&&!(changes[a.id]??a.current.map(v=>v[0])).length)
- const changed=!!data&&(migration||Object.keys(changes).length>0||platform==='shopee'&&brand!==data.brand_id)
- const valid=!!data&&changed&&!missing&&(!migration||ack)&&(platform!=='shopee'||!!brand)&&!data.size_chart_supported
+ const customActive=(a:Attribute)=>!a.custom?.parent||(changes[a.custom.parent.id]??data?.attributes.find(p=>p.id===a.custom?.parent?.id)?.current.map(v=>v[0])??[]).includes(a.custom.parent.value)
+ const currentCustom=(a:Attribute):CustomValue=>customChanges[a.id]??{value:a.current[0]?.[2]??'',unit:a.current[0]?.[1]??''}
+ const customInvalid=data?.attributes.some(a=>a.custom&&Object.prototype.hasOwnProperty.call(customChanges,a.id)&&(!customActive(a)||!!currentCustom(a).value.trim()&&a.custom.units.length>0&&!a.custom.units.includes(currentCustom(a).unit)))
+ const missing=data?.attributes.some(a=>a.custom&&!migration?customActive(a)&&(a.required||a.custom.parent?.required)&&!currentCustom(a).value.trim():a.required&&!(changes[a.id]??a.current.map(v=>v[0])).length)
+ const changed=!!data&&(migration||Object.keys(changes).length>0||Object.keys(customChanges).length>0||platform==='shopee'&&brand!==data.brand_id)
+ const valid=!!data&&changed&&!missing&&!customInvalid&&(!migration||ack)&&(platform!=='shopee'||!!brand)&&!data.size_chart_supported
  async function submit(real:boolean){
   if(pending.current||!online||!valid)return
   if(real&&(typeof preview?.intent_token!=='string'||!window.confirm('Simpan perubahan kategori, atribut atau merek? Periksa dampaknya pada produk.')))return
   pending.current=true;setBusy(true);setError('')
   try{
-   const result=await api<Row>('/dashboard/product-actions/attribute','POST',{...target,attribute:'category',category_id:category,category_values:changes,...(platform==='shopee'?{brand_id:brand}:{}),confirm_category_change:ack,dry_run:!real,confirm:real,...(real?{intent_token:preview?.intent_token}:{})})
+   const result=await api<Row>('/dashboard/product-actions/attribute','POST',{...target,attribute:'category',category_id:category,category_values:changes,...(platform==='shopee'?{brand_id:brand,...(Object.keys(customChanges).length?{category_custom_values:customChanges}:{})}:{}),confirm_category_change:ack,dry_run:!real,confirm:real,...(real?{intent_token:preview?.intent_token}:{})})
    if(!real)setPreview(result)
    else{setPreview(null);notify(result.applied===true?'Perubahan kategori terverifikasi.':'Perubahan belum terverifikasi; periksa produk sebelum mengulang.',result.applied!==true);if(result.applied===true)refresh()}
   }catch(e){setError(err(e));setPreview(null)}finally{pending.current=false;setBusy(false)}
@@ -44,6 +50,7 @@ export function CategoryEditor({account,product,platform,status,refresh}:{accoun
   return <><p><strong>{categoryName(x?.category_id)}</strong></p>{x?.brand!=null&&<p>Merek: {String((x.brand as Row).brandName??'—')}</p>}<dl className="data-fields">{Object.entries(attributes).map(([id,v])=>{const a=data?.attributes.find(a=>a.id===id);return <div key={id}><dt>{a?.name??'Atribut '+id}</dt><dd>{v.map(([vid,unit,custom])=>[custom||a?.options.find(o=>o.id===vid)?.name||('ID '+vid),unit].filter(Boolean).join(' ')).join(', ')}</dd></div>})}</dl></>
  }
  const editValues=(id:string,values:string[])=>{setChanges(v=>({...v,[id]:values}));setPreview(null)}
+ const editCustom=(id:string,value:CustomValue)=>{setCustomChanges(v=>({...v,[id]:value.value?value:{value:'',unit:''}}));setPreview(null)}
  return <details className="data-section"><summary>Edit Kategori, Atribut dan Merek</summary><div className="data-section-body">
  {!data?<button className="quiet" disabled={busy||!online} onClick={()=>void load()}>{busy?'Memuat pilihan…':'Muat kategori marketplace'}</button>:<>
  <label>Cari Kategori<input value={filter} disabled={busy} placeholder="Nama atau ID kategori" onChange={e=>setFilter(e.target.value)}/></label>
@@ -53,7 +60,11 @@ export function CategoryEditor({account,product,platform,status,refresh}:{accoun
  {data.size_chart_supported&&<p className="muted">Kategori ini mempunyai aturan ukuran khusus. Gunakan editor resmi untuk menghindari hilangnya tabel ukuran.</p>}
  {data.attributes.map(a=>{const current=a.current.map(v=>v[0]),selected=changes[a.id]??current;return <div className="data-section-body" key={a.id}>
  <strong>{a.name}{a.required?' *':''}</strong>
- {!a.editable||!a.options.length?<p className="muted">{a.current.map(v=>v[2]||v[0]).join(', ')||'Belum terisi'} · Gunakan editor resmi untuk nilai khusus.</p>:a.multiple?<div className="variant-list">{a.options.filter(o=>selected.includes(o.id)||selected.every(id=>a.options.some(v=>v.id===id))).map(o=><label className="select-order" key={o.id}><input type="checkbox" checked={selected.includes(o.id)} disabled={busy} onChange={e=>editValues(a.id,e.target.checked?[...selected,o.id]:selected.filter(id=>id!==o.id))}/>{o.name}</label>)}{selected.some(id=>!a.options.some(o=>o.id===id))&&<p className="muted">Nilai lama dipertahankan. Kosongkan secara eksplisit untuk memilih nilai baru.</p>}{!a.required&&<button className="quiet" disabled={busy} onClick={()=>editValues(a.id,[])}>Kosongkan atribut</button>}</div>:<select aria-label={a.name} value={selected[0]??''} disabled={busy} onChange={e=>editValues(a.id,e.target.value?[e.target.value]:[])}><option value="">Tidak diisi</option>{current.filter(id=>!a.options.some(o=>o.id===id)).map(id=><option key={id} value={id} disabled>Nilai lama: {a.current.find(v=>v[0]===id)?.[2]||id}</option>)}{a.options.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select>}
+ {a.custom&&!migration?<>
+ {customActive(a)?<><input aria-label={a.name} value={currentCustom(a).value} maxLength={200} inputMode={['FLOAT_TYPE','INT_TYPE'].includes(a.custom.type)?'decimal':'text'} disabled={busy} onChange={e=>editCustom(a.id,{...currentCustom(a),value:e.target.value})}/>
+ {a.custom.units.length>0&&<label>Satuan<select aria-label={a.name+' - Satuan'} value={currentCustom(a).unit} disabled={busy||!currentCustom(a).value} onChange={e=>editCustom(a.id,{...currentCustom(a),unit:e.target.value})}><option value="">Pilih Satuan</option>{a.custom.units.map(u=><option key={u} value={u}>{u}</option>)}</select></label>}</>:<p className="muted">Aktif setelah pilihan atribut induk sesuai aturan kategori.</p>}
+ {Object.prototype.hasOwnProperty.call(customChanges,a.id)&&<button className="quiet" disabled={busy} onClick={()=>{setCustomChanges(v=>Object.fromEntries(Object.entries(v).filter(([k])=>k!==a.id)));setPreview(null)}}>Pulihkan nilai awal</button>}
+ </>:!a.editable||!a.options.length?<p className="muted">{a.current.map(v=>v[2]||v[0]).join(', ')||'Belum terisi'} · Gunakan editor resmi untuk nilai khusus.</p>:a.multiple?<div className="variant-list">{a.options.filter(o=>selected.includes(o.id)||selected.every(id=>a.options.some(v=>v.id===id))).map(o=><label className="select-order" key={o.id}><input type="checkbox" checked={selected.includes(o.id)} disabled={busy} onChange={e=>editValues(a.id,e.target.checked?[...selected,o.id]:selected.filter(id=>id!==o.id))}/>{o.name}</label>)}{selected.some(id=>!a.options.some(o=>o.id===id))&&<p className="muted">Nilai lama dipertahankan. Kosongkan secara eksplisit untuk memilih nilai baru.</p>}{!a.required&&<button className="quiet" disabled={busy} onClick={()=>editValues(a.id,[])}>Kosongkan atribut</button>}</div>:<select aria-label={a.name} value={selected[0]??''} disabled={busy} onChange={e=>editValues(a.id,e.target.value?[e.target.value]:[])}><option value="">Tidak diisi</option>{current.filter(id=>!a.options.some(o=>o.id===id)).map(id=><option key={id} value={id} disabled>Nilai lama: {a.current.find(v=>v[0]===id)?.[2]||id}</option>)}{a.options.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select>}
  {Object.prototype.hasOwnProperty.call(changes,a.id)&&<button className="quiet" disabled={busy} onClick={()=>{setChanges(v=>Object.fromEntries(Object.entries(v).filter(([k])=>k!==a.id)));setPreview(null)}}>Pulihkan nilai awal</button>}
  </div>})}
  <button className="primary" disabled={!valid||busy||!online} onClick={()=>void submit(false)}>Pratinjau kategori &amp; atribut</button>

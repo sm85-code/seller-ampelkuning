@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from seller.auth import audit
 from seller.crypto import SecretError
 from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired
-from seller.mcp_catalog import Products, product_action_binding
+from seller.mcp_catalog import Args, Products, product_action_binding
 from seller.mcp_oauth import expired
 from seller.mcp_read import xhr, request_json, project, string_ids, run_account, invalidate_rejected_read_session
 from seller.models import EasyBossAccount, Session, StaffScope, User, ProductWriteIntent
@@ -61,6 +61,11 @@ class PhotoUpload(ProductTarget):
     confirm: Literal[True]
 
 
+class CategoryCustomValue(Args):
+    value: str = Field(max_length=200)
+    unit: str = Field("",max_length=30)
+
+
 class AttributeChange(ProductTarget):
     attribute: Literal["notes","weight","dims","parent_sku","cod","preorder","sku_code","gallery","brand","logistics","sku_image","category"]
     text: str | None = Field(None,max_length=16000)
@@ -73,6 +78,7 @@ class AttributeChange(ProductTarget):
     variation_image: str | None = Field(None,max_length=4096)
     category_id: str | None = Field(None,pattern=r"^[0-9]{1,30}$")
     category_values: dict[str,list[str]] | None = Field(None,max_length=100)
+    category_custom_values: dict[str,CategoryCustomValue] | None = Field(None,max_length=100)
     confirm_category_change: bool = False
     description_mode: Literal["append","replace"] = "replace"
     weight_kg: str | None = Field(None,pattern=r"^\d{1,5}(?:\.\d{1,3})?$")
@@ -301,10 +307,10 @@ def attribute_plan(broker,cookies,target,pid,detail):
     fields=ATTRIBUTE_METADATA.get((platform,kind))
     if fields is None:
         raise ProductDenied("Edit atribut ini belum didukung untuk marketplace tersebut.")
-    provided={k for k in ("text","weight_kg","dimensions_cm","enabled","days","platform_sku_id","image_order","brand_id","service_ids","image_urls","variation_option","variation_image","category_id","category_values") if getattr(target,k) is not None}
+    provided={k for k in ("text","weight_kg","dimensions_cm","enabled","days","platform_sku_id","image_order","brand_id","service_ids","image_urls","variation_option","variation_image","category_id","category_values","category_custom_values") if getattr(target,k) is not None}
     required={"notes":{"text"},"parent_sku":{"text"},"weight":{"weight_kg"},"dims":{"dimensions_cm"},"cod":{"enabled"},
               "preorder":{"enabled","days"} if target.enabled else {"enabled"},
-              "sku_code":{"text","platform_sku_id"},"gallery":{"image_urls"} if target.image_urls is not None else {"image_order"},"brand":{"brand_id"},"logistics":{"service_ids"},"sku_image":{"variation_option","variation_image"},"category":{"category_id","category_values"}|({"brand_id"} if target.brand_id is not None else set())}[kind]
+              "sku_code":{"text","platform_sku_id"},"gallery":{"image_urls"} if target.image_urls is not None else {"image_order"},"brand":{"brand_id"},"logistics":{"service_ids"},"sku_image":{"variation_option","variation_image"},"category":{"category_id","category_values"}|({"brand_id"} if target.brand_id is not None else set())|({"category_custom_values"} if target.category_custom_values is not None else set())}[kind]
     if provided!=required or (platform=="lazada" and kind in ("weight","dims"))!=target.all_variants:
         raise ProductDenied("Isi hanya atribut yang dipilih; Lazada berat/dimensi memerlukan persetujuan seluruh varian.")
     secrets=[c["value"] for c in cookies]
