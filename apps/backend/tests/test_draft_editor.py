@@ -28,7 +28,14 @@ def test_shopee_draft_editor(mcp_env,monkeypatch):
     monkeypatch.setattr(e.broker,"_transport",httpx.MockTransport(handler))
     def run(name,args):return call(e.client,auth["access_token"],"easyboss_native_"+name,{"account_id":"A","store_id":"S",**args})
     base={"category_id":"101"}
-    assert run("shopee_draft_editor_options",base)["structuredContent"]["category"]=="Furniture"
+    initial=run("shopee_draft_editor_options",base)["structuredContent"]
+    assert initial["category"]=="Furniture" and initial["certification_rules"] is None
+    selected={**base,"attribute_values":{"1":["2"]}}
+    assert run("shopee_draft_editor_options",selected)["structuredContent"]["certification_rules"]==[]
+    state["cert"]=[{"permitId":"7","certificationType":"document","name":"Required example","isMandatory":True,"private":"not exposed"}]
+    rules=run("shopee_draft_editor_options",selected)["structuredContent"]["certification_rules"]
+    assert rules==[{"permitId":"7","certificationType":"document","name":"Required example","isMandatory":True}] and not writes
+    state["cert"]=[]
     a={**base,"title":"Example furniture","description":"A sample description for mock test only","sku":"M","brand_id":"0","attribute_values":{"1":["2"]},"price":10000,"stock":4,"weight_kg":1,"length_cm":10,"width_cm":10,"height_cm":10,"service_ids":["5"],"image_urls":["https://cf.shopee.co.id/file/sample"],"acknowledge_draft":True}
     name="create_shopee_product_draft"
     assert run(name,{**a,"acknowledge_draft":False})["isError"]

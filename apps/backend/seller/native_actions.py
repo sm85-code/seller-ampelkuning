@@ -432,6 +432,7 @@ class NativeShopeeDraftOptions(NativeStore):
     platform: Literal["shopee"] = "shopee"
     category_id: str = Field(pattern=r"^[0-9]{1,30}$")
     brand_query: str = Field("",max_length=100)
+    attribute_values: dict[str,list[str]] | None = Field(None,max_length=100)
 
 class DraftVariantAxis(Args):
     name: str = Field(min_length=1,max_length=20,pattern=r"^[^;]+$")

@@ -44,7 +44,11 @@ def options(b,c,a):
         visible.append({"id":str(row["attributeId"]),"name":safe_value(row.get("displayAttributeName"),secrets),
             "required":row.get("isMandatory"),"input_type":row.get("inputType"),"unit":row.get("attributeUnit"),
             "options":[{"id":str(v["valueId"]),"name":safe_value(v.get("displayValueName"),secrets)} for v in row.get("attributeValueList",[])[:100]]})
-    return {"category":category,"category_id":a.category_id,"attributes":visible,
+    rules=None
+    if a.attribute_values is not None:
+        rules=certification_rules(b,c,a,attribute_fields(attrs,a.attribute_values))
+        rules=[{k:safe_value(r.get(k),secrets) for k in ("permitId","certificationType","name","isMandatory")} for r in rules]
+    return {"category":category,"category_id":a.category_id,"attributes":visible,"certification_rules":rules,
         "brands":[{"id":k,"name":safe_value(v,secrets)} for k,v in brands.items() if a.brand_query.casefold() in v.casefold() or a.brand_query==k][:100],
         "size_chart_required":isinstance(sizes,dict) and sizes.get("sizeChartMandatory")=="1",
         "variant_names":[safe_value(v.get("variationName"),secrets) for v in variations],
@@ -68,6 +72,9 @@ def attribute_fields(attrs,values):
             "isRequire":a["isMandatory"],"unit":"","valueList":[{"valueId":opts[k]["valueId"],"valueName":opts[k]["displayValueName"],
                 "originalValueName":opts[k]["originalValueName"],"valueUnit":""} for k in selected]}
     return out
+
+def certification_rules(b,c,a,attribute_maps):
+    return rows(checked(b,c,"POST",ROOT+"getProductCertificationRuleList",{"shopId":a.store_id,"categoryId":a.category_id,"attributeMaps":json.dumps(attribute_maps,separators=(",",":"),ensure_ascii=False)}),"certificationRuleList")
 
 def variant_fields(a,variations):
     axes=a.variant_axes
@@ -95,8 +102,7 @@ def create_plan(b,c,a):
     category,attrs,brands,sizes,variations,logistics=metadata(b,c,a)
     require(a.brand_id in brands and isinstance(sizes,dict) and sizes.get("sizeChartMandatory")=="0","Merek tidak valid atau size chart wajib")
     attribute_maps=attribute_fields(attrs,a.attribute_values)
-    cert=checked(b,c,"POST",ROOT+"getProductCertificationRuleList",{"shopId":a.store_id,"categoryId":a.category_id,"attributeMaps":json.dumps(attribute_maps,separators=(",",":"),ensure_ascii=False)})
-    require(cert.get("certificationRuleList")==[],"Sertifikasi memerlukan editor native")
+    require(certification_rules(b,c,a,attribute_maps)==[],"Sertifikasi memerlukan editor native")
     services={x["id"] for x in logistics}
     require(set(a.service_ids)<=services and len(set(a.service_ids))==len(a.service_ids),"Layanan logistik tidak valid")
     images=product_media.gallery_urls("shopee",a.image_urls,[],[x["value"] for x in c])
