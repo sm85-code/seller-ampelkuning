@@ -16,12 +16,24 @@ def test_voucher_operations(mcp_env,monkeypatch):
     limits["usageQuantityLimit"]=limit
     row={"shopeeVoucherId":"V","shopId":"S","site":"ID","status":"success","activeStatus":"ongoing","voucherName":"Example"}
     writes=[]
+    today=datetime.now(ZoneInfo("Asia/Jakarta")).date().isoformat()
+    stats={"result":"success","totalStatMap":{"currentUsage":2,"orderAmount":"20000"},
+           "dtStatMap":{today:{"sellCnt":2,"buyerCnt":1}}}
+    report_row={"shopeeVoucherOpOrderId":123,"platformOrderSn":"=SYNTHETIC","currency":"IDR",
+                "orderAmount":"10000","discountAmount":"2000","consigneeName":"private fixture"}
+    orders={"result":"success","total":1,"voucherOrderStatList":[report_row]}
     edit_state={"save":True,"enabled":"0"}
     monkeypatch.setattr(v.promotion_extension,"read_config",lambda *a:({"toggle":edit_state["enabled"]},{"toggle":edit_state["enabled"]},[],0))
     def handler(req):
         n=req.url.path.rsplit("/",1)[-1]
         if n=="getLimitInfo":return httpx.Response(200,json={"result":"success",**limits})
         if n=="getVoucherInfo":return httpx.Response(200,json={"result":"success","voucher":row})
+        if n=="getVoucherStat":
+            assert req.url.params.get("shopeeVoucherId")=="V" and req.url.params.get("gmtEnd")==today
+            return httpx.Response(200,json=stats)
+        if n=="getVoucherOrderList":
+            assert req.url.params.get("shopeeVoucherId")=="V" and req.url.params.get("pageNo")=="1"
+            return httpx.Response(200,json=orders)
         if n in ("addMultiShopVoucher","batchEndVoucher","batchDelVoucher","updateVoucher"):
             data=parse_qs(req.content.decode())
             writes.append((n,data))
@@ -33,6 +45,24 @@ def test_voucher_operations(mcp_env,monkeypatch):
     def run(name,args={}):return call(e.client,auth["access_token"],"easyboss_native_"+name,{"account_id":"A","store_id":"S",**args})
     assert run("shopee_voucher_limits")["structuredContent"]["currency"]=="IDR"
     assert run("shopee_voucher_detail",{"voucher_id":"V"})["structuredContent"]["voucher"]["shopId"]=="S"
+    query={"voucher_id":"V","date_from":today,"date_to":today}
+    def analytics(**kw):
+        return run("shopee_voucher_analysis",{**query,**kw})
+    data=analytics()["structuredContent"]
+    assert data["rows"][0]["shopeeVoucherOpOrderId"]=="123"
+    assert data["daily"][0]["date"]==today and data["summary"]["currentUsage"]==2
+    assert "private fixture" not in str(data) and "buyerCnt" not in data["summary"]
+    assert "'=SYNTHETIC" in analytics(format="csv")["structuredContent"]["csv"]
+    assert analytics(date_from="2027-02-31")["isError"]
+    assert analytics(date_from="2000-01-01")["isError"]
+    assert analytics(voucher_id="OTHER")["isError"]
+    days=stats["dtStatMap"];stats["dtStatMap"]=[]
+    assert analytics()["isError"];stats["dtStatMap"]={"2000-01-01":{}}
+    assert analytics()["isError"];stats["dtStatMap"]=days
+    report_row["currency"]="USD";assert analytics()["isError"];report_row["currency"]="IDR"
+    orders["total"]=2;assert analytics()["isError"]
+    orders.update(total=0,voucherOrderStatList=[])
+    assert analytics()["structuredContent"]["rows"]==[]
     now=datetime.now(ZoneInfo("Asia/Jakarta"))
     a={"name":"Example","code":"ABC","start_at":(now+timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),"end_at":(now+timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S"),"discount_amount":5000,"min_basket":20000,"quantity":10,"acknowledge_promotion":True}
     def execute(n,a):

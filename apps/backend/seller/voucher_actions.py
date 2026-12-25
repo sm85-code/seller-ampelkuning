@@ -1,10 +1,13 @@
 """Typed native Shopee voucher lifecycle, one domestic shop at a time."""
-from datetime import datetime,timedelta
+from datetime import date,datetime,timedelta
+from io import StringIO
+import csv
 from zoneinfo import ZoneInfo
 from urllib.parse import urlencode
 from types import SimpleNamespace
 from seller.easyboss import Denied,BrokerError
-from seller.mcp_read import request_json,project,string_ids
+from seller.mcp_read import request_json,project,string_ids,rows,page_info
+from seller.order_export import csv_cell
 from seller.product_lifecycle import shop
 from seller.retail_shelf_actions import fingerprint
 from seller.promotion_details import checked
@@ -13,6 +16,7 @@ from seller import promotion_extension
 ROOT="/api/platform/shopee/marketing/voucher/"
 LIMITS="easyboss_native_shopee_voucher_limits"
 DETAIL="easyboss_native_shopee_voucher_detail"
+ANALYSIS="easyboss_native_shopee_voucher_analysis"
 EDIT="shopee_voucher_edit"
 ACTIONS={"shopee_voucher_create","shopee_voucher_percentage_create","shopee_voucher_change",EDIT}
 FIELDS=tuple("shopeeVoucherId platformVoucherId shopId site voucherName voucherType rewardType discountAmount minBasketPrice usageQuantity percentage maxPrice activeStatus status gmtLocalStart gmtLocalEnd gmtLocalDisplayStart".split())
@@ -45,6 +49,65 @@ def status(b,c,name,a):
         store(b,c,a)
         return {"store_id":a.store_id,"currency":"IDR","limits":limits(b,c)}
     return {"voucher":string_ids(project(detail(b,c,a),FIELDS,[x["value"] for x in c]),("shopeeVoucherId","platformVoucherId","shopId"))}
+
+STAT_FIELDS=("currentUsage","sellCnt","buyerCnt","orderAmount","avgOrderAmount")
+ORDER_FIELDS=("shopeeVoucherOpOrderId","platformOrderSn","currency","orderAmount","payAmount",
+              "discountAmount","gmtOrderStart","appOrderStatusText")
+
+def analysis(b,c,a):
+    try:
+        start,end=date.fromisoformat(a.date_from),date.fromisoformat(a.date_to)
+        if not start<=end<=datetime.now(ZoneInfo("Asia/Jakarta")).date() or (end-start).days>30:
+            raise ValueError()
+    except ValueError:
+        raise Denied("Pilih rentang tanggal valid maksimal 31 hari kalender hingga hari ini") from None
+    raw=detail(b,c,a)
+    secrets=[x["value"] for x in c]
+    params={"shopeeVoucherId":a.voucher_id,"gmtStart":start.isoformat(),"gmtEnd":end.isoformat()}
+    stat=checked(request_json(b,c,"GET",ROOT+"getVoucherStat?"+urlencode(params),None))
+    dates=stat.get("dtStatMap")
+    if not isinstance(dates,dict) or len(dates)>31:
+        raise BrokerError("Skema tren voucher berubah")
+    trend=[]
+    for key,value in sorted(dates.items()):
+        try:
+            day=date.fromisoformat(key)
+            if day.isoformat()!=key or not start<=day<=end:
+                raise ValueError()
+        except (TypeError,ValueError):
+            raise BrokerError("Tanggal tren voucher tidak sesuai") from None
+        trend.append({"date":key,**project(value,STAT_FIELDS,secrets)})
+    totals=project(stat.get("totalStatMap"),STAT_FIELDS,secrets)
+    result=checked(request_json(b,c,"GET",ROOT+"getVoucherOrderList?"+urlencode({
+        **params,"pageNo":a.page,"pageSize":a.page_size}),None))
+    seen=set()
+    out=[]
+    for item in rows(result,"voucherOrderStatList"):
+        row=string_ids(project(item,ORDER_FIELDS,secrets),("shopeeVoucherOpOrderId","platformOrderSn"))
+        key=row.get("shopeeVoucherOpOrderId")
+        if (not isinstance(key,str) or not key or key in seen or not isinstance(row.get("platformOrderSn"),str)
+            or not row["platformOrderSn"] or row.get("currency")!="IDR"
+            or str(item.get("shopId",a.store_id))!=a.store_id
+            or str(item.get("shopeeVoucherId",a.voucher_id))!=a.voucher_id):
+            raise BrokerError("Identitas pesanan voucher tidak cocok")
+        seen.add(key)
+        out.append(row)
+    total=result.get("total")
+    if type(total) is not int or total<0 or len(out)!=min(a.page_size,max(0,total-(a.page-1)*a.page_size)):
+        raise BrokerError("Pagination pesanan voucher berubah")
+    data={"voucher":string_ids(project(raw,FIELDS,secrets),("shopeeVoucherId","platformVoucherId","shopId")),
+          "date_from":start.isoformat(),"date_to":end.isoformat(),"date_basis":"native_voucher_stat_calendar",
+          "currency":"IDR","summary":totals,"daily":trend,"total":total,
+          "missing_values_not_assumed_zero":True,"buyer_personal_data_omitted":True,**page_info(total,a)}
+    if a.format=="csv":
+        stream=StringIO()
+        writer=csv.writer(stream)
+        writer.writerow(ORDER_FIELDS)
+        writer.writerows([csv_cell(row.get(k)) for k in ORDER_FIELDS] for row in out)
+        data.update(csv=stream.getvalue(),columns=list(ORDER_FIELDS))
+    else:
+        data["rows"]=out
+    return data
 
 def voucher_time(value):
     try:
