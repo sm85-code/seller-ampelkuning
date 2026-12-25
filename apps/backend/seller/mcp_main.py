@@ -260,7 +260,7 @@ TOOLS = {
     SYNC_ORDERS: (SyncOrders, "Antrekan refresh data pesanan dari EasyBoss ke database Seller (tidak mengubah pesanan marketplace)."),
     SYNC_PRODUCTS: (SyncProducts, "Antrekan refresh produk dari EasyBoss ke database Seller. Tidak mengubah produk, harga atau stok marketplace."),
     "easyboss_sync_status": (Account, "Status sinkronisasi lokal Seller, waktu terakhir, antrean dan jumlah data."),
-    "easyboss_list_tracking": (AccountTracking, "Daftar pelacakan logistik EasyBoss normal atau terhenti; pagination."),
+    "easyboss_list_tracking": (AccountTracking, "Daftar pelacakan logistik EasyBoss normal atau terhenti; pagination, format rows/CSV. CSV tanpa teks riwayat atau identitas penerima."),
     "easyboss_get_tracking": (AccountTrackingDetail, "Riwayat Lihat Jalur untuk nomor pesanan dan toko persis dalam akun."),
     PRODUCT_DETAIL: (ProductTarget, "Detail produk dan semua SKU. product_id=itemId, store_id=shopId; judul opsional untuk pencarian langsung."),
     PRODUCT_ATTRIBUTE: (AttributeChange, "Edit deskripsi, berat kg, dimensi cm, SKU induk, kode SKU varian, foto galeri, struktur varian kustom Shopee (nama/urutan tanpa tambah/hapus SKU), kategori/atribut, merek, layanan logistik, COD atau preorder sesuai kontrak marketplace. Dry run lalu konfirmasi dengan intent identik. Lazada berat/dimensi berlaku seluruh varian dengan all_variants=true."),

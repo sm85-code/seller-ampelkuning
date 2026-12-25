@@ -1,4 +1,6 @@
 """Verified EasyBoss logistics trace projections; no refresh upstream or mutations."""
+import csv
+from io import StringIO
 from seller.easyboss import BrokerError
 from seller.mcp_read import project, request_json, rows, page_info, string_ids
 
@@ -7,6 +9,9 @@ DETAIL_PATH = "/api/order/logistics_trace/getTraceInfo"
 FIELDS = ("opOrderPackageLogisticsTraceId","opOrderPackageId","shopId","logisticsNo","status",
           "logisticsStatus","logisticsStatusName","lastTraceMessage","gmtLastTrace","gmtLastRsync","gmtDelivery")
 IDS = ("opOrderPackageLogisticsTraceId","opOrderPackageId","shopId")
+EXPORT_FIELDS=("platform","shopId","shopName","platformOrderSn","opOrderPackageId","opOrderPackageLogisticsTraceId",
+               "appPackageNo","logisticsNo","logisticsCompany","status","logisticsStatus","logisticsStatusName",
+               "gmtDelivery","gmtLastTrace","gmtLastRsync")
 
 
 def tracking_rows(result,args,secrets):
@@ -34,6 +39,17 @@ def tracking_rows(result,args,secrets):
     total=result.get("total")
     if type(total) is not int or total < 0:
         raise BrokerError("Total pelacakan tidak valid")
+    if args.format=="csv":
+        if len(out)!=min(args.page_size,max(0,total-(args.page-1)*args.page_size)) or len({r[IDS[0]] for r in out})!=len(out):
+            raise BrokerError("Pagination ekspor pelacakan berubah")
+        from seller.order_export import csv_cell
+        stream=StringIO()
+        writer=csv.writer(stream)
+        writer.writerow(EXPORT_FIELDS)
+        writer.writerows([csv_cell(row.get(k)) for k in EXPORT_FIELDS] for row in out)
+        return {"csv":stream.getvalue(),"columns":list(EXPORT_FIELDS),"row_count":len(out),"total":total,
+                "status":args.status,"order_number":args.order_number or None,
+                "recipient_and_trace_text_omitted":True,**page_info(total,args)}
     return {"tracking":out,"total":total,**page_info(total,args)}
 
 

@@ -30,6 +30,10 @@ def test_tracking_and_mcp(dashboard):
     access=auth["access_token"]
     listing=call(env.client,access,"easyboss_list_tracking",{"account_id":"A"})["structuredContent"]
     assert listing["total"]==1 and listing["tracking"][0]["shopId"]=="A"
+    exported=call(env.client,access,"easyboss_list_tracking",{"account_id":"A","format":"csv"})["structuredContent"]
+    assert exported["row_count"]==1 and exported["complete"] and exported["recipient_and_trace_text_omitted"]
+    assert "ORDER-A" in exported["csv"] and "RESI-A" in exported["csv"]
+    assert "lastTraceMessage" not in exported["columns"] and "hidden" not in exported["csv"]
     t=call(env.client,access,"easyboss_get_tracking",{"account_id":"A","order_number":"ORDER-A","store_id":"A"})
     assert t["structuredContent"]["tracking"][0]["events"]==result[0]["events"]
     assert call(env.client,access,"easyboss_get_tracking",{"account_id":"B","order_number":"ORDER-A","store_id":"A"})["structuredContent"]=={"tracking":[]}
@@ -61,6 +65,14 @@ def test_tracking_invalid_source(monkeypatch):
         tracking.tracking_rows({"list":[good],"total":None},args,[])
     with pytest.raises(BrokerError):
         tracking.tracking_rows({"list":[good],"total":1},Tracking(order_number="X"),[])
+    export_args=Tracking(format="csv")
+    with pytest.raises(BrokerError):
+        tracking.tracking_rows({"list":[good],"total":2},export_args,[])
+    with pytest.raises(BrokerError):
+        tracking.tracking_rows({"list":[good,good],"total":2},export_args,[])
+    exported=tracking.tracking_rows({"list":[{**good,"lastTraceMessage":"private","logisticsNo":"=TEST"}],"total":1},export_args,[])
+    assert "'=TEST" in exported["csv"] and "private" not in exported["csv"]
+    assert tracking.tracking_rows({"list":[],"total":0},export_args,[])["row_count"]==0
     assert payload("tracking",Tracking(order_number="O"))["platformOrderSns"]=="O"
     item=tracking.tracking_rows({"list":[good],"total":1},args,[])["tracking"][0]
     from seller import mcp_read
