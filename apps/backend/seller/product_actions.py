@@ -65,9 +65,16 @@ class CategoryCustomValue(Args):
     value: str = Field(max_length=200)
     unit: str = Field("",max_length=30)
 
+class LiveVariantOption(Args):
+    source_index: int = Field(ge=0,le=99)
+    name: str = Field(min_length=1,max_length=30)
+
+class LiveVariantAxis(LiveVariantOption):
+    options: list[LiveVariantOption] = Field(min_length=1,max_length=100)
 
 class AttributeChange(ProductTarget):
-    attribute: Literal["notes","weight","dims","parent_sku","cod","preorder","sku_code","gallery","brand","logistics","sku_image","category"]
+    attribute: Literal["notes","weight","dims","parent_sku","cod","preorder","sku_code","gallery","brand","logistics","sku_image","category","variants"]
+    variant_axes: list[LiveVariantAxis] | None = Field(None,min_length=1,max_length=2)
     text: str | None = Field(None,max_length=16000)
     platform_sku_id: str | None = Field(None,min_length=1,max_length=100,pattern=ID_PATTERN)
     image_order: list[int] | None = Field(None,min_length=1,max_length=9)
@@ -232,6 +239,8 @@ def selected_sku(target, snapshot):
 
 def product_xhr(broker, cookies, target, action, pid, kind=None, old=None, new=None, *, metadata=None):
     # All fields are constructed internally from exact, typed account/store/product resolution.
+    if kind=="variants" and action=="save" and target.platform=="shopee":
+        return request_json(broker,cookies,"POST","/api/platform/shopee/item/item/saveEditItem",{"shopId":target.store_id,"platformItemId":pid,"itemDetailJson":json.dumps(new,ensure_ascii=False,separators=(",",":"),allow_nan=False)})
     method, path = product_action_binding(target.platform, action)
     item = {"shopId":target.store_id, "platformItemId":pid}
     if action == "detail":
@@ -304,6 +313,13 @@ def attribute_plan(broker,cookies,target,pid,detail):
     from seller.display_data import media_url
     kind=target.attribute
     platform=target.platform
+    if kind=="variants":
+        from seller.product_variants import plan
+        if set(target.model_fields_set)-set(ProductTarget.model_fields)-{"attribute","variant_axes","dry_run","confirm","intent_token"}:
+            raise ProductDenied("Isi hanya struktur varian.")
+        return plan(broker,cookies,target,pid)
+    if target.variant_axes is not None:
+        raise ProductDenied("Struktur varian memerlukan aksi variants.")
     fields=ATTRIBUTE_METADATA.get((platform,kind))
     if fields is None:
         raise ProductDenied("Edit atribut ini belum didukung untuk marketplace tersebut.")
@@ -644,7 +660,10 @@ def values(snapshot, kind):
 
 def observed(broker,cookies,target,keyword,pid,kind,before,after):
     try:
-        if kind=="title" or kind in ATTRIBUTE_BATCH:
+        if kind=="variants":
+            from seller.product_variants import read,snapshot
+            current={"attribute":snapshot(read(broker,cookies,target,pid),cookies)}
+        elif kind=="title" or kind in ATTRIBUTE_BATCH:
             detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
             current=(title_plan if kind=="title" else attribute_plan)(broker,cookies,target,pid,detail)["before"]
         else:
@@ -701,7 +720,7 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
         current=search(broker,cookies,target,keyword)
         if str(current["platformItemId"]) != pid:
             raise ProductDenied("Nilai SKU berubah setelah reservasi; tidak ada mutasi.")
-        if kind=="title" or kind in ATTRIBUTE_BATCH:
+        if kind=="title" or kind in ATTRIBUTE_BATCH or kind=="variants":
             detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
             fresh=(title_plan if kind=="title" else attribute_plan)(broker,cookies,target,pid,detail)
             if fresh["before"]!=before or fresh["old"]!=plan["old"] or fresh["new"]!=plan["new"] or fresh["metadata"]!=plan["metadata"]:
@@ -724,7 +743,7 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
     rejected=success=False
     try:
         response=product_xhr(broker,cookies,target,"save",pid,kind,old,new,**({"metadata":plan["metadata"]} if "metadata" in plan else {}))
-        success=strict_success(response)
+        success=(response.get("result")=="success" and not response.get("failDataModules")) if kind=="variants" else strict_success(response)
         rejected=explicit_rejection(response)
         if success or rejected:
             message="Respons tulis sukses." if success else upstream_error(response)

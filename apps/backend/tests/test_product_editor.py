@@ -132,3 +132,48 @@ def test_upload_platform_validation(monkeypatch):
     with pytest.raises(Denied):m.upload(None,[],target.model_copy(update={"platform":"lazada"}))
     monkeypatch.setattr(mcp_read,"request_json",lambda *a,**kw:{"result":"fail"})
     with pytest.raises(Denied):m.upload(None,[],target)
+
+
+def test_native_variant_reorder_preserves_models(product_mock,monkeypatch):
+    import json
+    from urllib.parse import parse_qs
+    from seller import product_variants as variants
+    env,session,state=product_mock
+    detail={"platformItemId":"PLATFORM","shopId":"A","site":"ID","isCnsc":False,"salePropType":"multiple","categoryId":"101175","promotionId":None,"itemName":"Exact title",
+            "standardiseTierVariation":[{"variationId":0,"variationName":"Custom","variationGroupId":0,"variationOptionList":[{"variationOptionId":0,"variationOptionName":"One"},{"variationOptionId":0,"variationOptionName":"Two"}]}],
+            "modelList":[{"modelId":i,"modelSku":i,"tierIndexList":[j],"priceInfo":{"originalPrice":100+j},"stockInfo":{"currentStock":8-j,"reservedStock":0}} for j,i in enumerate(("SKU","SKU2"))]}
+    original=deepcopy(detail)
+    transport=env.broker._transport
+    writes=[]
+    def handler(req):
+        nonlocal detail
+        path=req.url.path
+        args=parse_qs(req.content.decode(),keep_blank_values=True)
+        if path.endswith("getItemDetail"):
+            return httpx.Response(200,json={"result":"success","itemDetail":detail})
+        if path.endswith("getVariationTree"):
+            return httpx.Response(200,json={"result":"success","standardiseVariationList":[{"variationName":"Standard"}]})
+        if path.endswith("saveEditItem"):
+            assert args["shopId"]==["A"] and args["platformItemId"]==["PLATFORM"]
+            detail=json.loads(args["itemDetailJson"][0]);writes.append(deepcopy(detail))
+            return httpx.Response(200,json={"result":"success","failDataModules":[]})
+        return transport.handle_request(req)
+    env.broker._transport=httpx.MockTransport(handler)
+    c=session("admin")
+    axis={"source_index":0,"name":"Custom Renamed","options":[{"source_index":1,"name":"Second"},{"source_index":0,"name":"First"}]}
+    args={"attribute":"variants","variant_axes":[axis]}
+    dry=post(c,"attribute",**args)
+    assert dry.status_code==200,dry.text
+    assert writes==[]
+    assert post(c,"attribute",**args,text="extra").status_code==403
+    assert post(c,"attribute",attribute="weight",weight_kg="1",variant_axes=[axis]).status_code==403
+    assert post(c,"attribute",attribute="variants",variant_axes=[{**axis,"name":"Standard"}]).status_code==403
+    assert post(c,"attribute",attribute="variants",variant_axes=[{**axis,"options":axis["options"][:1]}]).status_code==403
+    applied=post(c,"attribute",**args,dry_run=False,confirm=True,intent_token=dry.json()["intent_token"])
+    assert applied.status_code==200 and applied.json()["applied"],applied.text
+    assert len(writes)==1
+    assert {k:v for k,v in detail.items() if k not in ("modelList","standardiseTierVariation")}=={k:v for k,v in original.items() if k not in ("modelList","standardiseTierVariation")}
+    assert [m["tierIndexList"] for m in detail["modelList"]]==[[1],[0]]
+    assert [{k:v for k,v in m.items() if k!="tierIndexList"} for m in detail["modelList"]]==[{k:v for k,v in m.items() if k!="tierIndexList"} for m in original["modelList"]]
+    for bad in ({**original,"modelList":[]},{**original,"standardiseTierVariation":[]},{**original,"modelList":[original["modelList"][0]]*2}):
+        with pytest.raises(Denied):variants.snapshot(bad,[])
