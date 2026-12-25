@@ -450,6 +450,14 @@ class NativeShopeeVoucher(NativeAccount):
 class NativeShopeeVoucherDetail(NativeShopeeVoucher):
     voucher_id: str = Field(min_length=1,max_length=100,pattern=ID_PATTERN)
 
+class NativeShopeeVoucherAnalysis(NativeShopeeVoucherDetail):
+    date_from: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    page: int = Field(1,ge=1,le=1000)
+    page_size: int = Field(20,ge=1,le=50)
+    format: Literal["rows","csv"] = "rows"
+
+
 class NativeShopeeVoucherCreate(NativeShopeeVoucher,NativeConfirmation):
     name: str = Field(min_length=1,max_length=100)
     code: str = Field(pattern=r"^[A-Z0-9]{1,5}$")
@@ -845,6 +853,7 @@ STATUS_TOOLS = {
     scan_returns.RETURN: NativeWarehouseRecord,
     voucher_actions.LIMITS: NativeShopeeVoucher,
     voucher_actions.DETAIL: NativeShopeeVoucherDetail,
+    voucher_actions.ANALYSIS: NativeShopeeVoucherAnalysis,
     draft_editor.OPTIONS: NativeShopeeDraftOptions,
     lifecycle.COPY_READ: NativeProductCopyTasks,
     offline_orders.READ: NativeOfflineOptions,
@@ -933,6 +942,8 @@ def status(broker,cookies,name,args):
         return scan_returns.scan(broker,cookies,args)
     if name==scan_returns.RETURN:
         return scan_returns.detail(broker,cookies,args)
+    if name==voucher_actions.ANALYSIS:
+        return voucher_actions.analysis(broker,cookies,args)
     if name in (voucher_actions.LIMITS,voucher_actions.DETAIL):
         return voucher_actions.status(broker,cookies,name,args)
     if name==draft_editor.OPTIONS:
