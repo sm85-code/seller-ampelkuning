@@ -3,6 +3,8 @@ import {api,err,type Row} from '../api'
 import {Sheet} from './Sheet'
 import {sourceDate} from '../format'
 
+export type PrintStatus='all'|'unprinted'|'printed'
+export const printStatusLabels:Record<PrintStatus,string>={all:'Semua',unprinted:'Belum Dicetak',printed:'Sudah Dicetak'}
 export type LabelTarget={account_id:string;order_id:string;store_id:string;package_id?:string}
 export type LabelReceipt=LabelTarget & {package_id:string;printed_at:string}
 export const labelTarget=(account:string,row:Row):LabelTarget=>({account_id:account,order_id:String(row.platformOrderSn),store_id:String(row.shopId),...(row.opOrderPackageId!=null?{package_id:String(row.opOrderPackageId)}:{})})
@@ -18,6 +20,10 @@ export function canRequestLabel(row:Row){
  // Cached eligibility can predate the expanded historical status contract.
  // The server rechecks the actual package on every retrieval.
  return !labelClosed(row)&&(row.labelAvailable===true||row.order_status==='completed'||!!(row.logisticsNo||row.trackingNo))
+}
+export const printedAt=(row:Row)=>latestPrint(row.label_printed_at,row.seller_printed_at,row.gmtPrintWaybill)
+export function matchesPrintStatus(row:Row,status:PrintStatus){
+ return status==='all'||(status==='printed'?printedAt(row)!=null:canRequestLabel(row)&&printedAt(row)==null)
 }
 function receipt(target:LabelTarget,res:Row,onPrinted?: (r:LabelReceipt)=>void){
  if(typeof res.seller_printed_at==='string'&&typeof res.package_id==='string'&&

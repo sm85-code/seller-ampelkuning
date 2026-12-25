@@ -21,7 +21,7 @@ it('uses totals from the exact reconciled list, even if an earlier count differs
  expect(count('Menunggu Kirim')).toBe('7')
  expect(screen.queryByText('BOOKED')).not.toBeInTheDocument()
  expect(screen.getByText('Tidak ada pesanan yang perlu diproses.')).toBeInTheDocument()
- expect(screen.getByRole('checkbox',{name:/Pilih semua resi tersedia/})).toBeDisabled()
+ expect(screen.getByRole('checkbox',{name:'Pilih Semua (0)'})).toBeDisabled()
  fireEvent.click(screen.getByRole('button',{name:'Filter pesanan: Menunggu Kirim'}))
  await screen.findByText('BOOKED')
  expect(screen.getByLabelText('Status')).toHaveValue('waitShip')

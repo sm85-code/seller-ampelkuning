@@ -5,7 +5,7 @@ import {ProductPhoto} from './ProductPhoto'
 import {DataFields,DataSection,rowArray,rowObject,shopName} from './CommerceDetails'
 import {notify} from './Feedback'
 import {courierText} from './trackingText'
-import {labelClosed,latestPrint} from './LabelPdf'
+import {labelClosed,printedAt} from './LabelPdf'
 
 export function OrderSummary({rows,counts,activeTab,onSelect,tabs,totalAmount,missingAmountCount,totalCount}:{rows:Row[];counts?:Record<string,number|null>;activeTab?:string;onSelect?:(tab:string)=>void;tabs?:Record<string,string>;totalAmount?:unknown;missingAmountCount?:unknown;totalCount?:unknown}){
  const count=(status:string)=>counts?counts[status]??'—':rows.filter(r=>r.order_status===status).length
@@ -38,7 +38,7 @@ function Items({row,detail=false}:{row:Row;detail?:boolean}){
 export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;action?:ReactNode;shipping?:ReactNode;selection?:ReactNode;detail?:boolean}){
  const state=phase(row),tracking=row.logisticsNo||row.trackingNo
  const closed=labelClosed(row)
- const printed=latestPrint(row.label_printed_at,row.seller_printed_at,row.gmtPrintWaybill)
+ const printed=printedAt(row)
  const urgency=['to_process','to_ship','packed','ready_to_ship','awaiting_collection','to_process_easyboss'].includes(state)?deadline(row.gmtLastDelivery):''
  return <article className={'order-card '+(detail?'order-card-detail':'')}>
  {detail?<header className={'order-identities '+(selection?'has-selection':'')}>
