@@ -176,6 +176,8 @@ TOOLS = {
     IMPORT_TOOL: (NATIVE_ACTIONS[IMPORT_TOOL][1],"Impor XLSX dari ERP tertentu ke EasyBoss; dapat membuat barang, pemetaan, rak atau stok nyata. Maks 256 KiB. Dry run memvalidasi struktur lokal dan SHA-256; tidak mengunggah. Konfirmasi identik dan file yang sama wajib."),
     "easyboss_native_shelf_list": (NATIVE_STATUS["easyboss_native_shelf_list"],"Daftar rak beserta slot dalam satu gudang terverifikasi."),
     "easyboss_native_retail_goods": (NATIVE_STATUS["easyboss_native_retail_goods"],"Daftar SKU retail terdaftar atau kandidat belum terdaftar; 20 per halaman."),
+    "easyboss_native_set_retail_prices_batch": (NATIVE_ACTIONS["easyboss_native_set_retail_prices_batch"][1],"Simpan harga bertingkat untuk 2–10 SKU retail unik, cari kode SKU persis dan verifikasi ulang setiap harga. Hapus hanya dengan persetujuan per SKU. Dry run dan konfirmasi."),
+    "easyboss_native_reconfigure_empty_shelf": (NATIVE_ACTIONS["easyboss_native_reconfigure_empty_shelf"][1],"Ubah nama/prefiks/pemisah/dimensi satu rak kosong dengan grid lengkap, termasuk pengurangan dimensi, tanpa mengubah tipe slot. Konfirmasi dampak dan baca ulang seluruh grid wajib."),
     "easyboss_native_add_shelf": (NATIVE_ACTIONS["easyboss_native_add_shelf"][1],"Tambah satu rak gudang terverifikasi, maksimal 100x100 slot; cell_type 1 baik, 2 rusak. Dry run dan konfirmasi identik wajib."),
     "easyboss_native_expand_shelf": (NATIVE_ACTIONS["easyboss_native_expand_shelf"][1],"Perluas rak kosong dengan grid lengkap tanpa mengubah nama, prefiks, konektor, tipe atau mengurangi ukuran; dry run dan konfirmasi wajib."),
     "easyboss_native_rename_shelf": (NATIVE_ACTIONS["easyboss_native_rename_shelf"][1],"Ubah nama satu rak; tidak mengubah slot atau stok. Dry run dan konfirmasi."),

@@ -7,6 +7,7 @@ and raw content is never persisted in confirmation proofs or audit parameters.
 import base64
 import binascii
 from hashlib import sha256
+from decimal import Decimal, InvalidOperation
 from io import BytesIO
 import json
 import re
@@ -56,6 +57,14 @@ def settings_fields(s):
         "withdrawChargePercent":s.withdraw_charge_percent,"otherChargeAmount":s.other_charge_amount,
         "logisticsFixedCharge":s.logistics_fixed_charge,"profitPercent":s.profit_percent}
 
+def equivalent_config(actual,expected):
+    # The UI returns numeric fields as either JSON numbers or strings.
+    numeric=set(PRICE_FIELDS)-{"status","warningWay","currency","costType","isMoreCost"}
+    try:
+        return all(Decimal(str(actual[k]))==Decimal(str(expected[k])) if k in numeric else str(actual[k])==str(expected[k]) for k in PRICE_FIELDS)
+    except (InvalidOperation,KeyError):
+        return False
+
 def read_config(broker,cookies):
     raw=checked(request_json(broker,cookies,"GET",PRICE_ROOT+"getAndInitPriceWarningConfig",None)).get("priceWarningConfig")
     if not isinstance(raw,dict):
@@ -78,8 +87,23 @@ def status(broker,cookies,name,args):
     value=project(raw.get("calculateResult"),("profit","profitPercent","suggestedMinPrice","isWarning"),[c["value"] for c in cookies])
     if value.get("isWarning") not in (0,1,True,False):
         raise BrokerError("Skema hasil kalkulator berubah")
-    return {"calculation":value,"currency":args.settings.currency,
-        "missing_fields":[k for k in ("profit","profitPercent","suggestedMinPrice") if value.get(k) is None]}
+    missing=[k for k in ("profit","profitPercent","suggestedMinPrice") if value.get(k) is None]
+    # Official CalculatorBox formula: sale - purchase - logistics - other
+    # costs - sale * (platform commission + withdrawal + wastage); margin
+    # is profit / purchase cost, not profit / sale. Keep the estimate separate
+    # from native data; native responses in this account omit numeric fields.
+    result={"calculation":value,"currency":args.settings.currency,"missing_fields":missing}
+    if missing:
+        d=lambda v:Decimal(str(v))
+        sale,cost=d(args.sale_price),d(args.source_origin_price)
+        rate=(d(args.settings.platform_charge_percent)+d(args.settings.withdraw_charge_percent)+d(args.settings.wastage_charge_percent))/100 if args.settings.more_cost else Decimal(0)
+        fixed=d(args.settings.other_charge_amount)+d(args.settings.logistics_fixed_charge) if args.settings.more_cost else Decimal(0)
+        profit=sale-cost-fixed-sale*rate
+        margin=profit/cost*100
+        minimum=(cost*(1+d(args.settings.profit_percent)/100)+fixed)/(1-rate) if rate<1 else None
+        result["local_estimate"]={"profit":format(profit,".2f"),"profitPercent":format(margin,".2f"),"suggestedMinPrice":format(minimum,".2f") if minimum is not None else None,
+            "isWarning":margin<d(args.settings.profit_percent),"source":"official UI formula; not native calculation result"}
+    return result
 
 def workbook(args, max_rows=None):
     try:
@@ -151,13 +175,17 @@ def dispatch(broker,cookies,action,args,path,fields):
         if any(metadata[k] is None and raw[k] is not None for k in metadata):
             raise Denied("Metadata konfigurasi tidak valid")
         result=checked(request_json(broker,cookies,"POST",path,{**metadata,**fields}))
-        return result,{}
+        saved,observed=read_config(broker,cookies)
+        if not equivalent_config(observed,fields):
+            raise BrokerError("Konfigurasi tersimpan belum sesuai; periksa native sebelum mengulang")
+        return result,{"config":observed,"config_sha256":digest(saved),"completion_verified":True}
     data,meta=workbook(args)
     result=checked(request_json(broker,cookies,"POST",path,fields,files={"file":("import.xlsx",data,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}))
     message=result.get("message")
     if not isinstance(message,dict) or not isinstance(message.get("reasonList"),list) or message["reasonList"]:
         raise BrokerError("Hasil impor belum tuntas atau berisi kegagalan; periksa gudang sebelum mencoba lagi")
-    return result,meta
+    return result,{**meta,"native_error_count":len(message["reasonList"]),"completion_verified":False,
+        "verification":"Native reports no row errors; imported objects require reconciliation in the destination list."}
 
 def purchase_import_plan(broker,cookies,args):
     from seller.mcp_read import xhr

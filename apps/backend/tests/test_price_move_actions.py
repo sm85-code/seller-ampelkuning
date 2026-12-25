@@ -52,7 +52,10 @@ def test_price_and_migration_contract(mcp_env,monkeypatch):
     def confirmed(name,params):
         return run(name,preview(name,params))
     calc={"settings":settings,"sale_price":20000,"source_origin_price":10000}
-    assert len(run("price_warning_calculate",calc)["structuredContent"]["missing_fields"])==3
+    estimated=run("price_warning_calculate",calc)["structuredContent"]
+    assert len(estimated["missing_fields"])==3
+    assert estimated["local_estimate"]["profit"]=="10000.00"
+    assert run("price_warning_calculate",{**calc,"settings":{**settings,"more_cost":True,"platform_charge_percent":100}})["structuredContent"]["local_estimate"]["suggestedMinPrice"] is None
     assert run("price_warning_calculate",{**calc,"settings":{**settings,"profit_percent":0}})["isError"]
     state["calc"]={}
     assert run("price_warning_calculate",calc)["isError"]
@@ -72,7 +75,9 @@ def test_price_and_migration_contract(mcp_env,monkeypatch):
         assert confirmed("price_warning_initialize",init)["isError"]
     state["config"]=config
     update={"settings":settings,"expected_config_sha256":contract.digest(config)}
-    assert confirmed("price_warning_update",update)["structuredContent"]["dispatch_status"]=="accepted"
+    assert confirmed("price_warning_update",update)["structuredContent"]["completion_verified"]
+    assert confirmed("price_warning_update",{**update,"settings":{**settings,"profit_percent":20}})["isError"]
+    assert not contract.equivalent_config({**config,"defaultOriginPrice":"bad"},config)
     assert confirmed("price_warning_update",{**update,"expected_config_sha256":"0"*64})["isError"]
     for bad in ({**config,"unexpected":1},{**config,"priceWarningConfigId":{"bad":1}}):
         state["config"]=bad
