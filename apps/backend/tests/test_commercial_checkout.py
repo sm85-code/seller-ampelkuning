@@ -118,3 +118,39 @@ def test_staff_limits_and_trial(env):
     with DB(env.db) as d:
         from seller.service import allowed
         assert sum(allowed(d,d.get(User,x),uid,"home") for x in [*ids,fourth.json()["id"]])==3
+
+
+def test_cancel_and_vip(dashboard):
+    e,session=dashboard
+    sa,owner,other,staff=map(session,("super","admin","other","staff"))
+    from seller.service import MODULES
+    assert [p["id"] for p in sa.get("/api/admin/service-plans").json()]==["starter","bisnis","pro","vip"]
+    assert [p["id"] for p in owner.get("/api/billing/catalog").json()["plans"]]==["starter","bisnis","pro"]
+    assert sa.put("/api/admin/service-plans/vip",json={"name":"VIP","modules":["home"]}).status_code==409
+    path="/api/admin/customers/admin"
+    assert sa.patch(path,json={"plan_id":"vip","status":"vip","overrides":{"orders":False}}).status_code==200
+    s=owner.get("/api/service/me").json()
+    assert s["status"]=="vip" and s["plan_id"]=="vip" and s["ends_at"] is None and set(s["modules"])==set(MODULES)
+    assert sa.patch(path,json={"status":"active","ends_at":(now()+timedelta(days=30)).isoformat()}).status_code==422
+    assert sa.patch(path,json={"plan_id":"starter"}).status_code==422
+    assert sa.patch(path,json={"status":"suspended"}).status_code==200
+    assert owner.get("/api/service/me").json()["modules"]==[]
+    assert sa.patch(path,json={"plan_id":"vip"}).status_code==200
+    url="/api/billing/invoices"
+    args={"plan_id":"starter","duration_months":1}
+    assert owner.post(url,json={**args,"plan_id":"vip"}).status_code==422
+    first=owner.post(url,json=args).json()
+    cancel=url+"/"+first["id"]+"/cancel"
+    assert staff.post(cancel,json={"revision":1}).status_code==403
+    assert other.post(cancel,json={"revision":1}).status_code==404
+    assert owner.post(cancel,json={"revision":2}).status_code==409
+    assert owner.post(cancel,json={"revision":1}).json()["payment_status"]=="cancelled"
+    assert owner.get("/api/service/me").json()["status"]=="vip"
+    assert owner.post(cancel,json={"revision":2}).status_code==409
+    assert owner.post(url+"/"+first["id"]+"/transfer",json={"revision":2}).status_code==409
+    assert sa.patch("/api/admin/billing/invoices/"+first["id"]+"/payment",json={"revision":2,"status":"paid"}).status_code==409
+    assert sa.get("/api/admin/billing/invoices",params={"status":"cancelled"}).json()["total"]==1
+    second=owner.post(url,json=args).json()
+    assert second["id"]!=first["id"]
+    assert owner.post(url+"/"+second["id"]+"/transfer",json={"revision":1}).status_code==200
+    assert owner.post(url+"/"+second["id"]+"/cancel",json={"revision":2}).status_code==409

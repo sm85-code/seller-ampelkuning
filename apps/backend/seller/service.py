@@ -19,8 +19,10 @@ def effective_status(owner):
 
 
 def modules_for(db, owner):
-    if not owner or not owner.active or effective_status(owner) not in ('legacy','trial','active','grace'):
+    if not owner or not owner.active or effective_status(owner) not in ('legacy','trial','active','grace','vip'):
         return set()
+    if owner.service_plan_id == 'vip' and owner.service_status == 'vip':
+        return set(MODULES)
     plan = db.get(ServicePlan, owner.service_plan_id) if owner.service_plan_id else None
     base = set(plan.modules) if plan else (set(CORE) if owner.service_status == 'legacy' else set())
     # Existing legacy/standard customers retain their previously available automation.

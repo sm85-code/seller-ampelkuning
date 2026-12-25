@@ -293,9 +293,9 @@ class BillingInvoice(Base):
     base_amount_idr: Mapped[int | None] = mapped_column(BigInteger)
     customer_transferred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
-        CheckConstraint("status IN ('paid','unpaid') AND revision >= 1", name="billing_invoice_state"),
+        CheckConstraint("status IN ('paid','unpaid','cancelled') AND revision >= 1", name="billing_invoice_state"),
         CheckConstraint("amount_idr BETWEEN 0 AND 1000000000000 AND period_end >= period_start", name="billing_invoice_bounds"),
-        CheckConstraint("(status = 'paid' AND paid_at IS NOT NULL AND verified_by IS NOT NULL) OR (status = 'unpaid' AND paid_at IS NULL AND verified_by IS NULL)", name="billing_invoice_verification"),
+        CheckConstraint("(status = 'paid' AND paid_at IS NOT NULL AND verified_by IS NOT NULL) OR (status IN ('unpaid','cancelled') AND paid_at IS NULL AND verified_by IS NULL)", name="billing_invoice_verification"),
     )
 
 

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DB
 from seller.auth import Input, current, super_admin, db_dep, fail, audit, user_view
 from seller.models import User, ServicePlan, ServiceConfig, now
-from seller.service import MODULES, CORE, OPTIONAL, service_view
+from seller.service import MODULES, CORE, OPTIONAL, COMMERCIAL_PLANS, service_view
 
 router = APIRouter(prefix='/api')
 
@@ -31,7 +31,7 @@ class TrialConfig(Input):
 
 class CustomerPatch(Input):
     plan_id: str | None = Field(default=None,min_length=1,max_length=40)
-    status: Literal['trial','active','grace','suspended','cancelled'] | None = None
+    status: Literal['trial','active','grace','suspended','cancelled','vip'] | None = None
     ends_at: datetime | None = None
     overrides: dict[str,bool] | None = None
 
@@ -64,15 +64,17 @@ def update_config(payload: TrialConfig, actor: User = Depends(super_admin), db: 
 
 @router.get('/admin/service-plans')
 def plans(actor: User = Depends(super_admin), db: DB = Depends(db_dep)):
-    return [plan_view(p) for p in db.scalars(select(ServicePlan).order_by(ServicePlan.id))]
+    order = (*COMMERCIAL_PLANS, 'vip')
+    rows = db.scalars(select(ServicePlan).where(ServicePlan.id != 'standard').order_by(ServicePlan.id))
+    return [plan_view(p) for p in sorted(rows,key=lambda p: order.index(p.id) if p.id in order else len(order))]
 
 
 @router.put('/admin/service-plans/{id}')
 def save_plan(id: str, payload: PlanInput, actor: User = Depends(super_admin), db: DB = Depends(db_dep)):
     if not 1 <= len(id) <= 40 or not all(c in 'abcdefghijklmnopqrstuvwxyz0123456789_-' for c in id):
         fail(422,'ID paket tidak valid.')
-    if id == 'standard' and (not payload.active or not set(CORE).issubset(payload.modules) or set(payload.modules).intersection(OPTIONAL)):
-        fail(409,'Paket standar harus aktif dan hanya berisi modul standar.')
+    if id in ('standard','vip'):
+        fail(409,'Paket lama diarsipkan dan paket VIP dikelola oleh sistem.')
     row = db.get(ServicePlan,id,with_for_update=True)
     if row is None:
         row = ServicePlan(id=id,**payload.model_dump())
@@ -105,12 +107,21 @@ def update_customer(id: str, payload: CustomerPatch, actor: User = Depends(super
         u.service_plan_id = plan.id
     if payload.overrides is not None:
         u.module_overrides = payload.overrides
-    if payload.status in ('trial','active','grace'):
+    if u.service_plan_id == 'vip' and payload.status not in ('suspended','cancelled'):
+        if payload.status not in (None,'vip') or payload.ends_at is not None:
+            fail(422,'VIP tidak memiliki tanggal akhir. Pilih paket publik untuk layanan berjangka.')
+        u.service_status = 'vip'
+        u.service_started_at = u.service_started_at or now()
+        u.service_ends_at = None
+        u.module_overrides = {}
+    elif payload.status == 'vip' or (u.service_status == 'vip' and payload.status is None):
+        fail(422,'Pilih VIP atau tetapkan status dan masa aktif paket pengganti.')
+    elif payload.status in ('trial','active','grace'):
         if payload.status == 'trial' and u.service_status != 'trial':
             fail(409,'Trial tidak dapat dimulai ulang.')
         if payload.ends_at is None or payload.ends_at <= now():
             fail(422,'Tanggal akhir layanan harus di masa depan.')
-        u.service_plan_id = u.service_plan_id or 'standard'
+        u.service_plan_id = u.service_plan_id or 'bisnis'
         u.service_status = payload.status
         u.service_started_at = u.service_started_at or now()
         u.service_ends_at = payload.ends_at.astimezone(timezone.utc)

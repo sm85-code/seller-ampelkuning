@@ -25,7 +25,7 @@ export function DurationSwitch({catalog,months,onChange,annualLabel=false}:{cata
 }
 export function PlanShowcase({catalog,activePlan,onChoose,busy=false,publicView=false}:{catalog:Catalog;activePlan?:string|null;onChoose:(plan:CommercialPlan,months:Months)=>void;busy?:boolean;publicView?:boolean}){
  const [months,setMonths]=useState<Months>(1)
- return <div className="commerce-showcase"><DurationSwitch catalog={catalog} months={months} onChange={setMonths} annualLabel={publicView}/><div className="commerce-plans">{catalog.plans.map(plan=>{
+ return <div className="commerce-showcase"><DurationSwitch catalog={catalog} months={months} onChange={setMonths} annualLabel={publicView}/><div className="commerce-plans">{(['starter','bisnis','pro'].flatMap(id=>catalog.plans.filter(p=>p.id===id))).map(plan=>{
  const total=plan.totals[String(months)],monthly=Math.round(total/months),saving=plan.monthly_idr*months-total
  const current=activePlan===plan.id
  return <article key={plan.id} className={'commerce-plan '+(plan.id==='bisnis'?'commerce-plan-featured':'')}><div className="commerce-plan-heading"><h3>{plan.name}</h3>{plan.id==='bisnis'&&<span className="commerce-popular">Paling Populer</span>}</div>

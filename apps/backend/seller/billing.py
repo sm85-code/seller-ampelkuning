@@ -97,7 +97,7 @@ class ApplyInput(Input):
 def invoice_view(row,admin=False):
     data={k:getattr(row,k) for k in ("id","customer_id","plan_id","plan_name","amount_idr","period_start","period_end","due_date","status","revision","created_at","paid_at","payment_note","service_applied_at","duration_months","unique_code","base_amount_idr","customer_transferred_at")}
     data["number"]="INV-"+row.id.upper()
-    data["payment_status"]="paid" if row.status=="paid" else "verifying" if row.customer_transferred_at else "unpaid"
+    data["payment_status"]="paid" if row.status=="paid" else "verifying" if row.customer_transferred_at else row.status
     data["overdue"]=row.status=="unpaid" and row.due_date<now().astimezone(WIB).date()
     if admin:
         data.update(created_by=row.created_by,verified_by=row.verified_by)
@@ -119,7 +119,7 @@ def invoices_page(db,customer_id,status,page,page_size,admin=False):
 
 @router.get("/admin/billing/config")
 def config(actor:User=Depends(super_admin),db:DB=Depends(db_dep)):
-    rates={r.plan_id:{"amount_idr":r.amount_idr,"period_days":r.period_days} for r in db.scalars(select(BillingRate))}
+    rates={r.plan_id:{"amount_idr":r.amount_idr,"period_days":r.period_days} for r in db.scalars(select(BillingRate).where(BillingRate.plan_id.not_in(("standard","vip"))))}
     row=db.get(BillingConfig,1)
     return {"payment_instructions":row.payment_instructions,"commercial_settings":row.commercial_settings,"rates":rates}
 
@@ -138,7 +138,7 @@ def save_config(payload:ConfigInput,actor:User=Depends(super_admin),db:DB=Depend
 @router.put("/admin/billing/rates/{plan_id}")
 def save_rate(plan_id:str,payload:RateInput,actor:User=Depends(super_admin),db:DB=Depends(db_dep)):
     plan=db.get(ServicePlan,plan_id,with_for_update=True)
-    if not plan:
+    if not plan or plan_id in ("standard","vip"):
         fail(404,"Paket tidak ditemukan.")
     rate=db.get(BillingRate,plan_id)
     if rate is None:
@@ -152,7 +152,7 @@ def save_rate(plan_id:str,payload:RateInput,actor:User=Depends(super_admin),db:D
 
 
 @router.get("/admin/billing/invoices")
-def list_invoices(customer_id:str="",status:Literal["","paid","unpaid","verifying"]="",page:int=Query(1,ge=1,le=10000),
+def list_invoices(customer_id:str="",status:Literal["","paid","unpaid","verifying","cancelled"]="",page:int=Query(1,ge=1,le=10000),
                   page_size:int=Query(20,ge=1,le=100),actor:User=Depends(super_admin),db:DB=Depends(db_dep)):
     return invoices_page(db,customer_id,status,page,page_size,True)
 
@@ -168,7 +168,7 @@ def create_invoice(payload:InvoiceInput,actor:User=Depends(super_admin),db:DB=De
             fail(409,"Nomor permintaan tagihan sudah digunakan.")
         return invoice_view(row,True)
     plan=db.get(ServicePlan,payload.plan_id)
-    if not plan or not plan.active:
+    if not plan or not plan.active or plan.id == "vip":
         fail(422,"Paket tidak tersedia.")
     row=BillingInvoice(**payload.model_dump(),plan_name=plan.name,created_by=actor.id)
     db.add(row)
@@ -222,7 +222,7 @@ def transfer(id:str,payload:ApplyInput,user:User=Depends(current),db:DB=Depends(
     if not row or row.customer_id!=user.id:
         fail(404,"Tagihan tidak ditemukan.")
     if row.status!="unpaid":
-        fail(409,"Tagihan sudah lunas.")
+        fail(409,"Tagihan sudah lunas atau dibatalkan.")
     if row.customer_transferred_at:
         return invoice_view(row)
     if row.revision!=payload.revision:
@@ -230,6 +230,23 @@ def transfer(id:str,payload:ApplyInput,user:User=Depends(current),db:DB=Depends(
     row.customer_transferred_at=now()
     row.revision+=1
     audit(db,user.id,"billing_transfer_confirm",target_id=id)
+    db.commit()
+    return invoice_view(row)
+
+@router.post("/billing/invoices/{id}/cancel")
+def cancel_invoice(id:str,payload:ApplyInput,user:User=Depends(current),db:DB=Depends(db_dep)):
+    if user.role!="account_admin":
+        fail(403,"Hanya Admin Akun.")
+    row=db.get(BillingInvoice,id,with_for_update=True,populate_existing=True)
+    if not row or row.customer_id!=user.id:
+        fail(404,"Tagihan tidak ditemukan.")
+    if row.status!="unpaid" or row.customer_transferred_at or row.service_applied_at:
+        fail(409,"Hanya tagihan belum dibayar dan belum dikonfirmasi transfer yang dapat dibatalkan.")
+    if row.revision!=payload.revision:
+        fail(409,"Tagihan telah berubah. Muat ulang.")
+    row.status="cancelled"
+    row.revision+=1
+    audit(db,user.id,"billing_invoice_cancel",target_id=id)
     db.commit()
     return invoice_view(row)
 
@@ -264,6 +281,8 @@ def invoice_lock(db,id,revision):
 def payment(id:str,payload:PaymentInput,actor:User=Depends(super_admin),db:DB=Depends(db_dep)):
     row=invoice_lock(db,id,payload.revision)
     before=row.status
+    if before=="cancelled":
+        fail(409,"Tagihan telah dibatalkan.")
     if before==payload.status and row.payment_note==payload.payment_note and not (before=="unpaid" and row.customer_transferred_at):
         return invoice_view(row,True)
     row.status=payload.status
