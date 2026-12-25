@@ -9,7 +9,7 @@ from sqlalchemy.orm import undefer
 from seller.easyboss import Denied
 from seller.models import EasyBossAccount, SyncDataset, now
 from seller.order_period import native_bounds
-from seller.operational_orders import ACTIVE_TABS, active_status
+from seller.operational_orders import active_status, newest_order_key
 from seller.sync_engine import eligible, default_interval, PLATFORMS
 from seller.mcp_catalog import resolve
 from seller.order_lifecycle import shopee_booked
@@ -126,8 +126,7 @@ def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False):
     platforms=(query["platform"],) if query["platform"] else PLATFORMS
     tab=query["tab"]
     page,size=query["page"],query["page_size"]
-    combined_active=not query["platform"] and tab in ACTIVE_TABS
-    rows=[];display=[];stamps=[];missing=[];stale=False;pending=False
+    rows=[];stamps=[];missing=[];stale=False;pending=False
     counts={"to_process":0,"to_ship":0,"shipping":0}
     for platform in platforms:
         source,stamp,old,queued=snapshot_data(db,aid,"orders:"+platform,force)
@@ -153,24 +152,18 @@ def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False):
             if platform not in missing:
                 missing.append(platform)
             continue
-        if platform=="shopee" and tab=="waitShip":
-            part.sort(key=lambda row:(not bool(row.get("gmtLastDelivery")),str(row.get("gmtLastDelivery") or ""),str(row.get("gmtOrderStart") or ""),str(row["opOrderPackageId"])))
         rows.extend(part)
-        if combined_active:
-            display.extend(part[(page-1)*size:page*size])
+    # Global chronology must be established before pagination, even in active
+    # queues and the combined marketplace tab. Deadline remains informational.
+    rows.sort(key=newest_order_key,reverse=True)
     total=len(rows)
-    if combined_active:
-        complete=all(page*size>=sum(row["platform"]==p for row in rows) for p in platforms)
-    else:
-        if len(platforms)>1:
-            rows.sort(key=lambda row:(str(row.get("gmtOrderStart") or ""),str(row.get("opOrderPackageId") or "")),reverse=True)
-        display=rows[(page-1)*size:page*size]
-        complete=page*size>=total
+    display=rows[(page-1)*size:page*size]
+    complete=page*size>=total
     return {"orders":[] if missing else display,"total":None if missing else total,
             **({"total_order_amount":None,"amount_missing_count":None} if missing else amount(rows)),
             "page":page,"page_size":size,"complete":not missing and complete,
             "next_page":None if missing or complete or page>=1000 else page+1,
-            "per_marketplace_page":combined_active,"scoped_total":allowed is not None,
+            "per_marketplace_page":False,"scoped_total":allowed is not None,
             "source":"snapshot","synced_at":min(stamps) if stamps else None,
             "stale":stale or bool(missing),"refresh_pending":pending,"missing_platforms":missing,
             "status_counts":counts,

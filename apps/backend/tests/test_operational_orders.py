@@ -29,10 +29,11 @@ def test_displaced_shopee_orders(dashboard):
     ready=get(c,"orders",tab="waitShip",page_size=3,**query).json()
     assert ready["total"]==7 and ready["status_counts"]=={"to_process":0,"to_ship":7}
     assert ready["next_page"]==2 and not ready["complete"]
-    assert [r["platformOrderSn"] for r in ready["orders"][:2]]==["ORDER-1","ORDER-2"]
+    assert [r["platformOrderSn"] for r in ready["orders"][:2]]==["ORDER-7","ORDER-6"]
     pages=[ready]+[get(c,"orders",tab="waitShip",page_size=3,page=i,**query).json() for i in (2,3)]
     items=[row for page in pages for row in page["orders"]]
     assert {row["platformOrderSn"] for row in items}=={f"ORDER-{i}" for i in range(1,8)}
+    assert items==sorted(items,key=op.newest_order_key,reverse=True)
     assert len(items)==7 and all(row["order_phase"]=="awaiting_collection" and row["labelAvailable"] for row in items)
     assert pages[-1]["complete"] and pages[-1]["next_page"] is None
     assert get(c,"order-counts",platform="shopee",tab="waitProcess").json()["count"]==0
@@ -206,7 +207,27 @@ def test_total_value_before_pagination(dashboard,monkeypatch):
     assert get(c,"order-counts",platform="shopee",order_number="ORDER-1",store_id="A",**dates).json()["count"]==1
     scoped=get(session("staff"),"orders",**q).json()
     assert scoped["scoped_total"] and scoped["total"]==31 and all(row["shopId"]=="A" for row in scoped["orders"])
-    assert get(c,"orders",tab="waitShip",**q).json()["per_marketplace_page"] is True
+    # Deliberately interleave source rows and conflicting deadlines, then
+    # verify both pages globally rather than a page per marketplace.
+    with DB(env.db) as d:
+        for platform,stamp in (("shopee","2026-12-21 12:00:00"),("tiktok","2026-12-25 12:00:00"),("lazada","2026-12-23 12:00:00")):
+            slot=d.get(SyncDataset,("A","orders:"+platform))
+            records=[dict(row) for row in slot.snapshot]
+            records[0]["gmtOrderStart"]=stamp
+            records[0]["gmtLastDelivery"]="2026-12-20 10:00:00"
+            slot.snapshot=list(reversed(records))
+        d.commit()
+    combined=get(c,"orders",tab="waitShip",**q).json()
+    assert combined["per_marketplace_page"] is False and len(combined["orders"])==20
+    assert combined["orders"][0]["platform"]=="tiktok"
+    pages=[combined]+[get(c,"orders",tab="waitShip",page=i,**q).json() for i in (2,3)]
+    ordered=[row for p in pages for row in p["orders"]]
+    assert len(ordered)==60 and ordered[-1]["gmtOrderStart"]=="2026-12-21 12:00:00"
+    assert ordered==sorted(ordered,key=op.newest_order_key,reverse=True)
+    for platform in ("shopee","tiktok","lazada",""):
+        for tab in ("all","waitProcess","waitShip","waitReceiverConfirm","finished","closed"):
+            result=get(c,"orders",platform=platform,tab=tab,**q).json()
+            assert result["orders"]==sorted(result["orders"],key=op.newest_order_key,reverse=True)
     active=get(c,"orders",platform="shopee",tab="waitShip",**q).json()
     assert active["total"]==55 and active["status_counts"]=={"to_process":0,"to_ship":55,"shipping":0}
     assert get(c,"orders",platform="shopee",tab="waitProcess",**q).json()["total_order_amount"]=="0"

@@ -14,6 +14,13 @@ MAX_PAGES=20
 def active_status(row):
     return "hold" if row.get("order_phase")=="hold" else row.get("order_status")
 
+def newest_order_key(row):
+    # Native dates share the same UTC+8 wall-clock format. Missing dates
+    # sort last; stable identity tie-breakers keep page boundaries deterministic.
+    return (str(row.get("gmtOrderStart") or ""),str(row.get("platform") or ""),
+            str(row.get("shopId") or ""),str(row.get("opOrderPackageId") or ""))
+
+
 def collect_shopee_active(read):
     def collect_tab(tab):
         seen=set()
@@ -57,7 +64,7 @@ def collect_shopee_active(read):
                     old.get("platformOrderSn")!=row.get("platformOrderSn") or old.get("logisticsNo")!=row.get("logisticsNo")):
                     raise BrokerError("Status paket berubah selama pemeriksaan")
                 merged[key]=row
-    return sorted(merged.values(),key=lambda row:(str(row.get("gmtOrderStart") or ""),str(row["opOrderPackageId"])),reverse=True)
+    return sorted(merged.values(),key=newest_order_key,reverse=True)
 
 def scoped_rows(rows,allowed):
     return rows if allowed is None else [row for row in rows if str(row["shopId"]) in allowed]
@@ -67,10 +74,7 @@ def active_counts(rows):
 
 def active_page(rows,tab,page,page_size):
     matching=[row for row in rows if active_status(row)==ACTIVE_TABS[tab]]
-    if tab=="waitShip":
-        # EasyBoss returns UTC+8 ISO wall-clock deadlines. Earliest known deadline
-        # first, including overdue packages; absent deadlines come last.
-        matching.sort(key=lambda row:(not bool(row.get("gmtLastDelivery")),str(row.get("gmtLastDelivery") or ""),str(row.get("gmtOrderStart") or ""),str(row["opOrderPackageId"])))
+    matching.sort(key=newest_order_key,reverse=True)
     total=len(matching)
     complete=page*page_size>=total
     return {"orders":matching[(page-1)*page_size:page*page_size],"total":total,
