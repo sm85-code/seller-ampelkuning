@@ -24,7 +24,10 @@ class RuleInput(Input):
 def access(db,user,aid,write=False):
     if user.role not in ("super_admin","account_admin"):
         fail(403,"Hanya admin yang dapat mengatur otomasi pesanan.")
-    authorize(db,user,aid,"orders")
+    account=authorize(db,user,aid,"orders")
+    from seller.service import allowed
+    if not allowed(db,user,account.owner_id,"automation"):
+        fail(403,"Proses Otomatis memerlukan paket Bisnis atau Pro.")
     if write:
         authorize(db,user,aid,"orders","write")
 
