@@ -30,8 +30,10 @@ def test_other_draft_editor(mcp_env,monkeypatch):
         if n=="getCategoryMetadata":return httpx.Response(200,json={"result":"success","categoryMetadata":{"categoryConfig":config,"categoryProductAttrList":attrs,"categorySaleAttrList":sale}})
         if n=="getShopWarehouseListMap":return httpx.Response(200,json={"result":"success","shopIdWarehouseListMap":{"S":wh}})
         if n=="getAttributeRuleList":return httpx.Response(200,json={"result":"success","attributeRuleList":rules})
-        if n=="getCollectItemInfo":return httpx.Response(200,json={"result":"success","collectItemInfo":current_detail})
-        if n=="getMoveCollectSetting":return httpx.Response(200,json={"result":"success","moveCollectSetting":{"isTiming":state["timing"],"intervalMinute":"0"}})
+        if n=="getCollectItemInfo":
+            detail={**current_detail,"collectBoxDetailId":"D2","title":"Example second product"} if req.url.params.get("detailId")=="D2" else current_detail
+            return httpx.Response(200,json={"result":"success","collectItemInfo":detail})
+        if n=="getMoveCollectSetting":return httpx.Response(200,json={"result":"success","moveCollectSetting":{"isTiming":state["timing"],"intervalMinute":"0","itemStatus":state.get("item_status","NORMAL"),"mainImageIsShopNameWatermark":"0","siteAndSettingMap":[]}})
         if n=="getCurrMonthPublishInfo":return httpx.Response(200,json={"result":"success","totalNum":state["quota"],"usedNum":0})
         if n=="checkRepeatMoveCollectBoxDetail":return httpx.Response(200,json={"result":"success","repeatMoveCollectBoxDetailList":state["repeat"]})
         if n=="checkMoveCollectBoxDetailByPriceWarning":return httpx.Response(200,json={"result":"success","priceWarningMoveCollectBoxDetailList":state["warning"]})
@@ -89,3 +91,27 @@ def test_other_draft_editor(mcp_env,monkeypatch):
     assert run("publish_other_product_draft",{**pub,"expected_title":"Other"})["isError"]
     execute("publish_other_product_draft",pub)
     assert sent[-1][0]=="saveMoveCollectTask"
+    # Reuse the native editor fixture to exercise only the additional bulk path.
+    from seller import draft_editor as draft
+    selected=[{"collectBoxDetailId":"D","shopId":"S","title":"Example product"},
+              {"collectBoxDetailId":"D2","shopId":"S","title":"Example second product"}]
+    monkeypatch.setattr(draft,"xhr",lambda *a,**k:{"drafts":selected})
+    bulk={"platform":"shopee","drafts":[{"record_id":v["collectBoxDetailId"],"expected_title":v["title"]} for v in selected],
+          "acknowledge_publish":True}
+    tool="publish_product_drafts_batch"
+    assert run(tool,{**bulk,"acknowledge_publish":False})["isError"]
+    assert run(tool,{**bulk,"drafts":[bulk["drafts"][0]]*2})["isError"]
+    for field,value,restore in (("quota",1,10),("repeat",[{}],[]),("warning",[{}],[]),
+                                ("timing","1","0"),("item_status","INVALID","NORMAL")):
+        state[field]=value;assert run(tool,bulk)["isError"];state[field]=restore
+    selected[1]["shopId"]="OTHER"
+    assert run(tool,bulk)["isError"]
+    selected[1]["shopId"]="S"
+    current_detail["promotionId"]="P"
+    assert run(tool,bulk)["isError"]
+    current_detail.pop("promotionId")
+    for platform in ("shopee","tiktok","lazada"):
+        execute(tool,{**bulk,"platform":platform})
+        assert sent[-1][0]=="saveMoveCollectTask"
+        assert sent[-1][1]["detailIds[0]"]==["D"] and sent[-1][1]["detailIds[1]"]==["D2"]
+        assert sent[-1][1]["isCheckPriceWarning"]==["1"]
