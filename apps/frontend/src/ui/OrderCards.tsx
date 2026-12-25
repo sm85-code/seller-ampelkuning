@@ -19,11 +19,11 @@ function deadline(value:unknown){
 }
 export function phase(row:Row){return String(row.order_phase??row.order_status??'unknown')}
 export function orderStatus(row:Row){return display(phase(row))}
-function CopyNumber({value,label}:{value:unknown;label:string}){
+function CopyNumber({value,label,empty="—"}:{value:unknown;label:string;empty?:string}){
  const [copied,setCopied]=useState(false)
  const sn=String(value??'')
  async function copy(){try{await navigator.clipboard.writeText(sn);setCopied(true);notify(label+' disalin.')}catch{notify('Tidak dapat menyalin '+label.toLowerCase()+'.',true)}}
- return <div className="copy-number" style={{'--identifier-chars':Math.max(1,sn.length)} as CSSProperties}><strong title={sn||undefined}>{sn||'—'}</strong>{sn&&<button type="button" className="icon-button" aria-label={'Salin '+label.toLowerCase()+' '+sn} onClick={()=>void copy()}>{copied?'✓':<svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>}</button>}</div>
+ return <div className="copy-number" style={{'--identifier-chars':Math.max(1,sn.length)} as CSSProperties}><strong title={sn||undefined}>{sn||empty}</strong>{sn&&<button type="button" className="icon-button" aria-label={'Salin '+label.toLowerCase()+' '+sn} onClick={()=>void copy()}>{copied?'✓':<svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>}</button>}</div>
 }
 export function Marketplace({platform}:{platform:unknown}){
  const p=String(platform??'unknown').toLowerCase()
@@ -39,12 +39,19 @@ export function OrderCard({row,action,shipping,selection,detail=false}:{row:Row;
  const closed=['cancelled','return','unpaid','cancel_requested'].includes(state)||['cancelled','return','unpaid'].includes(String(row.order_status))
  const urgency=['to_process','to_ship','packed','ready_to_ship','awaiting_collection','to_process_easyboss'].includes(state)?deadline(row.gmtLastDelivery):''
  return <article className={'order-card '+(detail?'order-card-detail':'')}>
- <header className={'order-identities '+(selection?'has-selection':'')}>
+ {detail?<header className={'order-identities '+(selection?'has-selection':'')}>
  <div className="order-number-row">{selection&&<div className="order-selection">{selection}</div>}<div className="order-number"><CopyNumber value={row.platformOrderSn} label="Nomor pesanan"/></div></div>
  <div className={'order-tracking'+(detail?' labeled-tracking':'')}>{detail&&<small className="identity-label">No. Resi</small>}<CopyNumber value={tracking} label="Nomor resi"/></div>
  <div className="order-meta-row"><div className="order-marketplace"><Marketplace platform={row.platform}/></div><span aria-hidden="true">·</span><small className="order-buyer">{display(row.buyerDisplay)}</small></div>
  <small className="order-courier" title={courierText(row.logisticsCompany??row.shippingMethod)}>{courierText(row.logisticsCompany??row.shippingMethod)}</small>
- </header>
+ </header>:<header className="order-list-header">
+  <div className="order-header-meta">
+   <div className="order-header-buyer">{selection&&<div className="order-selection">{selection}</div>}<Marketplace platform={row.platform}/><span aria-hidden="true">·</span><small className="order-buyer">{display(row.buyerDisplay)}</small></div>
+   <small className="order-courier" title={courierText(row.logisticsCompany??row.shippingMethod)}>{courierText(row.logisticsCompany??row.shippingMethod)}</small>
+  </div>
+  <div className="order-header-id"><small className="identity-label">No. Pesanan</small><CopyNumber value={row.platformOrderSn} label="Nomor pesanan" empty="-"/></div>
+  <div className="order-header-id"><small className="identity-label">No. Resi</small><CopyNumber value={tracking} label="Nomor resi" empty="-"/></div>
+ </header>}
  <Items row={row} detail={detail}/>
  <div className="order-status-line"><span className={'status-badge status-'+state}>{orderStatus(row)}</span>{!closed&&(row.gmtPrintWaybill?<small>Resi dicetak {formatWib(row.gmtPrintWaybill)}</small>:row.gmtPrintWaybill===null?<small>Resi Belum Tercatat Dicetak</small>:null)}
  {state==='packed'&&<small>Belum dikonfirmasi siap dikirim di Lazada.</small>}</div>
