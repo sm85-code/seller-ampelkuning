@@ -28,6 +28,7 @@ from seller import product_lifecycle as lifecycle
 from seller import draft_editor,voucher_actions,offline_orders,scan_returns,sku_matching,other_draft_editor,marketing_operations,aftersales_operations,shelf_retail_followup
 from seller import operational_followup as operations
 from seller import shopee_price_template as shopee_template
+from seller import logistics_rule_actions as logistics_rules
 from seller.warehouse_catalog_extra import slot_query
 from seller.order_work_stats import work_query, outbound_options
 import json
@@ -578,6 +579,17 @@ class NativePurchaseDraftMulti(NativePurchaseDraftBase):
     lines: list[PurchaseDraftLine] = Field(min_length=2,max_length=10)
     intent_token: str | None = Field(None,max_length=16384)
 
+class NativeLogisticsRuleList(NativeAccount):
+    filter_status: Literal["all","enabled","disabled"] = "all"
+    name_query: str = Field("",max_length=100)
+
+
+class NativeLogisticsRuleChange(NativeWarehouseAction):
+    operation: Literal["enable","disable","delete"]
+    expected_snapshot_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    acknowledge_rule_change: bool = False
+
+
 class NativePurchaseDetail(NativeWarehouseRecord):
     tab: Literal["all","inDraft","waitAudit","hasSend","finish","cancelAndReturn"] = "all"
 
@@ -664,6 +676,7 @@ class NativeBoostToggle(NativeConfirmation):
     acknowledge_account_scope: bool = False
 
 ACTIONS = {
+    logistics_rules.TOOL: (logistics_rules.ACTION,NativeLogisticsRuleChange),
     "easyboss_native_move_shelf_stock": ("shelf_move_stock",NativeShelfMove),
     "easyboss_native_create_retail_order_multi": ("retail_order_multi",NativeRetailMulti),
     "easyboss_native_update_return_note": ("return_note",NativeReturnNote),
@@ -751,6 +764,8 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    logistics_rules.LIST: NativeLogisticsRuleList,
+    logistics_rules.DETAIL: NativeWarehouseRecord,
     shelf_retail_followup.INVENTORY: NativeShelfInventory,
     shelf_retail_followup.TASK: NativeShelfMoveTask,
     aftersales_operations.LIST: NativeAftersalesList,
@@ -821,6 +836,10 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name==logistics_rules.LIST:
+        return logistics_rules.listing(broker,cookies,args)
+    if name==logistics_rules.DETAIL:
+        return logistics_rules.detail(broker,cookies,args)
     if name==shelf_retail_followup.INVENTORY:
         return shelf_retail_followup.inventory(broker,cookies,args)
     if name==shelf_retail_followup.TASK:
@@ -985,6 +1004,8 @@ def execute_native(db,broker,user,name,args):
             path,fields,target=price_move.plan(action,args)
         elif action in ("price_template_create","price_template_update"):
             path,fields,target=shopee_template.plan(broker,cookies,action,args)
+        elif action==logistics_rules.ACTION:
+            path,fields,target=logistics_rules.plan(broker,cookies,args)
         elif action in operations.ACTIONS:
             path,fields,target=operations.plan(broker,cookies,action,args)
         elif action in voucher_actions.ACTIONS:
@@ -1019,7 +1040,7 @@ def execute_native(db,broker,user,name,args):
             parameters={k:v for k,v in parameters.items() if k not in ("recipient_name","phone","address","zipcode")}
 
         if target is not None:
-            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in sku_matching.ACTIONS or action in scan_returns.ACTIONS or action in offline_orders.ACTIONS or action in transactions.DRAFT_ACTIONS or action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in other_draft_editor.ACTIONS or action in marketing_operations.ACTIONS or action in aftersales_operations.ACTIONS or action in shelf_retail_followup.ACTIONS or action in voucher_actions.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
+            proof["target"]=sha256(json.dumps(target,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest() if action in sku_matching.ACTIONS or action in scan_returns.ACTIONS or action in offline_orders.ACTIONS or action in transactions.DRAFT_ACTIONS or action in transactions.ACTIONS or action in retail_shelf.ACTIONS or action in price_move.ACTIONS or action=="purchase_import" or action==promotion.ACTION or action in followup.ACTIONS or action in draft_editor.ACTIONS or action in other_draft_editor.ACTIONS or action in marketing_operations.ACTIONS or action in aftersales_operations.ACTIONS or action in shelf_retail_followup.ACTIONS or action in voucher_actions.ACTIONS or action in (lifecycle.ACTION,lifecycle.COPY_ACTION) or action==logistics_rules.ACTION or action in operations.ACTIONS or action in promo_details.ACTIONS or action in ("price_template_create","price_template_update") else target
         if action in other_draft_editor.ACTIONS or action in shelf_retail_followup.ACTIONS or action=="retail_prices_batch":
             proof={"digest":sha256(json.dumps(proof,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()}
         if args.dry_run:
@@ -1031,7 +1052,7 @@ def execute_native(db,broker,user,name,args):
                 date_fields={"gmtStartModified":(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
                              "gmtEndModified":end.strftime("%Y-%m-%d %H:%M:%S")}
             token=broker._box.seal({"proof":proof,"date_fields":date_fields,"expires":int(time())+300},purpose="request",account_id=args.account_id)
-            return {"dry_run":True,"scope":"native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else ("multiple_product_drafts" if action=="product_drafts_publish_batch" else "single_shopee_draft") if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else ("multiple_marketplace_products" if name=="easyboss_native_change_products_lifecycle_batch" else "single_marketplace_product") if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store_order_numbers" if action=="order_numbers" else "single_store" if action=="products" else "single_trace",
+            return {"dry_run":True,"scope":"single_logistics_rule" if action==logistics_rules.ACTION else "native_business_operation" if action in operations.ACTIONS or action in ("price_template_create","price_template_update") else "single_promotion_or_boost_shop" if action in promo_details.ACTIONS else "single_shopee_voucher" if action in voucher_actions.ACTIONS else ("multiple_product_drafts" if action=="product_drafts_publish_batch" else "single_shopee_draft") if action in draft_editor.ACTIONS else "single_cross_platform_draft" if action==lifecycle.COPY_ACTION else ("multiple_marketplace_products" if name=="easyboss_native_change_products_lifecycle_batch" else "single_marketplace_product") if action==lifecycle.ACTION else "single_shelf_slot" if action.startswith("slot_") else "stocktake" if action in followup.ACTIONS else "promotion_extension_setting" if action==promotion.ACTION else "purchase_order_file_import" if action=="purchase_import" else "entire_account_import" if action=="move_goods_import" else "account_price_warning" if action in price_move.ACTIONS else "multiple_retail_skus" if action=="retail_prices_batch" else "single_retail_sku" if action=="retail_prices" else "single_warehouse_shelf" if action in retail_shelf.ACTIONS else "single_offline_order" if action in offline_orders.ACTIONS else "single_warehouse_record" if action in warehouse.ACTIONS or action in transactions.ACTIONS or action in transactions.DRAFT_ACTIONS else "single_packaging_material" if action in packaging.PATHS else "single_supplier" if action in suppliers.ACTIONS else "single_collect_item_store" if action=="collect_claim" else "single_collect_item" if action=="collect_delete" else "entire_account" if action=="orders" else "single_store_order_numbers" if action=="order_numbers" else "single_store" if action=="products" else "single_trace",
                     "parameters":parameters,"native_action":action,"intent_token":token,"upstream_dispatched":False,**({"target":target} if target is not None else {})}
         try:
             token=broker._box.open(args.intent_token or "",purpose="request",account_id=args.account_id)
@@ -1062,6 +1083,8 @@ def execute_native(db,broker,user,name,args):
             else:
                 response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
             ensure_success(response)
+            if action==logistics_rules.ACTION:
+                extra.update(logistics_rules.verify(broker,cookies,args,target))
             if action in retail_shelf.ACTIONS:
                 extra.update(retail_shelf.verify(broker,cookies,action,args,fields,target,response))
             if action in scan_returns.ACTIONS:
