@@ -10,6 +10,7 @@ import './appearance.css'
 import './spacious.css'
 import './typography.css'
 import './commerce-plans.css'
+import './landing.css'
 createRoot(document.getElementById('root')!).render(<App/>)
 if(import.meta.env.PROD && 'serviceWorker' in navigator){
  let previous=navigator.serviceWorker.controller
