@@ -98,6 +98,7 @@ class Orders(Page):
 
 class Tracking(Page):
     status: Literal["normal","pause"] = "normal"
+    format: Literal["rows","csv"] = "rows"
     order_number: str = Field("",max_length=100,pattern=r"^[A-Za-z0-9_-]*$")
 
 class TrackingDetail(Args):
