@@ -1,0 +1,39 @@
+"""Contract-focused finance report tests without live transaction changes."""
+from seller import finance_detail as f
+from test_mcp import mcp_env,login,call
+from test_foundation import db
+
+def test_finance_detail(mcp_env,monkeypatch):
+    e=mcp_env;_,auth=login(e.client)
+    shops={"complete":True,"stores":[{"shopId":"S","platform":"shopee"}]}
+    monkeypatch.setattr(f,"xhr",lambda *a:shops)
+    row={"shopId":"S","platformOrderSn":123,"platform":"shopee","gmtOrderStart":"2026-12-25 01:00:00",
+         "gmtSettlement":"2026-12-25 12:00:00","exchangedOrderProfit":"123.25","consigneeName":"private"}
+    source={"result":"success","total":1,"orderProfitInfoList":[row]}
+    seen=[]
+    def request(b,c,m,p,data):
+        seen.append((m,p,data))
+        return source
+    monkeypatch.setattr(f,"request_json",request)
+    def run(**kw):
+        return call(e.client,auth["access_token"],f.TOOL,{"account_id":"A","platform":"shopee","date_from":"2026-12-25","date_to":"2026-12-25",**kw})
+    a=run()["structuredContent"]
+    assert a["rows"][0]["platformOrderSn"]=="123" and a["rows"][0]["gmtOrderStart"]=="2026-12-25 00:00:00"
+    assert a["rows"][0]["exchangedOrderProfit"]=="123.25" and "private" not in str(a)
+    assert "exchangedGoodsCostAmount" not in a["rows"][0]
+    assert seen[-1][1]=="/api/order/bill/searchOrderList" and seen[-1][2]["shopIds"]==["S"]
+    a=run(basis="settlement",store_id="S",format="csv")["structuredContent"]
+    assert "123.25" in a["csv"] and "private" not in a["csv"] and seen[-1][2]["orderGmtType"]=="settlement"
+    assert run(store_id="X")["isError"]
+    shops["complete"]=False
+    assert run()["isError"]
+    shops["complete"]=True
+    source["result"]="fail"
+    assert run()["isError"]
+    source["result"]="success"
+    row["shopId"]="X"
+    assert run()["isError"]
+    row["shopId"]="S";row["gmtSettlement"]="2026-12-24 12:00:00"
+    assert run(basis="settlement")["isError"]
+    source["total"]=2
+    assert run()["isError"]

@@ -29,7 +29,8 @@ from seller import draft_editor,voucher_actions,offline_orders,scan_returns,sku_
 from seller import operational_followup as operations
 from seller import shopee_price_template as shopee_template
 from seller import logistics_rule_actions as logistics_rules
-from seller import order_export
+from seller import order_export,finance_detail
+from seller.mcp_catalog import Reports
 from seller.warehouse_catalog_extra import slot_query
 from seller.order_work_stats import work_query, outbound_options
 import json
@@ -603,6 +604,13 @@ class NativeOrderExport(NativeAccount):
     format: Literal["rows","csv"] = "rows"
 
 
+class NativeFinanceDetail(NativeAccount,Reports):
+    store_id: str = Field("",max_length=100,pattern=r"^[A-Za-z0-9_-]*$")
+    page: int = Field(1,ge=1,le=1000)
+    page_size: int = Field(20,ge=1,le=50)
+    format: Literal["rows","csv"] = "rows"
+
+
 class NativeLogisticsRuleList(NativeAccount):
     filter_status: Literal["all","enabled","disabled"] = "all"
     name_query: str = Field("",max_length=100)
@@ -789,6 +797,7 @@ ACTIONS = {
     "easyboss_native_reactivate_tracking": ("tracking_reactivate",NativeTrackingRetry),
 }
 STATUS_TOOLS = {
+    finance_detail.TOOL: NativeFinanceDetail,
     order_export.TOOL: NativeOrderExport,
     logistics_rules.LIST: NativeLogisticsRuleList,
     logistics_rules.DETAIL: NativeWarehouseRecord,
@@ -862,6 +871,8 @@ def ensure_success(result):
 
 
 def status(broker,cookies,name,args):
+    if name==finance_detail.TOOL:
+        return finance_detail.detail(broker,cookies,args)
     if name==order_export.TOOL:
         return order_export.export(broker,cookies,args)
     if name==logistics_rules.LIST:
