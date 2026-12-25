@@ -1,4 +1,7 @@
 import httpx
+import pytest
+from types import SimpleNamespace
+from seller.easyboss import Denied,BrokerError
 from test_mcp import mcp_env,login,call
 from test_foundation import db
 
@@ -19,3 +22,56 @@ def test_mcp_dispatch(mcp_env,monkeypatch):
     args={"kind":"shopee_discount","store_id":"S"}
     assert run("marketing_campaigns",args)["total"]==1
     assert execute("change_marketing_campaign",{**args,"record_id":"R","operation":"stop","acknowledge_promotion":True})["dispatch_status"]=="accepted"
+
+    from seller import top_picks_actions as top
+    products=[{"platformItemId":str(i),"eligible":True,"isCnsc":False} for i in range(1,5)]
+    state={"rows":[],"ids":["1","2","3","4"],"complete":True,"raw_override":None}
+    monkeypatch.setattr(m,"listing",lambda *a:{"complete":state["complete"],"rows":state["rows"]})
+    monkeypatch.setattr(top.product_lifecycle,"listing",lambda *a:{"products":products})
+    def native(b,c,method,path,fields):
+        if "checkShopTopPicksMaxCntLimit" in path:
+            return {"result":"success"}
+        if "getTopPicksInfo" in path:
+            row=state["rows"][0]
+            raw={**row,"itemList":[{"platformItemId":i} for i in state["ids"]],"platformItemIds":state["ids"]}
+            return {"result":"success","topPicksInfo":state["raw_override"] if state["raw_override"] is not None else raw}
+        raise AssertionError(path)
+    monkeypatch.setattr(top,"request_json",native)
+    def handler_top(req):
+        if req.url.path.endswith(("/addTopPicks","/updateTopPicks")):
+            from urllib.parse import parse_qs
+            data=parse_qs(req.content.decode())
+            assert data["isActivated"]==["0"]
+            name=data["topPicksName"][0]
+            state["rows"]=[{"shopId":"S","topPicksId":"R","topPicksName":name,"isActivated":"0","isAutoTopPicks":"0"}]
+            return httpx.Response(200,json={"result":"success"})
+        return handler(req)
+    monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler_top))
+    base={"store_id":"S","name":"Manual","product_ids":["1","2","3","4"],"acknowledge_promotion":True}
+    assert execute("create_shopee_top_picks",base)["completion_verified"]
+    d=run("shopee_top_picks_detail",{"store_id":"S","record_id":"R"})
+    assert d["product_ids"]==base["product_ids"]
+    edit={**base,"name":"Manual baru","record_id":"R","expected_snapshot_sha256":d["snapshot_sha256"]}
+    assert execute("edit_shopee_top_picks",edit)["completion_verified"]
+    def obj(**changes):return SimpleNamespace(**{**base,"product_page":1,"keyword":"",**changes})
+    with pytest.raises(Denied):top.plan(None,[],top.CREATE,obj(acknowledge_promotion=False))
+    with pytest.raises(Denied):top.plan(None,[],top.CREATE,obj(name="Manual baru"))
+    with pytest.raises(Denied):top.plan(None,[],top.EDIT,obj(record_id="R",expected_snapshot_sha256="bad"))
+    state["rows"][0]["isActivated"]="1"
+    with pytest.raises(Denied):top.plan(None,[],top.EDIT,obj(record_id="R"))
+    with pytest.raises(BrokerError):top.verify(None,[],top.EDIT,obj(record_id="R",name="Manual baru"))
+    state["rows"][0]["isActivated"]="0"
+    d=top.detail(None,[],obj(record_id="R"))
+    with pytest.raises(Denied):top.plan(None,[],top.EDIT,obj(record_id="R",name="Manual baru",expected_snapshot_sha256=d["snapshot_sha256"]))
+    products[0]["eligible"]=False
+    with pytest.raises(Denied):top.plan(None,[],top.CREATE,obj(name="Other"))
+    products[0]["eligible"]=True
+    state["complete"]=False
+    with pytest.raises(Denied):top.campaigns(None,[],"S")
+    state["complete"]=True
+    state["raw_override"]={}
+    with pytest.raises(BrokerError):top.detail(None,[],obj(record_id="R"))
+    state["raw_override"]={**state["rows"][0],"itemList":[],"platformItemIds":[]}
+    with pytest.raises(BrokerError):top.detail(None,[],obj(record_id="R"))
+    state["raw_override"]=None
+    with pytest.raises(BrokerError):top.verify(None,[],top.EDIT,obj(record_id="R",name="Manual baru",product_ids=["4","3","2","1"]))
