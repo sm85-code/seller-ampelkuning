@@ -122,6 +122,26 @@ class Products(Page):
 
 class DetailedReport(Args):
     platform: Literal["all","shopee","tiktok","lazada"] = "all"
+    store_id: str = Field("",max_length=100,pattern=r"^[A-Za-z0-9_-]*$")
+    days: Literal[0,1,7,30] = 7
+    date_from: str | None = Field(None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str | None = Field(None,pattern=r"^\d{4}-\d{2}-\d{2}$")
+    format: Literal["rows","csv"] = "rows"
+
+    @model_validator(mode="after")
+    def report_scope(self):
+        if self.store_id and self.platform=="all":
+            raise ValueError("Pilih marketplace untuk filter satu toko")
+        if self.days==0:
+            if self.date_from is None or self.date_to is None:
+                raise ValueError("Tanggal awal dan akhir wajib")
+            start,end=date.fromisoformat(self.date_from),date.fromisoformat(self.date_to)
+            yesterday=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
+            if not yesterday-timedelta(days=179)<=start<=end<=yesterday or (end-start).days>30:
+                raise ValueError("Rentang khusus maksimal 31 hari selesai dalam 180 hari terakhir")
+        elif self.date_from is not None or self.date_to is not None:
+            raise ValueError("Tanggal khusus membutuhkan days=0")
+        return self
 class DetailedProductSales(DetailedReport):
     page: int = Field(1,ge=1,le=1000)
     page_size: Literal[20] = 20
@@ -266,7 +286,8 @@ def payload(key,a,shop_ids=()):
         return {**common,"pageNo":a.page,"pageSize":a.page_size} if isinstance(a,DraftList) else common
     if key in DETAIL_REPORT_KEYS:
         end=datetime.now(ZoneInfo("Asia/Jakarta")).date()-timedelta(days=1)
-        common={"filterDays":"7","gmtDateFrom":(end-timedelta(days=6)).isoformat(),"gmtDateTo":end.isoformat(),"shopFilterType":"shopId","shopIds":list(shop_ids)}
+        start_str,end_str=(a.date_from,a.date_to) if a.days==0 else ((end-timedelta(days=a.days-1)).isoformat(),end.isoformat())
+        common={"filterDays":str(a.days),"gmtDateFrom":start_str,"gmtDateTo":end_str,"shopFilterType":"shopId","shopIds":list(shop_ids)}
         if key=="report_product_status":
             return {**common,"dateType":"day"}
         if key in ("report_sales_distribution","report_product_sales"):
