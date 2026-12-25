@@ -13,6 +13,7 @@ router = APIRouter(prefix="/api/sync")
 Dataset = Literal["stores:shopee", "stores:tiktok", "stores:lazada",
                   "orders:shopee", "orders:tiktok", "orders:lazada",
                   "orders:shopee:waitProcess", "orders:tiktok:waitProcess", "orders:lazada:waitProcess",
+                  "orders:shopee:submitPlatform", "orders:tiktok:submitPlatform", "orders:lazada:submitPlatform",
                   "products:shopee:onsale", "products:shopee:offline",
                   "products:tiktok:onsale", "products:tiktok:offline",
                   "products:lazada:onsale", "products:lazada:offline", "tracking:normal", "tracking:pause"]

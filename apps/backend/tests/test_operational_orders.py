@@ -111,6 +111,7 @@ def test_order_period_filter(dashboard, monkeypatch):
         page,size=fields["page"],fields["pageSize"]
         batch=rows[(page-1)*size:page*size]
         if state["bad"]=="pagination":total+=30
+        if state["bad"]=="scope" and batch:batch=[{**r,"shopId":"OUTSIDE"} for r in batch]
         if state["bad"] in ("date","range"):
             batch=[{**rows[0],"orderInfo":{**rows[0]["orderInfo"],"gmtOrderStart":None if state["bad"]=="date" else "2026-12-26 01:00:00"}}]
             total=1
@@ -142,6 +143,8 @@ def test_order_period_filter(dashboard, monkeypatch):
     for problem in ("result","pagination","date","range"):
         state["bad"]=problem
         assert get(c,"orders",**q).status_code==503
+    state["bad"]="scope"
+    assert get(c,"orders",store_id="A",**q).status_code==503
     state["bad"]=None
     original_scope=view.scope_for
     calls=[]
@@ -154,35 +157,49 @@ def test_order_period_filter(dashboard, monkeypatch):
         assert get(c,"orders",**q).status_code==403
 
 def test_total_value_before_pagination(dashboard,monkeypatch):
-    from types import SimpleNamespace
+    from datetime import timedelta
     from decimal import Decimal
-    from seller import order_period as period, order_totals as totals
+    from sqlalchemy.orm import Session as DB
+    from seller.models import SyncDataset, now
+    from seller import order_totals as totals
+    from seller import dashboard as dash
     env,session=dashboard
     c=session("admin")
-    examples=[]
-    for platform,n in (("shopee",55),("tiktok",3),("lazada",2)):
-        for i in range(n):
-            row=package(i+1,"A" if i%2==0 else "OTHER","PROCESSED",True)
-            row["orderInfo"].update(platform=platform,orderAmount=str(1000+i),currency="IDR",gmtOrderStart="2026-12-24 12:00:00")
-            examples.append(row)
-    state={"bad":None}
-    def upstream(broker,cookies,method,path,fields):
-        rows=[r for r in examples if fields["platform"]==r["orderInfo"]["platform"] and ("shopIds" not in fields or r["shopId"] in fields["shopIds"]) and ("platformOrderSns" not in fields or r["orderInfo"]["platformOrderSn"]==fields["platformOrderSns"]) and ("gmtOrderStartFrom" not in fields or fields["gmtOrderStartFrom"]<=r["orderInfo"]["gmtOrderStart"]<=fields["gmtOrderStartTo"])]
-        if fields["appPackageTab"] in ("waitShip","submitPlatform") and fields["platform"]=="shopee":rows=[]
-        page,size=fields["page"],fields["pageSize"]
-        batch=rows[(page-1)*size:page*size]
-        if state["bad"]=="duplicate" and batch:batch=[rows[0]]*len(batch)
-        if state["bad"]=="changed" and page>1:return {"result":"success","packageList":batch+[rows[0]],"total":len(rows)+1}
-        if state["bad"]=="scope" and batch:batch=[{**row,"shopId":"OUTSIDE"} for row in batch]
-        return {"result":"success","packageList":batch,"total":len(rows)}
-    monkeypatch.setattr(period,"request_json",upstream)
+    def no_live(*args,**kwargs):
+        pytest.fail("Dashboard snapshot must never pull EasyBoss")
+    monkeypatch.setattr(dash,"run_account",no_live)
     q={"include_total_value":True,"page_size":20}
+    cold=get(c,"orders",**q).json()
+    assert cold["total"] is None and cold["total_order_amount"] is None and cold["refresh_pending"]
+    with DB(env.db) as d:
+        for platform,n in (("shopee",55),("tiktok",3),("lazada",2)):
+            slot=d.get(SyncDataset,("A","orders:"+platform))
+            assert slot.status=="queued"
+            rows=[]
+            for i in range(n):
+                row={"platform":platform,"shopId":"A" if i%2==0 else "OTHER",
+                     "opOrderPackageId":str(i+1),"platformOrderSn":f"ORDER-{i+1}","orderAmount":str(1000+i),"currency":"IDR",
+                     "gmtOrderStart":"2026-12-24 12:00:00","order_status":"to_ship","order_phase":"awaiting_collection",
+                     "appPackageOperateStatus":"wait_ship"}
+                if platform=="shopee":
+                    row.update(order_status="to_process",platformOrderStatus="PROCESSED",
+                               platformPackageStatus="LOGISTICS_REQUEST_CREATED",logisticsNo="RESI")
+                rows.append(row)
+            slot.snapshot=rows
+            slot.row_count=n
+            slot.status="success"
+            slot.synced_at=now()-timedelta(minutes=20)
+            slot.requested_at=slot.synced_at
+            slot.due_at=now()+timedelta(minutes=10)
+        d.commit()
     first=get(c,"orders",**q).json()
     second=get(c,"orders",page=2,**q).json()
     assert first["total"]==60 and len(first["orders"])==20
+    assert first["stale"] and first["refresh_pending"] and first["source"]=="snapshot"
+    assert first["status_counts"]=={"to_process":0,"to_ship":60,"shipping":0}
     assert first["total_order_amount"]==second["total_order_amount"]==str(sum(1000+i for n in (55,3,2) for i in range(n)))
-    platform_totals=[get(c,"orders",platform=p,**q).json() for p in ("shopee","tiktok","lazada")]
-    assert sum(Decimal(x["total_order_amount"]) for x in platform_totals)==Decimal(first["total_order_amount"])
+    parts=[get(c,"orders",platform=p,**q).json() for p in ("shopee","tiktok","lazada")]
+    assert sum(Decimal(x["total_order_amount"]) for x in parts)==Decimal(first["total_order_amount"])
     dates={"period":"custom","date_from":"2026-12-24","date_to":"2026-12-24"}
     search=get(c,"orders",order_number="ORDER-1",store_id="A",**dates,**q).json()
     assert search["total"]==3 and search["total_order_amount"]=="3000"
@@ -191,19 +208,66 @@ def test_total_value_before_pagination(dashboard,monkeypatch):
     assert scoped["scoped_total"] and scoped["total"]==31 and all(row["shopId"]=="A" for row in scoped["orders"])
     assert get(c,"orders",tab="waitShip",**q).json()["per_marketplace_page"] is True
     active=get(c,"orders",platform="shopee",tab="waitShip",**q).json()
-    assert active["total"]==55 and active["status_counts"]=={"to_process":0,"to_ship":55}
+    assert active["total"]==55 and active["status_counts"]=={"to_process":0,"to_ship":55,"shipping":0}
     assert get(c,"orders",platform="shopee",tab="waitProcess",**q).json()["total_order_amount"]=="0"
     assert get(c,"orders",platform="shopee",order_number="not found",**q).status_code==403
     assert get(c,"orders",platform="shopee",order_number="NOT-FOUND",**q).json()["total_order_amount"]=="0"
     assert totals.amount([{"orderAmount":None},{"orderAmount":"12","currency":"USD"},{"orderAmount":"12.50","currency":"IDR"}])=={"total_order_amount":None,"amount_missing_count":2}
-    monkeypatch.setattr(totals,"fresh_slot",lambda *args:SimpleNamespace(snapshot=[{"platform":"shopee","shopId":"A","opOrderPackageId":"P","platformOrderSn":"SN","orderAmount":"123"}],row_count=1,synced_at="2026-12-24T12:00:00Z"))
-    cached=get(c,"orders",platform="shopee",prefer_snapshot=True,**q).json()
-    assert cached["source"]=="snapshot" and cached["total_order_amount"]=="123"
-    for bad in ("duplicate","changed"):
-        state["bad"]=bad
-        assert get(c,"orders",platform="shopee",**q).status_code==503
-    state["bad"]="scope"
-    assert get(c,"orders",platform="shopee",store_id="A",**q).status_code==503
-    state["bad"]=None
-    monkeypatch.setattr(totals,"MAX_PAGES",1)
-    assert get(c,"orders",platform="shopee",**q).status_code==503
+    assert get(c,"orders",platform="shopee",tab="submitPlatform",**q).json()["total"] is None
+    with DB(env.db) as d:
+        slot=d.get(SyncDataset,("A","orders:shopee:submitPlatform"))
+        slot.snapshot=[];slot.row_count=0;slot.synced_at=now();slot.status="success"
+        source=d.get(SyncDataset,("A","orders:shopee"))
+        source.status="success";source.synced_at=now();source.requested_at=now()-timedelta(minutes=1)
+        d.commit()
+    assert get(c,"orders",platform="shopee",tab="submitPlatform",**q).json()["total"]==0
+    assert get(c,"orders",platform="shopee",refresh_snapshot=True,**q).json()["refresh_pending"]
+    assert get(c,"stores",platform="shopee",for_menu="orders",snapshot_only=True).json()["total"] is None
+    with DB(env.db) as d:
+        slot=d.get(SyncDataset,("A","stores:shopee"))
+        slot.snapshot=[{"platform":"shopee","shopId":"A","shopName":"A"},{"platform":"shopee","shopId":"OTHER","shopName":"Other"}]
+        slot.row_count=2;slot.synced_at=now();slot.status="success"
+        source=d.get(SyncDataset,("A","orders:shopee"))
+        rows=[dict(row) for row in source.snapshot]
+        rows[0]["gmtOrderStart"]=None
+        source.snapshot=list(rows);source.synced_at=now();source.status="success"
+        d.commit()
+    assert get(session("staff"),"stores",platform="shopee",for_menu="orders",snapshot_only=True).json()["total"]==1
+    assert get(c,"orders",platform="shopee",**dates,**q).json()["total"] is None
+    assert totals.filter_rows([{}],"shopee",None,"",None) is None
+    duplicate={"platform":"shopee","shopId":"A","opOrderPackageId":"1","platformOrderSn":"O"}
+    assert totals.filter_rows([duplicate,duplicate],"shopee",None,"",None) is None
+    assert totals.filter_rows([{**duplicate,"gmtOrderStart":"2026-12-23 12:00:00"}],"shopee",None,"",(__import__("datetime").date(2026,12,24),__import__("datetime").date(2026,12,24)))==[]
+    assert totals.lifecycle_tab({"platform":"lazada","order_status":"completed","order_phase":"delivered"})=="waitReceiverConfirm"
+    assert totals.lifecycle_tab({"platform":"shopee","order_status":"completed"})=="finished"
+    assert totals.lifecycle_tab({"platform":"tiktok","order_status":"cancelled"})=="closed"
+    assert totals.lifecycle_tab({"platform":"tiktok","order_status":"unpaid"}) is None
+    # Refresh cannot block on an in-flight worker or override a disabled schedule.
+    from types import SimpleNamespace
+    def slot(**kw):
+        return SimpleNamespace(**dict(dict(status="success",interval_minutes=30,due_at=now()-timedelta(minutes=1),requested_at=now()-timedelta(minutes=1)),**kw))
+    with monkeypatch.context() as m:
+        m.setattr(totals,"eligible",lambda *_:False)
+        assert not totals.request_refresh(None,"A","orders:shopee",None)
+        m.setattr(totals,"eligible",lambda *_:True)
+        assert not totals.request_refresh(None,"A","orders:shopee",slot(interval_minutes=None))
+        assert not totals.request_refresh(None,"A","orders:shopee",slot(status="failed",due_at=now()+timedelta(minutes=5)))
+        from unittest.mock import Mock
+        lock=Mock();lock.scalar.side_effect=[None]
+        assert totals.request_refresh(lock,"A","orders:shopee",slot())
+        lock.scalar.side_effect=["A",None]
+        assert totals.request_refresh(lock,"A","orders:shopee",slot())
+        lock.scalar.side_effect=["A",slot(interval_minutes=None)]
+        assert not totals.request_refresh(lock,"A","orders:shopee",slot())
+        lock.scalar.side_effect=["A",slot(requested_at=now())]
+        assert not totals.request_refresh(lock,"A","orders:shopee",slot(),True)
+    # Check final scope before returning the local store directory.
+    original=dash.scope_for
+    calls=[]
+    def changed(*args,**kw):
+        value=original(*args,**kw)
+        calls.append(value)
+        return value if len(calls)==1 else ["A"]
+    with monkeypatch.context() as m:
+        m.setattr(dash,"scope_for",changed)
+        assert get(c,"stores",platform="shopee",for_menu="orders",snapshot_only=True).status_code==403

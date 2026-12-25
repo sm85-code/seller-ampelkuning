@@ -1,15 +1,19 @@
-"""Dashboard-only, complete filtered package set before pagination.
-No approximation of native workflow tabs from an all-orders snapshot.
+"""Local, complete order snapshots: filter and aggregate before pagination.
+Only the durable sync worker may pull complete upstream order lists.
 """
-from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from datetime import timedelta, timezone, datetime
 import re
-from seller.easyboss import BrokerError, Denied
-from seller.order_period import native_page
-from seller.operational_orders import ACTIVE_TABS, active_status, collect_shopee_active, active_counts
-from seller.sync_engine import fresh_slot, MAX_PAGES, PAGE_SIZE, PLATFORMS
+from sqlalchemy import select
+from sqlalchemy.orm import undefer
+from seller.easyboss import Denied
+from seller.models import EasyBossAccount, SyncDataset, now
+from seller.order_period import native_bounds
+from seller.operational_orders import ACTIVE_TABS, active_status
+from seller.sync_engine import eligible, default_interval, PLATFORMS
 from seller.mcp_catalog import resolve
 from seller.order_lifecycle import shopee_booked
+from seller.display_data import order_phase
 
 def validate(query, order_number):
     resolve("orders", query)
@@ -29,60 +33,128 @@ def amount(rows):
     return {"total_order_amount":None if missing else format(total,"f"),"amount_missing_count":missing}
 
 
-def collect(read, query):
-    first=read({**query,"page":1,"page_size":PAGE_SIZE})
-    total=first["total"]
-    pages=max(1,(total+PAGE_SIZE-1)//PAGE_SIZE)
-    if pages>MAX_PAGES:
-        raise BrokerError("Pesanan melampaui batas agregasi; pilih periode yang lebih pendek")
-    batches=[first]
-    # A bounded number of independent reads reduces latency without
-    # changing the account's existing session verification or write lock.
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        batches.extend(pool.map(lambda page:read({**query,"page":page,"page_size":PAGE_SIZE}),range(2,pages+1)))
-    rows=[];seen=set()
-    for i,batch in enumerate(batches,1):
-        if batch["total"]!=total or len(batch["orders"])!=min(PAGE_SIZE,max(0,total-(i-1)*PAGE_SIZE)):
-            raise BrokerError("Daftar pesanan berubah selama agregasi")
-        for row in batch["orders"]:
-            key=(str(row.get("shopId")),str(row.get("opOrderPackageId")))
-            if not row.get("opOrderPackageId") or key in seen:
-                raise BrokerError("Identitas paket pesanan belum terverifikasi")
-            seen.add(key);rows.append(row)
-    return rows
+def request_refresh(db, aid, dataset, slot, force=False):
+    """Nonblocking queue request. Respect disabled schedules, retry backoff and leases."""
+    if not eligible(db,aid,dataset):
+        return False
+    if slot is not None:
+        if slot.status in ("queued","running"):
+            return True
+        if not force and (slot.interval_minutes is None or (slot.status=="failed" and slot.due_at.replace(tzinfo=timezone.utc)>now())):
+            return False
+    # Serialize slot creation with seed_schedules without waiting on the worker.
+    if db.scalar(select(EasyBossAccount.id).where(EasyBossAccount.id==aid).with_for_update(skip_locked=True)) is None:
+        return True
+    current=db.scalar(select(SyncDataset).where(SyncDataset.account_id==aid,SyncDataset.dataset==dataset).with_for_update(skip_locked=True).execution_options(populate_existing=True))
+    if current is None:
+        if slot is not None:
+            return True
+        db.add(SyncDataset(account_id=aid,dataset=dataset,status="queued",attempts=0,interval_minutes=default_interval(dataset),due_at=now(),requested_at=now(),updated_at=now()))
+    elif current.status not in ("queued","running"):
+        if not force and (current.interval_minutes is None or (current.status=="failed" and current.due_at.replace(tzinfo=timezone.utc)>now())):
+            return False
+        if current.requested_at.replace(tzinfo=timezone.utc)>now()-timedelta(seconds=10):
+            return False
+        current.status="queued"
+        current.attempts=0
+        current.due_at=current.requested_at=current.updated_at=now()
+    return True
 
 
-def read_totals(db,broker,cookies,account_id,args):
-    query=args["query"]
-    bounds=args["range"]
-    allowed=args["shop_ids"]
-    number=args["order_number"]
+def snapshot_data(db, aid, dataset, force=False):
+    slot=db.scalar(select(SyncDataset).where(SyncDataset.account_id==aid,SyncDataset.dataset==dataset).options(undefer(SyncDataset.snapshot)))
+    valid=slot is not None and slot.synced_at is not None and isinstance(slot.snapshot,list) and len(slot.snapshot)==slot.row_count
+    rows,stamp=(slot.snapshot,slot.synced_at) if valid else (None,None)
+    stale=not valid or bool(slot.error_code) or stamp.replace(tzinfo=timezone.utc)<=now()-timedelta(minutes=15 if dataset.startswith("orders:") else 30)
+    pending=request_refresh(db,aid,dataset,slot,force) if stale or force else slot.status in ("queued","running")
+    return rows,stamp,stale,pending
+
+
+def normalized_row(row):
+    # Correct legacy Shopee cached projections without inventing permission to print.
+    if shopee_booked(row) and row.get("order_status")=="to_process":
+        row={**row,"order_status":"to_ship"}
+        row["order_phase"]=order_phase(row)
+    return row
+
+
+def filter_rows(rows, platform, allowed, number, bounds):
+    lower,upper=native_bounds(*bounds) if bounds else (None,None)
+    seen=set()
+    result=[]
+    for row in rows:
+        if not isinstance(row,dict) or row.get("platform")!=platform or not row.get("shopId") or not row.get("opOrderPackageId") or not row.get("platformOrderSn"):
+            return None
+        key=(str(row["shopId"]),str(row["opOrderPackageId"]))
+        if key in seen:
+            return None
+        seen.add(key)
+        if (allowed is not None and str(row["shopId"]) not in allowed) or (number and row["platformOrderSn"]!=number):
+            continue
+        if bounds:
+            try:
+                stamp=datetime.strptime(row.get("gmtOrderStart"),"%Y-%m-%d %H:%M:%S")
+            except (ValueError,TypeError):
+                return None
+            if not lower<=stamp<upper:
+                continue
+        result.append(normalized_row(row))
+    return result
+
+
+def lifecycle_tab(row):
+    """Verified all-list lifecycle mapping, not a guess based on native queue labels.
+    The native submitPlatform queue is loaded separately. Lazada delivered stays
+    in waitReceiverConfirm until the platform closes the order.
+    """
+    status=active_status(row)
+    if status in ("cancelled","return"):
+        return "closed"
+    if status=="shipping" or row.get("order_phase")=="delivered":
+        return "waitReceiverConfirm"
+    if status=="completed":
+        return "finished"
+    if row["platform"]=="shopee":
+        return {"to_process":"waitProcess","to_ship":"waitShip"}.get(status)
+    if status in ("to_process","to_ship","hold"):
+        return {"wait_audit":"waitProcess","wait_ship":"waitShip"}.get(row.get("appPackageOperateStatus"))
+    return None
+
+
+def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False):
     validate(query,number)
     platforms=(query["platform"],) if query["platform"] else PLATFORMS
-    start,end=bounds or (None,None)
-    combined_active=not query["platform"] and query["tab"] in ACTIVE_TABS
-    rows=[];display=[];sources=[];stamps=[];counts=None
+    tab=query["tab"]
     page,size=query["page"],query["page_size"]
+    combined_active=not query["platform"] and tab in ACTIVE_TABS
+    rows=[];display=[];stamps=[];missing=[];stale=False;pending=False
+    counts={"to_process":0,"to_ship":0,"shipping":0}
     for platform in platforms:
-        q={**query,"platform":platform}
-        # The all-tab snapshot is fully collected by the sync worker. It is
-        # safe to filter it by store/number, but not by an inferred native tab.
-        slot=fresh_slot(db,account_id,"orders:"+platform) if args["prefer_snapshot"] and not bounds and q["tab"]=="all" else None
-        if slot is not None and isinstance(slot.snapshot,list) and len(slot.snapshot)==slot.row_count and not any(shopee_booked(r) and r.get("order_status")=="to_process" for r in slot.snapshot):
-            part=[row for row in slot.snapshot if (allowed is None or str(row["shopId"]) in allowed) and (not number or row.get("platformOrderSn")==number)]
-            sources.append("snapshot");stamps.append(slot.synced_at)
+        source,stamp,old,queued=snapshot_data(db,aid,"orders:"+platform,force)
+        stale|=old;pending|=queued
+        filtered=filter_rows(source,platform,allowed,number,bounds) if source is not None else None
+        if filtered is None:
+            missing.append(platform)
+            counts={key:None for key in counts}
         else:
-            def read(q):
-                return native_page(broker,cookies,q,start,end,allowed,number)
-            if platform=="shopee" and q["tab"] in ACTIVE_TABS:
-                active=collect_shopee_active(read)
-                counts=active_counts(active)
-                part=[row for row in active if active_status(row)==ACTIVE_TABS[q["tab"]]]
-                if q["tab"]=="waitShip":
-                    part.sort(key=lambda row:(not bool(row.get("gmtLastDelivery")),str(row.get("gmtLastDelivery") or ""),str(row.get("gmtOrderStart") or ""),str(row["opOrderPackageId"])))
-            else:
-                part=collect(read,q)
-            sources.append("period_live" if bounds else "live")
+            stamps.append(stamp)
+            for key,stage in (("to_process","waitProcess"),("to_ship","waitShip"),("shipping","waitReceiverConfirm")):
+                if counts[key] is not None:
+                    counts[key]+=sum(lifecycle_tab(row)==stage for row in filtered)
+        if tab=="submitPlatform":
+            queue,stamp,old,queued=snapshot_data(db,aid,"orders:"+platform+":submitPlatform",force)
+            stale|=old;pending|=queued
+            part=filter_rows(queue,platform,allowed,number,bounds) if queue is not None else None
+            if stamp is not None:
+                stamps.append(stamp)
+        else:
+            part=filtered if tab=="all" or filtered is None else [row for row in filtered if lifecycle_tab(row)==tab]
+        if part is None:
+            if platform not in missing:
+                missing.append(platform)
+            continue
+        if platform=="shopee" and tab=="waitShip":
+            part.sort(key=lambda row:(not bool(row.get("gmtLastDelivery")),str(row.get("gmtLastDelivery") or ""),str(row.get("gmtOrderStart") or ""),str(row["opOrderPackageId"])))
         rows.extend(part)
         if combined_active:
             display.extend(part[(page-1)*size:page*size])
@@ -94,10 +166,12 @@ def read_totals(db,broker,cookies,account_id,args):
             rows.sort(key=lambda row:(str(row.get("gmtOrderStart") or ""),str(row.get("opOrderPackageId") or "")),reverse=True)
         display=rows[(page-1)*size:page*size]
         complete=page*size>=total
-    return {"orders":display,"total":total,**amount(rows),"page":page,"page_size":size,
-            "complete":complete,"next_page":None if complete or page>=1000 else page+1,
+    return {"orders":[] if missing else display,"total":None if missing else total,
+            **({"total_order_amount":None,"amount_missing_count":None} if missing else amount(rows)),
+            "page":page,"page_size":size,"complete":not missing and complete,
+            "next_page":None if missing or complete or page>=1000 else page+1,
             "per_marketplace_page":combined_active,"scoped_total":allowed is not None,
-            "source":sources[0] if len(set(sources))==1 else "mixed",
-            **({"synced_at":min(stamps)} if len(stamps)==len(platforms) else {}),
-            **({"status_counts":counts} if counts is not None and len(platforms)==1 else {}),
-            **({"date_from":start.isoformat(),"date_to":end.isoformat()} if bounds else {})}
+            "source":"snapshot","synced_at":min(stamps) if stamps else None,
+            "stale":stale or bool(missing),"refresh_pending":pending,"missing_platforms":missing,
+            "status_counts":counts,
+            **({"date_from":bounds[0].isoformat(),"date_to":bounds[1].isoformat()} if bounds else {})}

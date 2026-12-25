@@ -19,7 +19,7 @@ DATASETS = {f"{domain}:{platform}{suffix}": (domain, platform, suffix.lstrip(":"
             for platform in PLATFORMS
             for domain, suffixes in (("stores", ("",)), ("orders", ("",)), ("products", (":onsale", ":offline")))
             for suffix in suffixes}
-DATASETS.update({f"orders:{p}:waitProcess": ("orders",p,"waitProcess") for p in PLATFORMS})
+DATASETS.update({f"orders:{p}:{tab}": ("orders",p,tab) for p in PLATFORMS for tab in ("waitProcess","submitPlatform")})
 DATASETS.update({f"tracking:{status}": ("tracking", "", status) for status in ("normal","pause")})
 MAX_PAGES = 100
 PAGE_SIZE = 50
@@ -90,7 +90,7 @@ def default_interval(dataset):
     if domain == "stores":
         return 30
     if domain == "orders":
-        return 5 if variant=="waitProcess" else 30
+        return 5 if variant in ("waitProcess","submitPlatform") else 30
     if domain == "tracking":
         return 30 if variant=="normal" else 180
     return 60
@@ -104,7 +104,7 @@ def seed_schedules(db):
         existing=set(db.scalars(select(SyncDataset.dataset).where(SyncDataset.account_id==aid)))
         stamp=now()
         # Prioritize overview (stores and pending orders), then heavier data.
-        keys=sorted(DATASETS,key=lambda k:(0 if k.startswith("stores:") or k.endswith(":waitProcess") else 1,k))
+        keys=sorted(DATASETS,key=lambda k:(0 if k.startswith("stores:") or k.endswith((":waitProcess",":submitPlatform")) else 1,k))
         for index,key in enumerate(keys):
             if key not in existing and eligible(db,aid,key):
                 db.add(SyncDataset(account_id=aid,dataset=key,status="queued",attempts=0,
@@ -237,7 +237,7 @@ def refresh_one(db, broker):
 
     try:
         records = fetch_snapshot(dataset, read)
-        push_enabled = dataset.startswith("orders:") and push_config() is not None
+        push_enabled = dataset.startswith("orders:") and not dataset.endswith(":submitPlatform") and push_config() is not None
         if push_enabled:
             db.get(EasyBossAccount, account_id, with_for_update=True)
         slot = owned_slot(db, account_id, dataset, token)
