@@ -30,7 +30,7 @@ from seller import operational_followup as operations
 from seller import shopee_price_template as shopee_template
 from seller import logistics_rule_actions as logistics_rules
 from seller import order_export,finance_detail,sku_sales_ranking,top_picks_actions,shopee_campaign_detail
-from seller.mcp_catalog import Reports
+from seller.mcp_catalog import Reports, DetailedReport
 from seller.warehouse_catalog_extra import slot_query
 from seller.order_work_stats import work_query, outbound_options
 import json
@@ -657,14 +657,11 @@ class NativeFinanceDetail(NativeAccount,Reports):
     format: Literal["rows","csv"] = "rows"
 
 
-class NativeSkuSalesRanking(NativeAccount):
-    platform: Platform
-    store_id: str = Field("",max_length=100,pattern=r"^[A-Za-z0-9_-]*$")
-    days: Literal[7,30] = 7
+class NativeSkuSalesRanking(NativeAccount,DetailedReport):
+    platform: Platform = Field(...)
     metric: Literal["units","sales_amount","paid_orders"] = "units"
     page: int = Field(1,ge=1,le=1000)
     page_size: Literal[20] = 20
-    format: Literal["rows","csv"] = "rows"
 
 
 class NativeLogisticsRuleList(NativeAccount):
