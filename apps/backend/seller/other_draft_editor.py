@@ -199,21 +199,75 @@ def publish_plan(b,c,a):
     require(warn.get("priceWarningMoveCollectBoxDetailList")==[],"Peringatan harga belum diselesaikan")
     return move(a)+"saveMoveCollectTask",{"detailIds":[a.record_id],"isCheckPriceWarning":"1","isPublishRemainNum":0},{"draft_id":a.record_id,"platform":a.platform,"store_id":a.store_id,"title":a.expected_title,"snapshot_sha256":fingerprint(detail),"settings_sha256":fingerprint(settings),"publishes_to_marketplace":True}
 
+def sku_integer(value):
+    require(type(value) is int or (isinstance(value,str) and value.isascii() and value.isdigit() and len(value)<=10),
+            "Nilai SKU draft belum terverifikasi")
+    return int(value)
+
+def sku_state(item,platform):
+    skus=item.get("skuMap")
+    require(item.get("salePropType")=="multiple" and isinstance(skus,dict) and 2<=len(skus)<=50
+            and (platform=="lazada" or item.get("originCurrency")=="IDR")
+            and all(item.get(k) in (None,"") for k in ("price","systemPrice","stock")),
+            "Hanya draft variasi IDR tanpa harga/stok agregat terpisah")
+    by_code={}
+    normalized={}
+    for key,row in skus.items():
+        require(isinstance(key,str) and key.startswith(";") and key.endswith(";") and isinstance(row,dict),
+                "Skema varian draft berubah")
+        code=row.get("itemNum")
+        require(isinstance(code,str) and 1<=len(code)<=100 and code not in by_code
+                and all(row.get(k) in (None,"",0,"0") for k in ("originPrice","specialPrice","specialFromDate","specialToDate")),
+                "SKU duplikat, tidak valid, atau memiliki harga khusus")
+        price,system,stock=(sku_integer(row.get(k)) for k in ("price","systemPrice","stock"))
+        require(0<price<=1000000000 and system==price and 0<=stock<=100000,
+                "Harga dasar atau stok draft belum terverifikasi")
+        by_code[code]=key
+        normalized[key]={**row,"price":price,"systemPrice":system,"stock":stock}
+    axes=("skuPropertyList",) if platform=="tiktok" else ("saleAttributeConfigList","saleAttributeValueMap")
+    require(all(isinstance(item.get(k),(dict,list)) for k in axes),"Struktur dimensi SKU belum terverifikasi")
+    return by_code,{"skuMap":normalized,**{k:item[k] for k in axes}}
+
+def edit_skus(detail,a,updates):
+    require(a.expected_snapshot_sha256 is not None,"Baca snapshot draft terlebih dahulu")
+    by_code,_=sku_state(detail,a.platform)
+    require(len({v.sku for v in updates})==len(updates) and all(v.sku in by_code and (v.price is not None or v.stock is not None) for v in updates),
+            "Pilih SKU draft unik yang sudah ada dan nilai perubahan eksplisit")
+    changed=[]
+    for update in updates:
+        row=detail["skuMap"][by_code[update.sku]]
+        before={k:sku_integer(row[k]) for k in ("price","stock")}
+        after={"price":before["price"] if update.price is None else update.price,
+               "stock":before["stock"] if update.stock is None else update.stock}
+        if before!=after:
+            if before["price"]!=after["price"]:
+                row.update(price=after["price"],systemPrice=after["price"])
+            if before["stock"]!=after["stock"]:
+                row["stock"]=after["stock"]
+            changed.append({"sku":update.sku,"before":before,"after":after})
+    require(bool(changed),"Tidak ada perubahan harga atau stok SKU")
+    return changed
+
 def edit_plan(b,c,a):
-    require(a.acknowledge_draft and (a.title is not None or a.description is not None),"Pilih perubahan draft dan persetujuan eksplisit")
+    updates=getattr(a,"sku_updates",[])
+    require(a.acknowledge_draft and (a.title is not None or a.description is not None or updates),"Pilih perubahan draft dan persetujuan eksplisit")
     detail=existing_detail(b,c,a)
     old=fingerprint(detail)
     require(a.expected_snapshot_sha256 is None or a.expected_snapshot_sha256==old,"Snapshot draft berubah; baca ulang detail")
     require(detail.get("promotionId") in (None,"","0",0),"Draft terikat promosi")
     if a.title is not None:detail["title"]=a.title
     if a.description is not None:detail["notes"]=a.description
+    sku_changes=edit_skus(detail,a,updates) if updates else []
     fields={("collectItemInfoJson" if a.platform=="tiktok" else "collectItemInfo"):json.dumps(detail,separators=(",",":"),ensure_ascii=False)}
     if a.platform!="shopee":fields["collectBoxDetailId"]=a.record_id
-    return root(a)+"saveCollectItemInfo",fields,{"draft_id":a.record_id,"platform":a.platform,"store_id":a.store_id,"snapshot_sha256":old,"draft_only":True,"changes":{k:v for k,v in (("title",a.title),("notes",a.description)) if v is not None}}
+    return root(a)+"saveCollectItemInfo",fields,{"draft_id":a.record_id,"platform":a.platform,"store_id":a.store_id,"snapshot_sha256":old,"draft_only":True,"changes":{k:v for k,v in (("title",a.title),("notes",a.description)) if v is not None},"sku_changes":sku_changes}
 
-def verify_edit(b,c,a):
+def verify_edit(b,c,a,fields=None):
     item=fetch_detail(b,c,a,a.title if a.title is not None else a.expected_title)
     require(a.description is None or item.get("notes")==a.description,"Readback deskripsi draft belum cocok; periksa sebelum mengulang")
+    if getattr(a,"sku_updates",[]):
+        expected=json.loads(fields["collectItemInfoJson" if a.platform=="tiktok" else "collectItemInfo"])
+        require(sku_state(item,a.platform)==sku_state(expected,a.platform),"Readback SKU atau variasi draft belum cocok; periksa sebelum mengulang")
     return {"readback_verified":True}
 
 def plan(b,c,action,a):
