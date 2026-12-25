@@ -60,6 +60,33 @@ def test_native_product_lifecycle(mcp_env,monkeypatch):
     preview=run(write,args)["structuredContent"]
     assert run(write,{**args,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]})["isError"]
 
+    # Exercise the same native batch endpoints without dispatching to a real store.
+    batch_write="change_products_lifecycle_batch"
+    other={**item,"itemId":"J","platformItemId":"98765432109876543210"}
+    state.update(items=[item,other],total=2,success=[item["platformItemId"],other["platformItemId"]])
+    batch={"current_status":"forsale","product_ids":["I","J"],"operation":"list","acknowledge_batch":True}
+    for bad in ({"acknowledge_batch":False},{"product_ids":["I","I"]},{"product_ids":["I","MISSING"]},{"operation":"delete"}):
+        assert run(batch_write,{**batch,**bad})["isError"]
+    other["platformPromotionId"]="ACTIVE"
+    assert run(batch_write,batch)["isError"]
+    other["platformPromotionId"]=""
+    for platform in ("shopee","tiktok","lazada"):
+        store["platform"]=platform
+        for action,status in (("list","forsale"),("delist","onsale")):
+            item["status"]=other["status"]=status
+            params={**batch,"platform":platform,"operation":action,"current_status":status}
+            preview=run(batch_write,params)["structuredContent"]
+            assert preview["scope"]=="multiple_marketplace_products" and preview["target"]["count"]==2
+            confirmed={**params,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]}
+            assert run(batch_write,confirmed)["structuredContent"]["dispatch_status"]=="accepted"
+            assert writes[-1][1]["items[1][platformItemId]"]==[other["platformItemId"]]
+            assert run(batch_write,confirmed)["isError"]
+    store["platform"]="shopee";item["status"]=other["status"]="forsale"
+    state["success"]=[item["platformItemId"]]
+    preview=run(batch_write,batch)["structuredContent"]
+    assert run(batch_write,{**batch,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]})["isError"]
+
+
 def test_cross_platform_draft_copy(mcp_env,monkeypatch):
     env=mcp_env
     _,auth=login(env.client)

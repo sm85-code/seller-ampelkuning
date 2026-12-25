@@ -1,7 +1,7 @@
 """Native listing/delisting/deletion using the official three platform batch forms.
 
-A single explicitly selected domestic-store product, exact current native status,
-and single-use confirmation. Never pass caller-provided upstream payloads.
+Explicitly selected domestic-store products, exact current native status,
+and single-use confirmation. Batch listing/delisting is limited to one verified page. Never pass caller-provided upstream payloads.
 """
 from types import SimpleNamespace
 from seller.easyboss import BrokerError, Denied
@@ -58,26 +58,36 @@ def plan(broker,cookies,args):
     expected="onsale" if args.operation=="delist" else "forsale"
     if args.current_status!=expected:
         raise Denied("Status asal produk tidak sesuai aksi")
-    row=one(status(broker,cookies,args)["products"],"itemId",args.product_id)
-    if not row["eligible"] or (args.platform=="shopee" and row.get("isCnsc") is not False):
-        raise Denied("Produk global atau terikat promosi tidak memenuhi syarat")
+    batch=getattr(args,"product_ids",None)
+    if batch is not None:
+        if not args.acknowledge_batch or len(set(batch))!=len(batch):
+            raise Denied("Persetujuan aksi massal dan ID produk unik wajib")
+        ids=batch
+    else:
+        ids=[args.product_id]
+    products=status(broker,cookies,args)["products"]
+    selected=[one(products,"itemId",pid) for pid in ids]
+    if len({r["platformItemId"] for r in selected})!=len(selected) or any(
+        not r["eligible"] or (args.platform=="shopee" and r.get("isCnsc") is not False) for r in selected):
+        raise Denied("Produk ambigu, global atau terikat promosi tidak memenuhi syarat")
     if args.operation=="delete" and not args.acknowledge_delete:
         raise Denied("Penghapusan produk pada marketplace memerlukan persetujuan dampak")
-    item={"shopId":args.store_id,"platformItemId":row["platformItemId"]}
-    data={"items":[item]}
+    data={"items":[{"shopId":args.store_id,"platformItemId":r["platformItemId"]} for r in selected]}
     if args.platform=="shopee":
-        item["isCnsc"]=False
+        for item in data["items"]:
+            item["isCnsc"]=False
         if args.operation=="delete":
             data["skipPromotionItem"]=True
         else:
             data["status"]="onsale" if args.operation=="list" else "forsale"
-    return ROOT+args.platform+"/item/item/"+PATHS[args.operation],data,{"product":row,"operation":args.operation,"snapshot_sha256":fingerprint(row)}
+    target={"products":selected,"count":len(selected),"operation":args.operation,"snapshot_sha256":fingerprint(selected)} if batch is not None else {"product":selected[0],"operation":args.operation,"snapshot_sha256":fingerprint(selected[0])}
+    return ROOT+args.platform+"/item/item/"+PATHS[args.operation],data,target
 
 def check_response(response,fields):
-    pid=fields["items"][0]["platformItemId"]
+    expected={str(row["platformItemId"]) for row in fields["items"]}
     success=response.get("successPlatformItemIds")
     failed=response.get("failedPlatformItemIds")
-    if not isinstance(success,list) or len(success)!=1 or str(success[0])!=pid or failed!=[] or response.get("errorMap"):
+    if not isinstance(success,list) or len(success)!=len(expected) or {str(v) for v in success}!=expected or failed!=[] or response.get("errorMap"):
         raise BrokerError("Hasil perubahan status/hapus belum terverifikasi; jangan ulang sebelum memeriksa produk")
 
 def copy_tasks(broker,cookies,args):
