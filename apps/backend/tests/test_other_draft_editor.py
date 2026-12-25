@@ -39,7 +39,7 @@ def test_other_draft_editor(mcp_env,monkeypatch):
         if n=="checkMoveCollectBoxDetailByPriceWarning":return httpx.Response(200,json={"result":"success","priceWarningMoveCollectBoxDetailList":state["warning"]})
         if n in ("createCollectBoxItem","saveMoveCollectTask","saveCollectItemInfo"):
             fields=parse_qs(req.content.decode());sent.append((n,fields))
-            if n=="saveCollectItemInfo":current_detail.update(json.loads(fields.get("collectItemInfoJson",fields.get("collectItemInfo"))[0]))
+            if n=="saveCollectItemInfo" and not state.get("skip_save"):current_detail.update(json.loads(fields.get("collectItemInfoJson",fields.get("collectItemInfo"))[0]))
             return httpx.Response(200,json={"result":"success","collectBoxDetailId":"D"})
         return original.handle_request(req)
     monkeypatch.setattr(env.broker,"_transport",httpx.MockTransport(handler))
@@ -84,6 +84,45 @@ def test_other_draft_editor(mcp_env,monkeypatch):
         assert sent[-1][0]=="saveCollectItemInfo" and json.loads(sent[-1][1][key][0])["title"]==edit["title"]
         assert current_detail["skuMap"]==original_detail["skuMap"] and current_detail["notes"]==edit["description"]
         assert ("collectBoxDetailId" in sent[-1][1])==(platform!="shopee")
+    # Existing variant prices/stocks, not the combinations or product identity.
+    from copy import deepcopy
+    from seller.retail_shelf_actions import fingerprint
+    for platform in ("tiktok","lazada"):
+        current_detail.clear();current_detail.update(deepcopy(original_detail))
+        current_detail.update(salePropType="multiple",originCurrency="IDR",
+            skuMap={";1;":{"itemNum":"A","price":10000,"systemPrice":10000,"stock":2},
+                    ";2;":{"itemNum":"B","price":"20000","systemPrice":"20000","stock":"3"}},
+            skuPropertyList=[{"attrId":"1","attrValueList":[{"attrValue":"A"},{"attrValue":"B"}]}],
+            saleAttributeConfigList=[{"name":"Color"}],saleAttributeValueMap={"Color":{"1":{"name":"A"},"2":{"name":"B"}}})
+        target={"record_id":"D","expected_title":"Example product","platform":platform,"acknowledge_draft":True,
+                "sku_updates":[{"sku":"A","price":12000},{"sku":"B","stock":0}]}
+        tool="edit_other_product_draft"
+        def guarded(**kw):
+            return {**target,"expected_snapshot_sha256":fingerprint(current_detail),**kw}
+        assert run(tool,target)["isError"]
+        for updates in ([{"sku":"X","price":1}],[{"sku":"A"}],[{"sku":"A","price":10000}],
+                        [{"sku":"A","price":1},{"sku":"A","stock":1}]):
+            assert run(tool,guarded(sku_updates=updates))["isError"]
+        old=deepcopy(current_detail)
+        for field,value in (("price",10000),("salePropType","singleItem")):
+            current_detail[field]=value
+            assert run(tool,guarded())["isError"]
+            current_detail.clear();current_detail.update(deepcopy(old))
+        for field,value in (("stock",None),("systemPrice",999),("specialPrice",1)):
+            current_detail["skuMap"][";1;"][field]=value
+            assert run(tool,guarded())["isError"]
+            current_detail.clear();current_detail.update(deepcopy(old))
+        execute(tool,guarded())
+        assert current_detail["skuMap"][";1;"]["price"]==12000 and current_detail["skuMap"][";1;"]["systemPrice"]==12000
+        assert current_detail["skuMap"][";2;"]["stock"]==0
+        assert current_detail["skuMap"][";2;"]["price"]==old["skuMap"][";2;"]["price"]
+        for k in ("skuPropertyList","saleAttributeConfigList","saleAttributeValueMap"):
+            assert current_detail[k]==old[k]
+        state["skip_save"]=True
+        request=guarded(sku_updates=[{"sku":"A","price":13000}])
+        preview=run(tool,request)["structuredContent"]
+        assert run(tool,{**request,"dry_run":False,"confirm":True,"intent_token":preview["intent_token"]})["isError"]
+        state["skip_save"]=False
     current_detail.clear();current_detail.update(original_detail)
     pub={"platform":"lazada","record_id":"D","expected_title":"Example product","acknowledge_publish":True}
     for field,value,restore in (("repeat",[{}],[]),("warning",[{}],[]),("timing","1","0"),("quota",0,10)):
