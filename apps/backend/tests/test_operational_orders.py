@@ -198,7 +198,7 @@ def test_total_value_before_pagination(dashboard,monkeypatch):
     second=get(c,"orders",page=2,**q).json()
     assert first["total"]==60 and len(first["orders"])==20
     assert first["stale"] and first["refresh_pending"] and first["source"]=="snapshot"
-    assert first["status_counts"]=={"to_process":0,"to_ship":60,"shipping":0}
+    assert first["status_counts"]=={"to_process":0,"to_ship":60,"shipping":0,"submit_platform":None}
     assert first["total_order_amount"]==second["total_order_amount"]==str(sum(1000+i for n in (55,3,2) for i in range(n)))
     parts=[get(c,"orders",platform=p,**q).json() for p in ("shopee","tiktok","lazada")]
     assert sum(Decimal(x["total_order_amount"]) for x in parts)==Decimal(first["total_order_amount"])
@@ -230,7 +230,7 @@ def test_total_value_before_pagination(dashboard,monkeypatch):
             result=get(c,"orders",platform=platform,tab=tab,**q).json()
             assert result["orders"]==sorted(result["orders"],key=op.newest_order_key,reverse=True)
     active=get(c,"orders",platform="shopee",tab="waitShip",**q).json()
-    assert active["total"]==55 and active["status_counts"]=={"to_process":0,"to_ship":55,"shipping":0}
+    assert active["total"]==55 and active["status_counts"]=={"to_process":0,"to_ship":55,"shipping":0,"submit_platform":None}
     assert get(c,"orders",platform="shopee",tab="waitProcess",**q).json()["total_order_amount"]=="0"
     assert get(c,"orders",platform="shopee",order_number="not found",**q).status_code==403
     assert get(c,"orders",platform="shopee",order_number="NOT-FOUND",**q).json()["total_order_amount"]=="0"
@@ -391,7 +391,7 @@ def test_exact_order_number_all_periods_and_live_fallback(dashboard, monkeypatch
     # Cold snapshot: native exact search, with scope applied before count/amount.
     result=get(staff,'orders',**q).json()
     assert result['source']=='order_number_live' and result['total']==1 and result['total_order_amount']=='123'
-    assert result['status_counts']=={'to_process':0,'to_ship':1,'shipping':0}
+    assert result['status_counts']=={'to_process':0,'to_ship':1,'shipping':0,'submit_platform':None}
     assert result['orders'][0]['platformOrderSn']==number and result['orders'][0]['shopId']=='A'
     assert result['orders'][0]['gmtOrderStart']=='2020-12-18 10:28:53' and result['orders'][0]['order_status']=='to_ship'
     assert result['scoped_total'] and 'date_from' not in result and seen[-1]['shopIds']==['A']
@@ -446,3 +446,71 @@ def test_exact_order_number_all_periods_and_live_fallback(dashboard, monkeypatch
         return scope if len(calls)==1 else ['OTHER']
     monkeypatch.setattr(view,'scope_for',changed_scope)
     assert get(staff,'orders',**q).status_code==403
+
+
+def test_active_badges_all_time_without_changing_list_scope(dashboard, monkeypatch):
+    from datetime import timedelta
+    from sqlalchemy.orm import Session as DB
+    from seller.models import SyncDataset, now
+    from seller import order_totals as totals, dashboard as view
+    env,session=dashboard
+    admin=session("admin");staff=session("staff")
+    q={"include_total_value":True,"badge_all_time":True,"platform":"shopee"}
+    dates={"period":"custom","date_from":"2026-12-24","date_to":"2026-12-24"}
+    # Cold snapshots are unknown, never fake zero. Only local reads are allowed.
+    monkeypatch.setattr(view,"run_account",lambda *a,**kw:pytest.fail("unexpected live read"))
+    cold=get(admin,"orders",**q,**dates).json()
+    assert cold["status_counts"]==dict.fromkeys(("to_process","to_ship","shipping","submit_platform"))
+    def row(i,status,day,shop="A",platform="shopee"):
+        return {"platform":platform,"shopId":shop,"opOrderPackageId":str(i),"platformOrderSn":f"ORDER-{i}",
+                "gmtOrderStart":f"2026-12-{day:02d} 12:00:00","orderAmount":str(i*100),"currency":"IDR",
+                "order_status":status,"appPackageOperateStatus":"wait_ship" if status=="to_ship" else "wait_audit",
+                "labelAvailable":True}
+    with DB(env.db) as d:
+        baseline=[row(1,"to_ship",18),row(2,"to_ship",24),row(3,"shipping",18),row(4,"shipping",24),
+                  row(5,"to_process",18),row(6,"completed",24),row(7,"cancelled",24),row(8,"to_ship",18,"OTHER")]
+        stamp=now()-timedelta(seconds=1)
+        for platform in ("shopee","tiktok","lazada"):
+            for stage in ("","waitProcess","submitPlatform"):
+                name="orders:"+platform+(":"+stage if stage else "")
+                slot=d.get(SyncDataset,("A",name))
+                if slot is None:
+                    slot=SyncDataset(account_id="A",dataset=name,interval_minutes=15)
+                    d.add(slot)
+                records=(baseline if not stage else [row(9,"to_process",18),row(10,"to_process",24,"OTHER")] if stage=="submitPlatform" else []) if platform=="shopee" else ([row(11,"to_ship",24,platform=platform)] if platform=="tiktok" and not stage else [])
+                slot.snapshot=records;slot.row_count=len(records);slot.synced_at=stamp;slot.status="success";slot.requested_at=stamp;slot.due_at=now()+timedelta(minutes=15)
+        d.commit()
+    calls=[]
+    original=totals.snapshot_data
+    def counted(*args,**kwargs):
+        calls.append(args[2])
+        return original(*args,**kwargs)
+    monkeypatch.setattr(totals,"snapshot_data",counted)
+    expected={"to_process":1,"to_ship":3,"shipping":2,"submit_platform":2}
+    for tab in ("all","waitProcess","waitShip","waitReceiverConfirm","submitPlatform","finished","closed"):
+        calls.clear()
+        z=get(admin,"orders",tab=tab,**q,**(dates if tab in ("all","finished","closed") else {})).json()
+        assert z["status_counts"]==expected and z["status_counts_period"]=="all"
+        assert len(calls)==3 and len(set(calls))==3
+        if tab=="all":
+            assert z["total"]==4 and z["total_order_amount"]=="1900"
+        elif tab=="waitShip":
+            assert z["total"]==3 and any(r["platformOrderSn"]=="ORDER-1" for r in z["orders"])
+        elif tab=="submitPlatform":
+            assert z["total"]==2
+    manual=get(admin,"orders",**{**q,"badge_all_time":False},**dates).json()
+    assert manual["status_counts"]=={"to_process":0,"to_ship":1,"shipping":1,"submit_platform":1}
+    assert manual["status_counts_period"]=="filtered" and manual["total"]==4
+    scoped=get(staff,"orders",**q,**dates).json()
+    assert scoped["status_counts"]=={"to_process":1,"to_ship":2,"shipping":2,"submit_platform":1}
+    combined=get(admin,"orders",**{**q,"platform":""},**dates).json()
+    assert combined["status_counts"]=={**expected,"to_ship":4}
+    search=get(admin,"orders",order_number="ORDER-1",**q,**dates).json()
+    assert search["total"]==1 and search["status_counts"]=={"to_process":0,"to_ship":1,"shipping":0,"submit_platform":0}
+    # Unavailable native queue must not hide verified counts of other queues.
+    with DB(env.db) as d:
+        slot=d.get(SyncDataset,("A","orders:shopee:submitPlatform"))
+        slot.snapshot=None;slot.row_count=0;slot.synced_at=None
+        d.commit()
+    missing=get(admin,"orders",**q,**dates).json()
+    assert missing["status_counts"]=={**expected,"submit_platform":None} and missing["total"]==4
