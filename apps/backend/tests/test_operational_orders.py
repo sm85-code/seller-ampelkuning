@@ -166,8 +166,9 @@ def test_total_value_before_pagination(dashboard,monkeypatch):
     from seller import dashboard as dash
     env,session=dashboard
     c=session("admin")
-    def no_live(*args,**kwargs):
-        pytest.fail("Dashboard snapshot must never pull EasyBoss")
+    def no_live(db,broker,aid,key,args):
+        assert key=="_dashboard_order_number" and args["order_number"]=="NOT-FOUND"
+        return {"all":[],"submitPlatform":[]}
     monkeypatch.setattr(dash,"run_account",no_live)
     q={"include_total_value":True,"page_size":20}
     cold=get(c,"orders",**q).json()
@@ -355,3 +356,93 @@ def test_mcp_order_export(mcp_env,monkeypatch):
     assert run(date_from="2026-02-30")["isError"]
     stores["complete"]=False
     assert run()["isError"]
+
+
+def test_exact_order_number_all_periods_and_live_fallback(dashboard, monkeypatch):
+    from sqlalchemy.orm import Session as DB
+    from seller.models import SyncDataset, now
+    from seller import order_period, order_totals, dashboard as view
+    env, session=dashboard
+    admin=session('admin'); staff=session('staff')
+    number='SYN-OLD-ORDER'
+    match=package(1,'A','PROCESSED',True)
+    match['orderInfo'].update(platformOrderSn=number,gmtOrderStart='2020-12-18 10:28:53',orderAmount=123,currency='IDR')
+    other=package(2,'OTHER','PROCESSED',True)
+    other['orderInfo'].update(platformOrderSn=number,orderAmount=999)
+    wrong=package(3,'A','PROCESSED',True)
+    other_platform=package(4,'A','PROCESSED',True)
+    other_platform['orderInfo'].update(platform='tiktok',platformOrderSn=number,orderAmount=888)
+    seen=[]; state={'rows':[match,other,wrong,other_platform], 'error':None}
+    def upstream(broker,cookies,method,path,fields):
+        assert method=='POST' and path=='/api/order/package/searchOrderPackageList'
+        assert fields['platformOrderSns']==number
+        assert 'gmtOrderStartFrom' not in fields and 'gmtOrderStartTo' not in fields
+        seen.append(fields)
+        rows=state['rows']
+        page=fields['page']; size=fields['pageSize']
+        batch=rows[(page-1)*size:page*size]
+        total=len(rows)
+        if state['error']=='denied': return {'result':'fail'}
+        if state['error']=='incomplete': total+=1
+        if state['error']=='changing' and page>1: total-=1;batch=[]
+        return {'result':'success','packageList':batch,'total':total}
+    monkeypatch.setattr(order_period,'request_json',upstream)
+    q=dict(platform='shopee',order_number=number,tab='waitShip',period='last7')
+    # Cold snapshot: native exact search, with scope applied before count/amount.
+    result=get(staff,'orders',**q).json()
+    assert result['source']=='order_number_live' and result['total']==1 and result['total_order_amount']=='123'
+    assert result['status_counts']=={'to_process':0,'to_ship':1,'shipping':0}
+    assert result['orders'][0]['platformOrderSn']==number and result['orders'][0]['shopId']=='A'
+    assert result['orders'][0]['gmtOrderStart']=='2020-12-18 10:28:53' and result['orders'][0]['order_status']=='to_ship'
+    assert result['scoped_total'] and 'date_from' not in result and seen[-1]['shopIds']==['A']
+    assert get(staff,'order-counts',**q).json()['count']==1
+    assert get(staff,'orders',store_id='OTHER',**q).status_code==403
+    assert get(session('other'),'orders',**q).status_code==403
+    combined=get(admin,'orders',**{**q,'platform':'','tab':'all'}).json()
+    assert combined['total']==3 and all(r['platformOrderSn']==number for r in combined['orders'])
+    assert get(admin,'orders',**{**q,'tab':'submitPlatform'}).json()['total']==2
+    assert seen[-1]['appPackageTab']=='submitPlatform'
+    assert get(admin,'orders',**{**q,'tab':'waitProcess'}).json()['total']==0
+    assert get(staff,'orders',print_status='printed',**q).json()['total']==0
+    assert get(staff,'orders',**{**q,'period':'custom','date_from':'2026-12-25','date_to':'2026-12-26'}).json()['total']==1
+    # A complete snapshot containing the old match bypasses the live lookup.
+    with DB(env.db) as d:
+        slot=d.get(SyncDataset,('A','orders:shopee'))
+        row=result['orders'][0]
+        slot.snapshot=[row];slot.row_count=1;slot.synced_at=now();slot.status='success'
+        d.commit()
+    before=len(seen)
+    assert get(staff,'orders',**q).json()['source']=='snapshot'
+    assert get(staff,'order-counts',**{**q,'period':'today'}).json()['count']==1
+    assert len(seen)==before
+    assert get(staff,'orders',platform='shopee',tab='waitShip',period='today',include_total_value=True).json()['total']==0
+    # Clear only the isolated fixture snapshot; never mutate real data.
+    with DB(env.db) as d:
+        slot=d.get(SyncDataset,('A','orders:shopee'));slot.snapshot=[];slot.row_count=0;d.commit()
+    state['rows']=[]
+    assert get(staff,'orders',**q).json()['total']==0
+    # Multiple exact packages, local page size, and fully scoped counts.
+    state['rows']=[{**match,'opOrderPackageId':str(i)} for i in range(51)]
+    result=get(staff,'orders',page_size=20,**q).json()
+    assert result['total']==51 and result['next_page']==2 and len(result['orders'])==20
+    assert [x['page'] for x in seen[-2:]]==[1,2]
+    for error in ('denied','incomplete','changing'):
+        state['error']=error
+        assert get(staff,'orders',**q).status_code==503
+    state['error']=None
+    state['rows']=[match,match]
+    assert get(staff,'orders',**q).status_code==503
+    state['rows']=[{**match,'opOrderPackageId':None}]
+    assert get(staff,'orders',**q).status_code==503
+    state['rows']=[match]
+    # Defence in depth if the internal read returns a nonmatching/out-of-scope row.
+    original=view.run_account
+    monkeypatch.setattr(view,'run_account',lambda *a,**k:{'all':[row,{**row,'shopId':'OTHER'},{**row,'platformOrderSn':'WRONG'},{**row,'platform':'tiktok'}],'submitPlatform':[]})
+    assert get(staff,'orders',**q).json()['total']==1
+    monkeypatch.setattr(view,'run_account',original)
+    original_scope=view.scope_for; calls=[]
+    def changed_scope(*args,**kwargs):
+        scope=original_scope(*args,**kwargs); calls.append(scope)
+        return scope if len(calls)==1 else ['OTHER']
+    monkeypatch.setattr(view,'scope_for',changed_scope)
+    assert get(staff,'orders',**q).status_code==403

@@ -1,5 +1,6 @@
 """Local, complete order snapshots: filter and aggregate before pagination.
 Only the durable sync worker may pull complete upstream order lists.
+An exact order-number lookup may use the bounded native search.
 """
 from decimal import Decimal
 from datetime import timedelta, timezone, datetime
@@ -186,3 +187,27 @@ def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False,print_stat
             "stale":stale or bool(missing),"refresh_pending":pending,"missing_platforms":missing,
             "status_counts":counts,
             **({"date_from":bounds[0].isoformat(),"date_to":bounds[1].isoformat()} if bounds else {})}
+
+
+def live_number_result(db,aid,query,allowed,number,live,print_status):
+    """Compute only authorized exact-match totals and lifecycle counts before paging."""
+    def permitted(rows):
+        return filter_prints(db,aid,[normalized_row(row) for row in rows
+            if row["platformOrderSn"]==number and (not query["platform"] or row["platform"]==query["platform"])
+            and (allowed is None or str(row["shopId"]) in allowed)],print_status)
+    rows=permitted(live["all"])
+    counts={key:sum(lifecycle_tab(row)==stage for row in rows) for key,stage in
+            (("to_process","waitProcess"),("to_ship","waitShip"),("shipping","waitReceiverConfirm"))}
+    tab=query["tab"]
+    if tab=="submitPlatform":
+        rows=permitted(live[tab])
+    elif tab!="all":
+        rows=[row for row in rows if lifecycle_tab(row)==tab]
+    rows.sort(key=newest_order_key,reverse=True)
+    page,size=query["page"],query["page_size"]
+    total=len(rows)
+    complete=page*size>=total
+    return {"orders":rows[(page-1)*size:page*size],"total":total,**amount(rows),"page":page,"page_size":size,
+            "complete":complete,"next_page":None if complete else page+1,"per_marketplace_page":False,
+            "scoped_total":allowed is not None,"source":"order_number_live","status_counts":counts,
+            "stale":False,"refresh_pending":False,"missing_platforms":[]}

@@ -79,3 +79,39 @@ def read_period(broker, cookies, arguments):
     else:
         result = page(query)
     return {**result, "source": "period_live", "date_from": start.isoformat(), "date_to": end.isoformat(), "scoped_total": shop_ids is not None}
+
+
+def read_number(broker, cookies, arguments):
+    """Bounded, exact native search without dates; dashboard list projection only."""
+    query, number, shop_ids = arguments["query"], arguments["order_number"], arguments["shop_ids"]
+    def collect(tab):
+        matches = []
+        seen = set()
+        expected = None
+        for page in range(1, 21):
+            binding, args = resolve("orders", {**query,"tab":tab,"page":page,"page_size":50})
+            fields = {**payload("orders",args,()), "platformOrderSns":number,
+                      **({"shopIds":shop_ids} if shop_ids is not None else {})}
+            raw = request_json(broker,cookies,binding.method,binding.path,fields)
+            if raw.get("result") not in (True,"success"):
+                raise BrokerError("Pencarian nomor pesanan ditolak EasyBoss")
+            result = output("orders",raw,args,[c["value"] for c in cookies])
+            total = result["total"]
+            if (type(total) is not int or not 0<=total<=1000 or
+                    len(result["orders"]) != min(50,max(0,total-(page-1)*50)) or
+                    (expected is not None and expected!=total)):
+                raise BrokerError("Pagination pencarian nomor belum terverifikasi")
+            expected = total
+            for row in result["orders"]:
+                if not row.get("opOrderPackageId") or not row.get("shopId") or row.get("platform") not in ("shopee","tiktok","lazada"):
+                    raise BrokerError("Identitas paket pesanan tidak valid")
+                key=(row["platform"],str(row["shopId"]),str(row["opOrderPackageId"]))
+                if key in seen:
+                    raise BrokerError("Paket duplikat dalam pencarian")
+                seen.add(key)
+                # Do not trust upstream to honor the number, platform or store filter.
+                if row["platformOrderSn"]==number and (not query["platform"] or row["platform"]==query["platform"]) and (shop_ids is None or str(row["shopId"]) in shop_ids):
+                    matches.append(row)
+            if page*50>=total:
+                return matches
+    return {"all":collect("all"),"submitPlatform":collect("submitPlatform") if query["tab"]=="submitPlatform" else []}

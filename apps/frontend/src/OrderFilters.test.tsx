@@ -88,13 +88,13 @@ it('applies period and custom dates to list and counts while marketplace and sta
  await waitFor(()=>expect(seen.some(u=>u.pathname==='/api/dashboard/orders'&&u.searchParams.get('platform')==='tiktok'&&u.searchParams.get('tab')==='closed'&&!u.searchParams.has('period'))).toBe(true))
 })
 
-it('keeps backend total across pages and submits exact order number with the active filters',async()=>{
+it('keeps backend total across pages and searches exact order number across all periods and restores the previous period',async()=>{
  const seen:URL[]=[]
  vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
   const u=new URL(input,'https://seller.example.invalid');seen.push(u)
   if(u.pathname==='/api/dashboard/orders'){
    const searched=u.searchParams.has('order_number')
-   return json({orders:[{...booked,orderAmount:1000}],total:searched?1:43,total_order_amount:searched?'1000':'43000',amount_missing_count:0,complete:searched,next_page:searched?null:2})
+   return json({orders:[{...booked,orderAmount:1000}],total:searched?1:43,total_order_amount:searched?'1000':'43000',amount_missing_count:0,complete:searched,next_page:searched?null:2,source:searched?'order_number_live':'snapshot',status_counts:{to_process:0,to_ship:1,shipping:0}})
   }
   if(u.pathname==='/api/dashboard/order-counts')return json({count:1})
   return json({stores:[]})
@@ -106,7 +106,14 @@ it('keeps backend total across pages and submits exact order number with the act
  await screen.findByText('Rp43.000')
  fireEvent.change(screen.getByLabelText('Nomor pesanan (semua halaman)'),{target:{value:'BOOKED'}})
  fireEvent.click(screen.getByRole('button',{name:'Cari'}))
- await waitFor(()=>expect(seen.some(u=>u.pathname==='/api/dashboard/orders'&&u.searchParams.get('order_number')==='BOOKED'&&u.searchParams.get('page')==='1')).toBe(true))
+ await waitFor(()=>expect(seen.some(u=>u.pathname==='/api/dashboard/orders'&&u.searchParams.get('order_number')==='BOOKED'&&u.searchParams.get('page')==='1'&&!u.searchParams.has('period')&&!u.searchParams.has('date_from')&&!u.searchParams.has('date_to'))).toBe(true))
  await waitFor(()=>expect(within(screen.getByLabelText('Ringkasan Pesanan')).getByText('Rp1.000')).toBeInTheDocument())
  expect(seen.some(u=>u.pathname==='/api/dashboard/orders/BOOKED')).toBe(false)
+ expect(screen.getByText('Hasil Pencarian Langsung EasyBoss · Semua Waktu')).toBeInTheDocument()
+ expect(count('Menunggu Kirim')).toBe('1')
+ expect(seen.some(u=>u.pathname==='/api/dashboard/order-counts')).toBe(false)
+ fireEvent.change(screen.getByLabelText('Nomor pesanan (semua halaman)'),{target:{value:''}})
+ fireEvent.click(screen.getByRole('button',{name:'Cari'}))
+ await screen.findByText('Rp43.000')
+ expect(seen.filter(u=>u.pathname==='/api/dashboard/orders').at(-1)?.searchParams.get('period')).toBe('last7')
 })

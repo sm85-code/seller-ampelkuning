@@ -405,6 +405,9 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
     if key == "_dashboard_sales_report":
         from seller.sales_report import native_finance
         return native_finance(broker,cookies,arguments)
+    if key == "_dashboard_order_number":
+        from seller.order_period import read_number
+        return read_number(broker,cookies,arguments)
     if key == "_dashboard_period_orders":
         from seller.order_period import read_period
         return read_period(broker,cookies,arguments)
@@ -510,6 +513,9 @@ def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_
     elif key == "_dashboard_sales_report":
         from seller.sales_report import report_queries
         report_queries(arguments)
+    elif key == "_dashboard_order_number":
+        resolve("orders", arguments["query"])
+        resolve("order_detail", {"order_number":arguments["order_number"]})
     elif key == "_dashboard_period_orders":
         resolve("orders", arguments["query"])
     elif key == "_dashboard_product_catalog":

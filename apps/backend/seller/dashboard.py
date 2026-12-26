@@ -16,7 +16,7 @@ from seller.sync_engine import cached_read, cached_overview
 from seller.mcp_catalog import Platform, resolve
 from seller.operational_orders import ACTIVE_TABS, active_counts, active_page, scoped_rows
 from seller.order_period import Period, period_range
-from seller.order_totals import snapshot_orders, snapshot_data
+from seller.order_totals import snapshot_orders, snapshot_data, live_number_result
 from seller.home_overview import read_home, permissions as home_permissions
 from seller.sales_report import report_summary
 from seller.store_display import display_names, store_key
@@ -232,6 +232,13 @@ def period_orders(request, db, user, aid, store_id, query, bounds, *, include_to
         args={"query":query,"range":bounds,"shop_ids":allowed}
         if include_total_value:
             result = snapshot_orders(db,aid,query,bounds,allowed,order_number,refresh_snapshot,print_status)
+            if order_number and not result["total"]:
+                # Exact lookup only, never a complete upstream list. Commit queued
+                # refresh requests before contacting the account-bound broker.
+                db.commit()
+                live = run_account(db,request.app.state.broker,aid,"_dashboard_order_number",
+                                   {"query":query,"order_number":order_number,"shop_ids":allowed})
+                result = live_number_result(db,aid,query,allowed,order_number,live,print_status)
         else:
             result = run_account(db, request.app.state.broker, aid, "_dashboard_period_orders",args)
         db.refresh(user)
@@ -258,7 +265,7 @@ def orders(request: Request, account_id: str, platform: str = "", tab: str = "al
            period: Period = "all", date_from: date | None = None, date_to: date | None = None,
            include_total_value: bool = False, order_number: str = "", refresh_snapshot: bool = False,
            print_status: PrintStatus = "all"):
-    bounds = selected_period(period, date_from, date_to)
+    bounds = None if order_number else selected_period(period, date_from, date_to)
     if include_total_value or order_number or print_status != "all":
         return period_orders(request,db,user,account_id,store_id,{"platform":platform,"tab":tab,"page":page,"page_size":page_size},bounds,include_total_value=True,order_number=order_number,refresh_snapshot=refresh_snapshot,print_status=print_status)
     if bounds is not None:
@@ -277,7 +284,7 @@ def orders(request: Request, account_id: str, platform: str = "", tab: str = "al
 def order_counts(request: Request, account_id: str, platform: Platform = "shopee", tab: str = "all",
                  store_id: str | None = None, user: User = Depends(current), db: DB = Depends(db_dep),
                  period: Period = "all", date_from: date | None = None, date_to: date | None = None, order_number: str = "", snapshot_only: bool = False, print_status: PrintStatus = "all"):
-    bounds = selected_period(period, date_from, date_to)
+    bounds = None if order_number else selected_period(period, date_from, date_to)
     if bounds is not None or order_number or snapshot_only or print_status != "all":
         data = period_orders(request, db, user, account_id, store_id,
                              {"platform": platform, "tab": tab, "page": 1, "page_size": 20}, bounds,include_total_value=bool(order_number) or snapshot_only or print_status != "all",order_number=order_number,print_status=print_status)
