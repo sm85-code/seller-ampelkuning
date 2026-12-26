@@ -117,3 +117,18 @@ it('shows public pricing from the catalog and starts signup from the landing pag
  await screen.findByRole('heading',{name:'Daftar akun'})
  expect(calls.some(c=>c.path==='/api/billing/catalog')).toBe(true)
 })
+
+it('uses the same Seller lockup in the signed-in desktop and mobile workspace',async()=>{
+ role='account_admin';location.hash='home';render(<App/>)
+ await screen.findByRole('heading',{name:'Beranda'})
+ for(const selector of ['.sidebar .dashboard-brand','.topbar .dashboard-brand']){
+  const brand=document.querySelector(selector)!
+  expect(brand).toHaveAttribute('aria-label','Seller Ampel Kuning')
+  expect(within(brand as HTMLElement).getByText('SELLER')).toBeInTheDocument()
+  expect(brand.querySelector('.light-logo')).toHaveAttribute('src','/wordmark-abu-240.png')
+  expect(brand.querySelector('.dark-logo')).toHaveAttribute('src','/wordmark-putih-240.png')
+ }
+ fireEvent.change(screen.getByLabelText('Tema Tampilan'),{target:{value:'dark'}})
+ expect(document.documentElement).toHaveClass('dark')
+ expect(document.querySelectorAll('.dashboard-brand')).toHaveLength(2)
+})
