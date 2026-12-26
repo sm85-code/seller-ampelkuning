@@ -8,6 +8,7 @@ from seller.easyboss import BrokerError
 from test_dashboard import dashboard
 from test_mcp import mcp_env
 from test_foundation import db
+from test_auth import env
 
 
 def test_sync_api_and_worker(dashboard, monkeypatch):
@@ -74,8 +75,7 @@ def test_leases_and_access(dashboard, monkeypatch):
     ds='stores:shopee'
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=eng.claim(d)
-        assert eng.claim(d) is None
+        aid,key,token=[REDACTED]        assert eng.claim(d) is None
         with pytest.raises(eng.SyncError,match='lease_lost'):
             eng.renew(d,aid,key,'wrong-token')
         slot=d.get(SyncDataset,(aid,key));slot.lease_until=now()-timedelta(seconds=1);d.commit()
@@ -91,8 +91,7 @@ def test_leases_and_access(dashboard, monkeypatch):
         assert d.get(SyncDataset,(aid,key)).error_code=='access_disabled'
         d.get(User,'admin').module_overrides={};d.commit()
         eng.enqueue(d,aid,ds)
-        _,_,token=eng.claim(d)
-        d.get(User,'admin').module_overrides={'stores':False};d.commit()
+        _,_,token=[REDACTED]        d.get(User,'admin').module_overrides={'stores':False};d.commit()
         with pytest.raises(eng.SyncError,match='access_disabled'):
             eng.renew(d,aid,ds,token)
         assert eng.eligible(d,'missing',ds) is False
@@ -263,3 +262,90 @@ def test_tracking_snapshot_shape():
         assert key=="tracking" and args["status"]=="pause" and "platform" not in args
         return {"tracking":[{"opOrderPackageLogisticsTraceId":"T","shopId":"S"}],"total":1,"complete":True}
     assert eng.fetch_snapshot("tracking:pause",read)==[{"opOrderPackageLogisticsTraceId":"T","shopId":"S"}]
+
+
+def test_large_order_and_tracking_snapshots():
+    # Larger than the old 100-page limit and 16 MiB budget.
+    for dataset, domain, count, identity in (
+        ('orders:shopee','orders',8012,'opOrderPackageId'),
+        ('tracking:normal','tracking',5953,'opOrderPackageLogisticsTraceId'),
+    ):
+        calls=[]
+        def read(key,args):
+            assert key==domain
+            page=args['page'];calls.append(page)
+            start=(page-1)*eng.PAGE_SIZE
+            end=min(start+eng.PAGE_SIZE,count)
+            # Use a projected list attribute rather than private recipient data.
+            return {domain:[{identity:str(i),'shopId':str(i%17),'buyerMessage':'x'*2400,'recipient':{'secret':'discard'}}
+                            for i in range(start,end)],'total':count,'complete':end==count,
+                    'next_page':None if end==count else page+1}
+        result=eng.fetch_snapshot(dataset,read)
+        assert len(result)==count and calls==list(range(1,(count+49)//50+1))
+        assert result[-1][identity]==str(count-1)
+        assert 'recipient' not in result[0]
+    with pytest.raises(eng.SyncError,match='snapshot_limit'):
+        eng.fetch_snapshot('orders:shopee',lambda *_:{'orders':[],'total':50001,'complete':False})
+
+
+def test_manual_priority_batch_and_initial_queue(dashboard, monkeypatch):
+    env,session=dashboard
+    a,b,st=(session(k) for k in ('admin','other','staff'))
+    path='/api/sync/datasets'
+    params={'account_id':'A'}
+    assert all(x['priority']==0 for x in a.get(path,params=params).json()['datasets'])
+    assert b.post(path+'/all',json=params).status_code==403
+    assert st.post(path+'/all',json=params).status_code==403
+    with DB(env.db) as d:
+        d.add_all([SyncDataset(account_id='B',dataset='orders:shopee',status='queued',attempts=1,
+                    due_at=now()-timedelta(hours=1),interval_minutes=5),
+                   SyncDataset(account_id='A',dataset='orders:shopee',status='queued',attempts=2,
+                    due_at=now()+timedelta(minutes=4),error_code='snapshot_limit',interval_minutes=None)])
+        d.commit()
+        eng.seed_account(d,'A');d.commit()
+        assert d.get(SyncDataset,('A','tracking:normal')).priority==eng.INITIAL
+        aid,key,token=[REDACTED]        assert aid=='A' and key!='orders:shopee'  # initial before older automatic, backoff not due
+    response=a.post(path,json={**params,'dataset':'orders:shopee'})
+    assert response.status_code==202
+    assert response.json()['priority']==eng.MANUAL and response.json()['attempts']==0
+    assert response.json()['interval_minutes'] is None
+    assert response.json()['error_code']=='snapshot_limit'
+    with DB(env.db) as d:
+        assert eng.claim(d)[:2]==('A','orders:shopee')
+        running=d.get(SyncDataset,('A','orders:shopee'))
+        lease=running.lease_token
+        d.get(User,'admin').module_overrides={'products':False}
+        d.commit()
+    response=a.post(path+'/all',json=params)
+    assert response.status_code==202
+    slots=response.json()['datasets']
+    assert len(slots)==14 and all(not s['dataset'].startswith('products:') for s in slots)
+    assert next(s for s in slots if s['dataset']=='orders:shopee')['status']=='running'
+    assert all(s['priority']==eng.MANUAL for s in slots if s['status']=='queued')
+    with DB(env.db) as d:
+        assert d.get(SyncDataset,('A','orders:shopee')).lease_token==lease
+        assert d.get(SyncDataset,('A',key)).lease_token==token
+        assert d.get(SyncDataset,('B','orders:shopee')).priority==eng.AUTOMATIC
+        assert d.get(SyncDataset,('B','orders:shopee')).attempts==1
+        # Repeated clicks on an already promoted, healthy queued slot are idempotent.
+        slot=d.get(SyncDataset,('A','tracking:normal'))
+        stamp=slot.requested_at
+        eng.enqueue(d,'A','tracking:normal')
+        assert d.get(SyncDataset,('A','tracking:normal')).requested_at==stamp
+        # Terminal success resets priority and automatic refresh remains automatic.
+        monkeypatch.setattr(eng,'run_account',lambda *args:{'orders':[],'tracking':[],'stores':[],'products':[],'total':0,'complete':True})
+        assert eng.refresh_one(d,env.broker)
+        assert any(s.status=='success' and s.priority==eng.AUTOMATIC for s in d.scalars(select(SyncDataset).where(SyncDataset.account_id=='A')))
+        d.get(User,'admin').module_overrides={'orders':False,'stores':False,'products':False}
+        d.commit()
+    assert a.post(path+'/all',json=params).status_code==403
+
+
+def test_approval_seeds_initial_priority(env):
+    from test_auth import admin,client,approved
+    s,c=admin(),client()
+    approved(c,s)
+    aid=c.get('/api/accounts').json()[0]['id']
+    with DB(env.db) as d:
+        slots=list(d.scalars(select(SyncDataset).where(SyncDataset.account_id==aid)))
+        assert len(slots)>0 and all(s.priority==eng.INITIAL and s.status=='queued' for s in slots)

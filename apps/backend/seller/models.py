@@ -216,6 +216,7 @@ class SyncDataset(Base):
     dataset: Mapped[str] = mapped_column(String(40), primary_key=True)
     status: Mapped[str] = mapped_column(String(16), default="queued")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    priority: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_token: Mapped[str | None] = mapped_column(String(36))
@@ -229,6 +230,7 @@ class SyncDataset(Base):
     __table_args__ = (
         CheckConstraint("status IN ('queued','running','success','failed')", name="sync_dataset_status"),
         Index("ix_sync_dataset_due", "status", "due_at"),
+        Index("ix_sync_dataset_priority_due", "priority", "due_at"),
     )
 
 

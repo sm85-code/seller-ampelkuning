@@ -7,6 +7,7 @@ late writes after process failure. Default schedules can be changed or disabled 
 from datetime import timedelta, timezone
 import json
 import time
+from pathlib import Path
 from sqlalchemy import and_, or_, select
 from seller.models import EasyBossAccount, User, SyncDataset, now, uid
 from seller.service import modules_for
@@ -22,9 +23,12 @@ DATASETS = {f"{domain}:{platform}{suffix}": (domain, platform, suffix.lstrip(":"
             for suffix in suffixes}
 DATASETS.update({f"orders:{p}:{tab}": ("orders",p,tab) for p in PLATFORMS for tab in ("waitProcess","submitPlatform")})
 DATASETS.update({f"tracking:{status}": ("tracking", "", status) for status in ("normal","pause")})
-MAX_PAGES = 100
+# Native Page accepts 1..1000, with at most 50 records per page.
+# Preserve complete snapshots; do not silently truncate old unfinished orders.
+MAX_PAGES = 1000
 PAGE_SIZE = 50
-MAX_BYTES = 16 * 1024 * 1024
+MAX_BYTES = 128 * 1024 * 1024
+AUTOMATIC, INITIAL, MANUAL = 0, 1, 2
 LEASE = timedelta(minutes=5)
 MAX_ATTEMPTS = 3
 
@@ -45,26 +49,31 @@ def eligible(db, account_id, dataset):
     return {"sync", dataset_menu(dataset)}.issubset(modules_for(db, owner))
 
 
-def enqueue(db, account_id, dataset, *, schedule=None, change_schedule=False):
-    # Serialize new slot creation and repeat clicks per account; no upstream calls under lock.
+def enqueue_many(db, account_id, datasets, *, schedule=None, change_schedule=False):
+    """Promote queued automatic work; never interrupt or duplicate an active lease."""
     db.get(EasyBossAccount, account_id, with_for_update=True)
-    slot = db.get(SyncDataset, (account_id, dataset), with_for_update=True)
     stamp = now()
-    if slot is None:
-        slot = SyncDataset(account_id=account_id, dataset=dataset, status="queued",
-                           attempts=0, due_at=stamp, requested_at=stamp, updated_at=stamp)
-        db.add(slot)
-    elif slot.status not in ("queued", "running"):
-        slot.status, slot.attempts = "queued", 0
-        slot.due_at = slot.requested_at = stamp
-        # Preserve stale/error indicators until a complete refresh succeeds.
-        if slot.synced_at is None:
-            slot.error_code = None
-        slot.updated_at = stamp
-    if change_schedule:
-        slot.interval_minutes = schedule
+    slots = []
+    for dataset in datasets:
+        slot = db.get(SyncDataset, (account_id, dataset), with_for_update=True, populate_existing=True)
+        if slot is None:
+            slot = SyncDataset(account_id=account_id, dataset=dataset, status="queued",
+                               priority=MANUAL, attempts=0, due_at=stamp, requested_at=stamp,
+                               updated_at=stamp, interval_minutes=default_interval(dataset))
+            db.add(slot)
+        elif slot.status != "running" and (slot.status != "queued" or slot.priority != MANUAL or slot.error_code):
+            # Explicit requests can retry a failed/backing-off slot now.
+            slot.status, slot.attempts, slot.priority = "queued", 0, MANUAL
+            slot.due_at = slot.requested_at = slot.updated_at = stamp
+        if change_schedule:
+            slot.interval_minutes = schedule
+        slots.append(slot)
     db.commit()
-    return slot
+    return slots
+
+
+def enqueue(db, account_id, dataset, *, schedule=None, change_schedule=False):
+    return enqueue_many(db, account_id, [dataset], schedule=schedule, change_schedule=change_schedule)[0]
 
 
 def invalidate_product_snapshot(db, account_id, platform):
@@ -97,20 +106,25 @@ def default_interval(dataset):
     return 60
 
 
+def seed_account(db, aid):
+    """Create missing initial slots in the caller's transaction, no upstream I/O."""
+    db.get(EasyBossAccount, aid, with_for_update=True)
+    existing=set(db.scalars(select(SyncDataset.dataset).where(SyncDataset.account_id==aid)))
+    stamp=now()
+    # Stores and pending orders before heavy full-history snapshots.
+    keys=sorted(DATASETS,key=lambda k:(0 if k.startswith("stores:") or k.endswith((":waitProcess",":submitPlatform")) else 1,k))
+    for index,key in enumerate(keys):
+        if key not in existing and eligible(db,aid,key):
+            db.add(SyncDataset(account_id=aid,dataset=key,status="queued",attempts=0,
+                    priority=INITIAL,due_at=stamp+timedelta(milliseconds=index),requested_at=stamp,
+                    updated_at=stamp,interval_minutes=default_interval(key)))
+
+
 def seed_schedules(db):
     """Initialize only missing slots; a deliberately disabled interval stays disabled."""
     accounts=list(db.scalars(select(EasyBossAccount.id).where(EasyBossAccount.state=="active",EasyBossAccount.read_enabled.is_(True))))
     for aid in accounts:
-        db.get(EasyBossAccount,aid,with_for_update=True)
-        existing=set(db.scalars(select(SyncDataset.dataset).where(SyncDataset.account_id==aid)))
-        stamp=now()
-        # Prioritize overview (stores and pending orders), then heavier data.
-        keys=sorted(DATASETS,key=lambda k:(0 if k.startswith("stores:") or k.endswith((":waitProcess",":submitPlatform")) else 1,k))
-        for index,key in enumerate(keys):
-            if key not in existing and eligible(db,aid,key):
-                db.add(SyncDataset(account_id=aid,dataset=key,status="queued",attempts=0,
-                        due_at=stamp+timedelta(seconds=index*2),requested_at=stamp,updated_at=stamp,
-                        interval_minutes=default_interval(key)))
+        seed_account(db, aid)
         db.commit()
 
 
@@ -120,7 +134,7 @@ def claim(db):
               and_(SyncDataset.status == "running", SyncDataset.lease_until <= stamp),
               and_(SyncDataset.status.in_(("success","failed")), SyncDataset.interval_minutes.is_not(None),
                    SyncDataset.due_at <= stamp))
-    slot = db.scalar(select(SyncDataset).where(due).order_by(SyncDataset.due_at, SyncDataset.account_id,
+    slot = db.scalar(select(SyncDataset).where(due).order_by(SyncDataset.priority.desc(), SyncDataset.due_at, SyncDataset.account_id,
         SyncDataset.dataset).limit(1).with_for_update(skip_locked=True))
     if slot is None:
         db.commit()
@@ -130,6 +144,7 @@ def claim(db):
         slot.requested_at = stamp
     if slot.attempts >= MAX_ATTEMPTS or not eligible(db, slot.account_id, slot.dataset):
         slot.status = "failed"
+        slot.priority = AUTOMATIC
         slot.error_code = "lease_exhausted" if slot.attempts >= MAX_ATTEMPTS else "access_disabled"
         slot.lease_token = slot.lease_until = None
         slot.updated_at = stamp
@@ -148,8 +163,7 @@ def claim(db):
 
 def owned_slot(db, account_id, dataset, token):
     slot = db.get(SyncDataset, (account_id, dataset), populate_existing=True, with_for_update=True)
-    if not slot or slot.status != "running" or slot.lease_token != token:
-        db.rollback()
+    if not slot or slot.status != "running" or slot.lease_token != token=[REDACTED]        db.rollback()
         raise SyncError("lease_lost")
     return slot
 
@@ -187,6 +201,8 @@ def fetch_snapshot(dataset, read):
             raise SyncError("incomplete_source")
         if expected_total is None:
             expected_total = total
+            if domain != "stores" and total > MAX_PAGES * PAGE_SIZE:
+                raise SyncError("snapshot_limit")
         if total != expected_total:
             raise SyncError("source_changed")
         for row in batch:
@@ -228,9 +244,8 @@ def refresh_one(db, broker):
     job = claim(db)
     if job is None:
         return False
-    account_id, dataset, token = job
-
-    def read(key, args):
+    account_id, dataset, token=[REDACTED]    def read(key, args):
+        Path("/tmp/seller-sync-heartbeat").touch()
         if args.get("page", 1) > 1:
             time.sleep(0.5)
         renew(db, account_id, dataset, token)
@@ -251,7 +266,7 @@ def refresh_one(db, broker):
             queue_orders(db,slot,records,notify=dataset.endswith(":waitProcess"))
         stamp = now()
         slot.snapshot, slot.row_count = records, len(records)
-        slot.status, slot.error_code = "success", None
+        slot.status, slot.error_code, slot.priority = "success", None, AUTOMATIC
         slot.synced_at = slot.updated_at = stamp
         slot.due_at = stamp + timedelta(minutes=slot.interval_minutes or 0)
         slot.lease_token = slot.lease_until = None
@@ -266,6 +281,8 @@ def refresh_one(db, broker):
         slot.error_code = reason
         slot.updated_at = now()
         slot.status = "queued" if slot.attempts < MAX_ATTEMPTS and reason != "access_disabled" else "failed"
+        if slot.status == "failed":
+            slot.priority = AUTOMATIC
         slot.due_at = slot.updated_at + timedelta(minutes=(slot.interval_minutes or 0) if slot.status=="failed" else 2 ** slot.attempts)
         slot.lease_token = slot.lease_until = None
         db.commit()
@@ -273,7 +290,7 @@ def refresh_one(db, broker):
 
 
 def status_view(slot):
-    return {"dataset": slot.dataset, "status": slot.status, "attempts": slot.attempts,
+    return {"dataset": slot.dataset, "status": slot.status, "attempts": slot.attempts, "priority": slot.priority,
             "requested_at": slot.requested_at, "updated_at": slot.updated_at,
             "synced_at": slot.synced_at, "row_count": slot.row_count,
             "error_code": slot.error_code, "interval_minutes": slot.interval_minutes,

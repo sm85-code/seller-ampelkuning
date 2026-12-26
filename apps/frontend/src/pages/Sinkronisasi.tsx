@@ -5,11 +5,12 @@ import {Alert,Panel} from '../App'
 import {Skeleton} from '../ui/Records'
 import {useOnline} from '../ui/Feedback'
 
-type Slot={dataset:string;status:string;attempts:number;row_count:number|null;synced_at:string|null;error_code:string|null;interval_minutes:number|null;next_due_at:string|null}
+type Slot={dataset:string;status:string;attempts:number;priority?:number;row_count:number|null;synced_at:string|null;error_code:string|null;interval_minutes:number|null;next_due_at:string|null}
 const stateLabels:Record<string,string>={not_synced:'Belum disinkronkan',queued:'Dalam antrean',running:'Berjalan',success:'Berhasil',failed:'Gagal'}
 const domains:Record<string,string>={stores:'Toko',orders:'Pesanan',products:'Produk',tracking:'Pelacakan Logistik'}
 const platforms:Record<string,string>={shopee:'Shopee',tiktok:'TikTok Shop',lazada:'Lazada'}
-const errors:Record<string,string>={product_changed:'Produk berubah; menunggu snapshot baru',incomplete_source:'Data sumber belum lengkap',source_changed:'Data sumber berubah saat dibaca',missing_identity:'Identitas data tidak lengkap',snapshot_limit:'Batas ukuran data tercapai',upstream_unavailable:'EasyBoss tidak tersedia',access_disabled:'Hak akses atau layanan tidak aktif',lease_exhausted:'Batas percobaan tercapai'}
+const errors:Record<string,string>={product_changed:'Data produk berubah. Menunggu pembaruan berikutnya.',incomplete_source:'Data dari EasyBoss belum lengkap. Coba sinkronkan kembali.',source_changed:'Data berubah selama pengambilan. Coba sinkronkan kembali.',missing_identity:'Identitas data dari EasyBoss tidak lengkap.',product_status_mismatch:'Status produk dari EasyBoss tidak sesuai dengan dataset.',snapshot_limit:'Jumlah atau ukuran data melebihi kapasitas snapshot yang aman. Hubungi Super Admin jika masalah berulang.',upstream_unavailable:'EasyBoss tidak dapat dihubungi atau responsnya belum valid. Coba sinkronkan kembali.',access_disabled:'Hak akses atau layanan pelanggan tidak aktif.',lease_exhausted:'Batas percobaan sinkronisasi tercapai. Coba sinkronkan kembali.',lease_lost:'Sinkronisasi dialihkan ke proses lain.'}
+
 const date=(s:string|null)=>s?new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—'
 
 function DatasetRow({slot,superAdmin,online,busy,onQueue}:{slot:Slot;superAdmin:boolean;online:boolean;busy:boolean;onQueue:(dataset:string,interval?:number|null)=>Promise<void>}){
@@ -17,18 +18,22 @@ function DatasetRow({slot,superAdmin,online,busy,onQueue}:{slot:Slot;superAdmin:
  useEffect(()=>{setIntervalValue(slot.interval_minutes===null?'':String(slot.interval_minutes))},[slot.interval_minutes])
  const [domain,platform,variant]=slot.dataset.split(':')
  const sub=domain==='tracking'?(platform==='normal'?'Normal':'Terhenti'):(platforms[platform]||platform)+(variant?' · '+(variant==='onsale'?'Aktif':variant==='waitProcess'?'Perlu Diproses':variant==='submitPlatform'?'Menunggu Konfirmasi Platform':'Kelompok Offline'):'')
- const active=slot.status==='queued'||slot.status==='running'
+ const active=slot.status==='running'||(slot.status==='queued'&&slot.priority===2&&!slot.error_code)
  return <section className="panel dataset-card" aria-label={slot.dataset}>
   <h3>{domains[domain]||domain} · {sub}</h3>
-  <p><strong className={'status-badge status-'+(slot.status==='success'?'ok':slot.status==='failed'?'failed':'pending')}>{stateLabels[slot.status]||slot.status}</strong>{slot.row_count!==null?' · '+slot.row_count.toLocaleString('id-ID')+' data':''}</p>
+  <p><strong className={'status-badge status-'+(slot.status==='success'?'ok':slot.status==='failed'?'failed':'pending')}>{stateLabels[slot.status]||slot.status}</strong>{slot.status==='queued'&&!!slot.priority&&<span className="muted"> · {slot.priority===2?'Prioritas Manual':'Prioritas Awal'}</span>}{slot.row_count!==null?' · '+slot.row_count.toLocaleString('id-ID')+' data':''}</p>
   <p className="muted">Berhasil diperbarui: {date(slot.synced_at)} WIB · Jadwal berikutnya: {date(slot.next_due_at)} WIB</p>
   {slot.error_code&&<p role="status">{errors[slot.error_code]||'Sinkronisasi belum berhasil.'}{slot.synced_at?' Data sebelumnya tetap tersimpan.':''}</p>}
-  <div className="actions"><button className="primary" disabled={!online||busy||active} onClick={()=>void onQueue(slot.dataset)}>Sinkronkan data</button></div>
-  {superAdmin&&<form onSubmit={e=>{e.preventDefault();void onQueue(slot.dataset,interval===''?null:Number(interval))}}><label>Interval Otomatis (menit; Kosong = Nonaktif)<input type="number" min={5} max={1440} value={interval} onChange={e=>setIntervalValue(e.target.value)}/></label><button className="quiet" disabled={!online||busy}>Simpan jadwal</button></form>}
+  <div className="actions"><button className="primary" disabled={!online||busy||active} onClick={()=>void onQueue(slot.dataset)}>Sinkronkan Data</button></div>
+  {superAdmin&&<form onSubmit={e=>{e.preventDefault();void onQueue(slot.dataset,interval===''?null:Number(interval))}}><label>Interval Otomatis (menit; Kosong = Nonaktif)<input type="number" min={5} max={1440} value={interval} onChange={e=>setIntervalValue(e.target.value)}/></label><button className="quiet" disabled={!online||busy}>Simpan Jadwal</button></form>}
  </section>
 }
 
 export function Sinkronisasi({account,user}:{account:Account;user:User}){
+ return <AccountSync key={account.id} account={account} user={user}/>
+}
+
+function AccountSync({account,user}:{account:Account;user:User}){
  const [slots,setSlots]=useState<Slot[]>([]),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[version,setVersion]=useState(0)
  const online=useOnline()
  const [loaded,setLoaded]=useState(false),[domain,setDomain]=useState(''),[state,setState]=useState(''),[platform,setPlatform]=useState('')
@@ -48,10 +53,16 @@ export function Sinkronisasi({account,user}:{account:Account;user:User}){
  async function queue(dataset:string,interval?:number|null){
   setBusy(true);setError('');setNotice('')
   try{const slot=await api<Slot>('/sync/datasets','POST',{account_id:account.id,dataset,...(interval!==undefined?{interval_minutes:interval}:{})})
-   setSlots(old=>old.map(x=>x.dataset===slot.dataset?slot:x));setNotice('Permintaan sinkronisasi tersimpan.');setVersion(v=>v+1)
+   setSlots(old=>old.map(x=>x.dataset===slot.dataset?slot:x));setNotice('Permintaan sinkronisasi diprioritaskan.');setVersion(v=>v+1)
+  }catch(e){setError(err(e))}finally{setBusy(false)}
+ }
+ async function queueAll(){
+  setBusy(true);setError('');setNotice('')
+  try{const data=await api<{datasets:Slot[]}>('/sync/datasets/all','POST',{account_id:account.id})
+   setSlots(data.datasets);setNotice('Semua dataset akun aktif diprioritaskan. Dataset yang sedang berjalan dilanjutkan.');setVersion(v=>v+1)
   }catch(e){setError(err(e))}finally{setBusy(false)}
  }
  const platformSlots=slots.filter(s=>!platform||s.dataset.split(':')[1]===platform)
  const visible=platformSlots.filter(s=>(!domain||s.dataset.startsWith(domain+':'))&&(!state||s.status===state))
- return <><Alert message={error}/>{notice&&<p role="status">{notice}</p>}<Panel title="Status Sinkronisasi"><p>Perbarui data EasyBoss pada penyimpanan Seller. Tidak mengubah pesanan, harga, stok, atau status pada marketplace.</p><p className="muted">Daftar pesanan dan ringkasan beranda memakai snapshot lengkap terakhir, dengan waktu pembaruan dan penyegaran di latar belakang; katalog produk menampilkan sumber dan kesegaran data. Pelacakan mencakup normal dan terhenti. Pembaruan ini tidak memicu aksi sinkronisasi marketplace.</p></Panel>{!loaded&&online&&<Skeleton/>}{loaded&&<><MarketplaceTabs value={platform} onChange={setPlatform}/>{platform&&<p className="muted">Dataset pelacakan lintas marketplace tersedia pada tab Semua.</p>}<div className="metrics sync-overview">{[['success','Berhasil'],['queued','Dalam antrean'],['running','Berjalan'],['failed','Gagal']].map(([k,label])=><div className="metric" key={k}><small>{label} · dataset</small><strong>{platformSlots.filter(s=>s.status===k).length}</strong></div>)}</div><ResponsiveFilters activeCount={Number(!!domain)+Number(!!state)} summary={[domains[domain]||"",stateLabels[state]||""].filter(Boolean)} actions={<button className="quiet" disabled={!online} onClick={()=>setVersion(v=>v+1)}>Muat ulang</button>}><label>Jenis Dataset<select value={domain} onChange={e=>setDomain(e.target.value)}><option value="">Semua</option>{Object.entries(domains).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label>Status Dataset<select value={state} onChange={e=>setState(e.target.value)}><option value="">Semua</option>{Object.entries(stateLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></ResponsiveFilters>{visible.length===0&&<p className="empty">Tidak ada dataset pada filter ini.</p>}</>}<div className="dataset-grid">{visible.map(slot=><DatasetRow key={account.id+slot.dataset} slot={slot} superAdmin={user.role==='super_admin'} online={online} busy={busy} onQueue={queue}/>)}</div></>
+ return <><Alert message={error}/>{notice&&<p role="status">{notice}</p>}<Panel title="Status Sinkronisasi" action={<button className="primary" disabled={!online||busy||!loaded||!slots.length} onClick={()=>void queueAll()}>Sinkronkan Semua</button>}><p>Perbarui data EasyBoss pada penyimpanan Seller. Tidak mengubah pesanan, harga, stok, atau status pada marketplace.</p><p className="muted">Daftar pesanan dan ringkasan beranda memakai snapshot lengkap terakhir, dengan waktu pembaruan dan penyegaran di latar belakang; katalog produk menampilkan sumber dan kesegaran data. Pelacakan mencakup normal dan terhenti. Pembaruan ini tidak memicu aksi sinkronisasi marketplace. Permintaan manual didahulukan sebelum jadwal otomatis; proses yang sedang berjalan diselesaikan terlebih dahulu.</p></Panel>{!loaded&&online&&<Skeleton/>}{loaded&&<><MarketplaceTabs value={platform} onChange={setPlatform}/>{platform&&<p className="muted">Dataset pelacakan lintas marketplace tersedia pada tab Semua.</p>}<div className="metrics sync-overview">{[['success','Berhasil'],['queued','Dalam antrean'],['running','Berjalan'],['failed','Gagal']].map(([k,label])=><div className="metric" key={k}><small>{label} · dataset</small><strong>{platformSlots.filter(s=>s.status===k).length}</strong></div>)}</div><ResponsiveFilters activeCount={Number(!!domain)+Number(!!state)} summary={[domains[domain]||"",stateLabels[state]||""].filter(Boolean)} actions={<button className="quiet" disabled={!online} onClick={()=>setVersion(v=>v+1)}>Muat Ulang</button>}><label>Jenis Dataset<select value={domain} onChange={e=>setDomain(e.target.value)}><option value="">Semua</option>{Object.entries(domains).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label>Status Dataset<select value={state} onChange={e=>setState(e.target.value)}><option value="">Semua</option>{Object.entries(stateLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></ResponsiveFilters>{visible.length===0&&<p className="empty">Tidak ada dataset pada filter ini.</p>}</>}<div className="dataset-grid">{visible.map(slot=><DatasetRow key={account.id+slot.dataset} slot={slot} superAdmin={user.role==='super_admin'} online={online} busy={busy} onQueue={queue}/>)}</div></>
 }
