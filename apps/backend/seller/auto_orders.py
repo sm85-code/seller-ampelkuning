@@ -12,6 +12,16 @@ MAX_PAGES=3
 MAX_PER_SCAN=5
 INTERVAL=timedelta(minutes=5)
 READY={"shopee":"READY_TO_SHIP","tiktok":"AWAITING_SHIPMENT","lazada":"pending"}
+# Package lifecycle is not the order lifecycle. The first two values below
+# are observed in complete EasyBoss waitProcess payloads. Keep the existing
+# empty/legacy package representations, but never accept an unknown state.
+READY_PACKAGE={"shopee":(None,"","READY_TO_SHIP","LOGISTICS_READY"),
+               "tiktok":(None,"","AWAITING_SHIPMENT","TO_FULFILL"),
+               "lazada":(None,"","pending")}
+# Lazada's native order state "pending" is distinct from isPendingStatus:
+# the latter is a workflow block on any platform.
+BLOCK_FLAGS=("logisticsNo","trackingNo","labelAvailable","isOnHoldOrder",
+             "isPendingStatus","cancelOrder","returnOrder","gmtRefund")
 
 def within_hours(rule):
     return rule.start_hour<=now().astimezone(ZoneInfo("Asia/Jakarta")).hour<rule.end_hour
@@ -27,13 +37,23 @@ def managing_actor(db,rule):
         raise Denied("Izin otomasi tidak aktif")
     return actor
 
+def has_blocking_evidence(row):
+    # EasyBoss sends isShipped as the string "0" for unshipped packages.
+    # Do not use bool("0"); still reject unknown or affirmative values.
+    return any(row.get(k) for k in BLOCK_FLAGS) or row.get("isShipped") not in (None,False,0,"0","")
+
+
 def candidate(row,rule):
     return (row.get("platform")==rule.platform and str(row.get("shopId"))==rule.store_id
             and row.get("platformOrderStatus")==READY[rule.platform]
             and row.get("appPackageOperateStatus")=="wait_audit"
             and normalized_status(row,"waitProcess")=="to_process"
-            and not any(row.get(k) for k in ("logisticsNo","trackingNo","labelAvailable","isOnHoldOrder","isPendingStatus"))
-            and row.get("platformPackageStatus") in (None,"",READY[rule.platform])
+            and not has_blocking_evidence(row)
+            and row.get("isSplit") in (None,0)
+            and str(row.get("isIsolation") or "0")=="0"
+            and str(row.get("appRefundStatus") or "0")=="0"
+            and not row.get("opOrderReturns")
+            and row.get("platformPackageStatus") in READY_PACKAGE[rule.platform]
             and (not rule.courier or (row.get("logisticsCompany") or row.get("logisticsName"))==rule.courier))
 
 def verify_store(db,broker,rule):
@@ -82,7 +102,9 @@ def guard(db,target,actor_id,generation,row,info):
     if not rule or not rule.enabled or rule.generation!=generation or rule.actor_id!=actor_id or not within_hours(rule):
         raise Denied("Aturan otomasi berubah atau di luar jam operasi")
     managing_actor(db,rule)
-    if blocked(row,info) or not candidate({**info,**row},rule):
+    # A blank package field must not overwrite tracking/hold evidence in
+    # orderInfo (or vice versa). Recheck the raw package at both write gates.
+    if blocked(row,info) or any(has_blocking_evidence(source) for source in (row,info)) or not candidate({**info,**row},rule):
         raise Denied("Pesanan tidak memenuhi syarat otomasi")
     db.rollback()
 
@@ -102,15 +124,19 @@ def run_one(db,broker):
     rule.next_due_at=now()+INTERVAL
     db.commit()
     result={"processed":0,"skipped":0,"uncertain":0,"state":"ok"}
+    stage="account_access"
     try:
         actor=managing_actor(db,rule)
         if not within_hours(rule):
             result["state"]="outside_hours"
         else:
+            stage="store_verification"
             verify_store(db,broker,rule)
+            stage="native_rule_check"
             if native_conflict(db,broker,rule):
                 result["state"]="native_rule_conflict"
             else:
+                stage="order_scan"
                 orders,complete=scan(db,broker,rule)
                 result.update(eligible=len(orders),scan_complete=complete)
                 for order in orders[:MAX_PER_SCAN]:
@@ -125,8 +151,9 @@ def run_one(db,broker):
                             result["uncertain"]+=1
                             break
                         result["skipped"]+=1
-    except (Denied,BrokerError):
+    except (Denied,BrokerError) as exc:
         result["state"]="blocked"
+        result["blocked_reason"]=stage if isinstance(exc,Denied) else "upstream_unavailable"
     current=db.get(AutoOrderRule,key,populate_existing=True)
     if current and current.generation==generation:
         current.last_result=result

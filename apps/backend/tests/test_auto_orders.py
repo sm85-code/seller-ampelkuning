@@ -12,7 +12,7 @@ from test_foundation import db
 PATH="/api/dashboard/order-automation"
 BASE=dict(account_id="A",store_id="A",platform="tiktok")
 def candidate(**kw):
-    return dict(dict(platform="tiktok",shopId="A",platformOrderStatus="AWAITING_SHIPMENT",appPackageOperateStatus="wait_audit",platformOrderSn="ORDER-A",isSplit=0),**kw)
+    return dict(dict(platform="tiktok",shopId="A",platformOrderStatus="AWAITING_SHIPMENT",platformPackageStatus="TO_FULFILL",appPackageOperateStatus="wait_audit",platformOrderSn="ORDER-A",isSplit=0),**kw)
 
 @pytest.fixture
 def rules(dashboard,monkeypatch):
@@ -103,6 +103,17 @@ def test_guard_and_worker(rules,monkeypatch):
         d.get(EasyBossAccount,"A").write_enabled=False;d.commit();due()
         assert ao.run_one(d,env.broker)
         assert d.get(AutoOrderRule,("A","A")).last_result["state"]=="blocked"
+        assert d.get(AutoOrderRule,("A","A")).last_result["blocked_reason"]=="account_access"
+        d.get(EasyBossAccount,"A").write_enabled=True;d.commit();due()
+        state["stores"]["stores"]=[]
+        assert ao.run_one(d,env.broker)
+        assert d.get(AutoOrderRule,("A","A")).last_result["blocked_reason"]=="store_verification"
+        state["stores"]["stores"]=[{"shopId":"A","status":"normal","operational_status":"active"}]
+        def unreachable(args):raise BrokerError("synthetic upstream failure")
+        state["orders"]=unreachable;due()
+        assert ao.run_one(d,env.broker)
+        assert d.get(AutoOrderRule,("A","A")).last_result["blocked_reason"]=="upstream_unavailable"
+        state["orders"]={"total":1,"complete":True,"orders":[candidate()]}
         d.get(EasyBossAccount,"A").write_enabled=True;d.commit()
         env.mode["auto_ready"]=True;due()
         assert ao.run_one(d,env.broker)
@@ -140,3 +151,50 @@ def test_worker_entrypoint(rules,monkeypatch,tmp_path):
             raise RuntimeError("stop")
         monkeypatch.setattr(worker.time,"sleep",stop)
         with pytest.raises(RuntimeError,match="stop"):worker.worker()
+
+
+@pytest.mark.parametrize("platform,order_status,package_status",[
+    ("shopee","READY_TO_SHIP","LOGISTICS_READY"),
+    ("tiktok","AWAITING_SHIPMENT","TO_FULFILL"),
+    ("lazada","pending","pending"),  # Existing Lazada contract; no live pending sample.
+])
+def test_native_ready_package_and_write_guard(rules,platform,order_status,package_status):
+    from seller.mcp_read import output
+    from seller.mcp_catalog import resolve
+    env,_,_=rules
+    rule=SimpleNamespace(account_id="A",store_id="A",platform=platform,courier="")
+    raw={"shopId":"A","opOrderPackageId":"PKG","isSplit":0,
+         "platformPackageStatus":package_status,"appPackageOperateStatus":"wait_audit",
+         "logisticsNo":"","isShipped":"0","isPendingStatus":False,"isOnHoldOrder":False,
+         "orderInfo":{"shopId":"A","platform":platform,"platformOrderSn":"ORDER-A",
+                      "platformOrderStatus":order_status,"trackingNo":""}}
+    _,args=resolve("orders",{"platform":platform,"tab":"waitProcess","page":1,"page_size":50})
+    projected=output("orders",{"packageList":[raw],"total":1},args,[])["orders"][0]
+    assert ao.candidate(projected,rule)
+    assert ao.candidate({**raw["orderInfo"],**raw},rule)
+    for field,value in (
+        ("platformOrderStatus","PROCESSED"),("platformOrderStatus","ON_HOLD"),
+        ("platformPackageStatus","LOGISTICS_REQUEST_CREATED"),("platformPackageStatus","PROCESSING"),
+        ("platformPackageStatus","ready_to_ship"),("platformPackageStatus","unknown"),
+        ("appPackageOperateStatus","wait_ship"),("trackingNo","TRACK"),("logisticsNo","TRACK"),
+        ("isOnHoldOrder",True),("isPendingStatus",True),("isShipped",True),("isShipped","1"),("isShipped","unknown"),("labelAvailable",True),
+        ("cancelOrder",True),("returnOrder",True),("gmtRefund","2026-12-26"),
+        ("isSplit",1),("isIsolation",1),("appRefundStatus",1),("opOrderReturns",[{}]),
+        ("shopId","B"),
+    ):
+        assert not ao.candidate({**projected,field:value},rule),(platform,field,value)
+    with Session(env.db) as d:
+        d.add(AutoOrderRule(account_id="A",store_id="A",platform=platform,enabled=True,
+            actor_id="admin",generation="GEN",start_hour=0,end_hour=24,courier=""))
+        d.get(EasyBossAccount,"A").write_enabled=True
+        d.commit()
+        target=actions.ArrangeOrder(account_id="A",store_id="A",order_id="ORDER-A")
+        ao.guard(d,target,"admin","GEN",raw,raw["orderInfo"])
+        # No blank value may hide evidence in the other object.
+        with pytest.raises(Denied):
+            ao.guard(d,target,"admin","GEN",{**raw,"trackingNo":""},{**raw["orderInfo"],"trackingNo":"TRACK"})
+        with pytest.raises(Denied):
+            ao.guard(d,target,"admin","GEN",{**raw,"platformPackageStatus":"LOGISTICS_REQUEST_CREATED"},raw["orderInfo"])
+        with pytest.raises(Denied):
+            ao.guard(d,target,"admin","GEN",{**raw,"isPendingStatus":True},raw["orderInfo"])
+        assert not d.get(OrderWriteIntent,("A","A","ORDER-A"))
