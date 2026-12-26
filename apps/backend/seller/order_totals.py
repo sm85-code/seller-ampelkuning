@@ -149,6 +149,7 @@ def merged_rows(db,aid,baseline,stamp,active,print_status):
 
 
 def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False,print_status: PrintStatus="all",badge_all_time=False):
+    from seller.store_visibility import filter_records
     validate(query,number)
     platforms=(query["platform"],) if query["platform"] else PLATFORMS
     tab=query["tab"]
@@ -161,11 +162,11 @@ def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False,print_stat
         stale|=old;pending|=queued
         # Read and validate each snapshot once. Both badge and list scopes
         # share the same account/store/number validation and snapshot generation.
-        baseline=filter_rows(source,platform,allowed,number,None) if source is not None else None
+        baseline=filter_rows(filter_records(db,aid,platform,source),platform,allowed,number,None) if source is not None else None
         active={}
         for stage in ("waitProcess","submitPlatform"):
             queue,qstamp,qold,qqueued=snapshot_data(db,aid,"orders:"+platform+":"+stage,force)
-            part=filter_rows(queue,platform,allowed,number,None) if queue is not None else None
+            part=filter_rows(filter_records(db,aid,platform,queue),platform,allowed,number,None) if queue is not None else None
             active[stage]=(part,qstamp,qold,qqueued)
             if tab=="all":
                 stale|=qold;pending|=qqueued
@@ -224,9 +225,12 @@ def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False,print_stat
 
 def live_number_result(db,aid,query,allowed,number,live,print_status):
     """Compute only authorized exact-match totals and lifecycle counts before paging."""
+    from seller.store_visibility import hidden_ids
+    hidden={p:hidden_ids(db,aid,p) for p in PLATFORMS}
     def permitted(rows):
         return filter_prints(db,aid,[normalized_row(row) for row in rows
             if row["platformOrderSn"]==number and (not query["platform"] or row["platform"]==query["platform"])
+            and str(row["shopId"]) not in hidden.get(row["platform"],())
             and (allowed is None or str(row["shopId"]) in allowed)],print_status)
     rows=permitted(live["all"])
     counts={key:sum(lifecycle_tab(row)==stage for row in rows) for key,stage in

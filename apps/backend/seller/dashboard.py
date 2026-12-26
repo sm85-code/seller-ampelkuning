@@ -8,7 +8,8 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session as DB
 from seller.auth import (current, db_dep, me, authorize, fail, audit, super_admin,
                          Input, user_view, revoke)
-from seller.models import User, EasyBossAccount, StaffScope, MCPOAuthClient, MCPOAuthToken, AccountRequest, now
+from seller.store_visibility import decorate, overrides, visible_rows, hidden_ids, PLATFORMS
+from seller.models import StoreVisibility, User, EasyBossAccount, StaffScope, MCPOAuthClient, MCPOAuthToken, AccountRequest, now
 from seller.easyboss import Denied, BrokerError, SessionExpired
 from seller.service import allowed as service_allowed
 from seller.mcp_read import run_account
@@ -67,6 +68,15 @@ def read(db, request, user, aid, menu, key, args, store_id=None, *, record_audit
             # Never return counts, completeness or next-page hints derived from other stores.
             result = {field: result[field], "total": None, "complete": False,
                       "page": args.get("page", 1), "scope_filtered": True}
+        if key in ("orders","order_detail","order_counts") or key.startswith("products_"):
+            field = "stores" if key == "order_counts" else "products" if key.startswith("products_") else "orders"
+            hidden = {p:hidden_ids(db,aid,p) for p in PLATFORMS}
+            def visible(r):
+                excluded=hidden.get(r.get("platform") or args.get("platform"),())
+                return not excluded or (r.get("shopId") is not None and str(r["shopId"]) not in excluded)
+            retained=[r for r in result[field] if visible(r)]
+            if len(retained)!=len(result[field]):
+                result={**result,field:retained,"total":len(retained) if result.get("complete") else None}
         if key in ("orders","order_detail"):
             result=attach_prints(db,aid,result)
         outcome = "ok"
@@ -88,7 +98,9 @@ def summary(request: Request, account_id: str, platform: Platform = "shopee",
     allowed = scope_for(db, user, account_id, "home")
     account = read(db, request, user, account_id, "home", "status", {})
     owner_id = db.get(EasyBossAccount,account_id).owner_id
-    stores = read(db, request, user, account_id, "home", "stores", {"platform": platform}) if service_allowed(db,user,owner_id,"stores") else {"total":None}
+    stores = read(db, request, user, account_id, "home", "stores", {"platform": platform}) if service_allowed(db,user,owner_id,"stores") else {"total":None,"stores":[]}
+    if stores["total"] is not None:
+        stores["total"]=len(visible_rows(db,account_id,platform,stores["stores"]))
     orders = read(db, request, user, account_id, "home", "orders",
                   {"platform": platform, "page": 1, "page_size": 5}) if service_allowed(db,user,owner_id,"orders") else {"total":None,"orders":[]}
     return {"account": account, "store_count": stores["total"], "order_count": orders["total"],
@@ -159,7 +171,8 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
             # Restricted staff must never receive account-wide counts or hints.
             if allowed is None:
                 if stores is not None:
-                    item["store_count"] = stores["total"]
+                    stores={**stores,"stores":visible_rows(db,account_id,platform,stores["stores"])}
+                    item["store_count"] = len(stores["stores"]) if stores.get("complete") else stores["total"]
                     if stores.get("complete"):
                         if platform == "tiktok":
                             if all(r.get("operational_status") in ("active", "inactive") for r in stores["stores"]):
@@ -181,7 +194,7 @@ def overview(request: Request, account_id: str, user: User = Depends(current), d
 @router.get("/dashboard/stores")
 def stores(request: Request, account_id: str, platform: Platform = "shopee",
            for_menu: Literal["stores","orders","products"] = "stores",
-           user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False, snapshot_only: bool = False):
+           user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False, snapshot_only: bool = False, include_hidden: bool = False):
     if snapshot_only and for_menu=="orders":
         allowed=scope_for(db,user,account_id,for_menu)
         rows,stamp,stale,pending=snapshot_data(db,account_id,"stores:"+platform)
@@ -196,7 +209,41 @@ def stores(request: Request, account_id: str, platform: Platform = "shopee",
     else:
         result=read(db, request, user, account_id, for_menu, "stores", {"platform": platform}, prefer_snapshot=prefer_snapshot)
     names=display_names(db,account_id,scope_for(db,user,account_id,for_menu),result["stores"])
-    return {**result,"stores":[{**r,"shopDisplay":names.get(store_key(r))} for r in result["stores"]]}
+    rows=decorate(result["stores"],overrides(db,account_id,platform))
+    if not include_hidden:
+        rows=[r for r in rows if not r["hidden"]]
+    return {**result,"total":len(rows) if result.get("total") is not None else None,
+            "stores":[{**r,"shopDisplay":names.get(store_key(r))} for r in rows],
+            "can_manage_visibility":user.role in ("super_admin","account_admin") and for_menu=="stores"}
+
+
+class StoreVisibilityInput(Input):
+    account_id: str
+    platform: Platform
+    store_id: str
+    hidden: bool
+
+
+@router.post("/dashboard/stores/visibility")
+def change_store_visibility(payload: StoreVisibilityInput, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
+    if user.role not in ("super_admin", "account_admin"):
+        fail(403,"Hanya Admin dapat mengatur tampilan toko.")
+    authorize(db,user,payload.account_id,"stores")
+    result=read(db,request,user,payload.account_id,"stores","stores",{"platform":payload.platform},prefer_snapshot=True)
+    if not result.get("complete") or not any(str(r.get("shopId"))==payload.store_id for r in result["stores"]):
+        fail(404,"Toko tidak ditemukan atau belum terverifikasi.")
+    db.get(EasyBossAccount,payload.account_id,with_for_update=True)
+    authorize(db,user,payload.account_id,"stores")
+    key=(payload.account_id,payload.platform,payload.store_id)
+    row=db.get(StoreVisibility,key)
+    if row is None:
+        row=StoreVisibility(account_id=key[0],platform=key[1],store_id=key[2],hidden=payload.hidden)
+        db.add(row)
+    else:
+        row.hidden=payload.hidden
+    audit(db,user.id,"store_visibility",account=key[0],store_id=key[2],detail={"platform":key[1],"hidden":payload.hidden})
+    db.commit()
+    return {"hidden":payload.hidden}
 
 def shopee_active(request,db,user,aid,store_id):
     """Scope the complete reconciled set before computing any count or page."""
@@ -209,7 +256,8 @@ def shopee_active(request,db,user,aid,store_id):
         db.expire_all()
         allowed=scope_for(db,user,aid,"orders",store_id)
         outcome="ok"
-        return scoped_rows(rows,allowed)
+        hidden=hidden_ids(db,aid,"shopee")
+        return scoped_rows([r for r in rows if str(r.get("shopId")) not in hidden],allowed)
     except Denied:
         fail(403,"Akun atau parameter tidak diizinkan.")
     except BrokerError:

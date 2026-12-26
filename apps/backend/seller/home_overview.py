@@ -1,5 +1,6 @@
 """Fast dashboard summary of the same complete, scoped order snapshots."""
 from decimal import Decimal
+from seller.store_visibility import visible_rows, filter_records
 from seller.models import EasyBossAccount, StaffScope, now
 from seller.mcp_read import account_status
 from seller.order_period import period_range
@@ -38,7 +39,7 @@ def read_home(db,user,aid,scope,permitted,force=False):
             rows,stamp,old,queued=snapshot_data(db,aid,"stores:"+platform,force)
             stale|=old;pending|=queued
             if rows is not None and all(isinstance(r,dict) and r.get("shopId") and r.get("platform")==platform for r in rows):
-                scoped=[r for r in rows if scope is None or str(r["shopId"]) in scope]
+                scoped=[r for r in visible_rows(db,aid,platform,rows) if scope is None or str(r["shopId"]) in scope]
                 item["store_count"]=len(scoped)
                 item["active_store_count"]=active_store_count(scoped,platform)
                 stamps.append(stamp)
@@ -47,7 +48,7 @@ def read_home(db,user,aid,scope,permitted,force=False):
         if orders_allowed:
             rows,stamp,old,queued=snapshot_data(db,aid,"orders:"+platform,force)
             stale|=old;pending|=queued
-            all_rows=filter_rows(rows,platform,scope,"",None) if rows is not None else None
+            all_rows=filter_rows(filter_records(db,aid,platform,rows),platform,scope,"",None) if rows is not None else None
             today=filter_rows(all_rows,platform,scope,"",bounds) if all_rows is not None else None
             if all_rows is not None:
                 stamps.append(stamp)

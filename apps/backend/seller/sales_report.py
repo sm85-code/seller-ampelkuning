@@ -6,6 +6,7 @@ from seller.mcp_catalog import resolve
 from seller.order_period import native_bounds
 from seller.order_totals import snapshot_data, filter_rows, amount
 from seller.sync_engine import PLATFORMS
+from seller.store_visibility import filter_records
 
 FINANCE_FIELDS=("exchangedEscrowAmount","exchangedOrderAlreadySettledAmountTotal",
                 "exchangedOrderUnSettledAmountTotal","exchangedCostAmount","exchangedRefundAmount")
@@ -103,7 +104,7 @@ def report_summary(db,aid,native,bounds,basis):
         rows,stamp,old,queued=snapshot_data(db,aid,"orders:"+platform)
         stale|=old
         pending|=queued
-        sales=sales_values(period_rows(rows,platform,bounds,basis) if rows is not None else None)
+        sales=sales_values(period_rows(filter_records(db,aid,platform,rows),platform,bounds,basis) if rows is not None else None)
         if stamp is not None:
             stamps.append(stamp)
         if sales["orderCount"] is None:

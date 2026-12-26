@@ -237,6 +237,14 @@ class SyncDataset(Base):
     )
 
 
+class StoreVisibility(Base):
+    __tablename__ = "store_visibility"
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id", ondelete="CASCADE"), primary_key=True)
+    platform: Mapped[str] = mapped_column(String(20), primary_key=True)
+    store_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    hidden: Mapped[bool] = mapped_column(Boolean)
+
+
 class MarketplacePull(Base):
     """Shared native pull state per account and marketplace (orders account-wide)."""
     __tablename__ = "marketplace_pulls"

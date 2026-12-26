@@ -7,6 +7,7 @@ from sqlalchemy import select
 from seller.easyboss import BrokerError,Denied,RateLimited
 from seller.models import AutoOrderRule,EasyBossAccount,User,OrderWriteIntent,now
 from seller.service import allowed
+from seller.store_visibility import is_hidden, inactive
 from seller.mcp_read import run_account,normalized_status
 from seller.order_recovery import may_preview
 
@@ -74,10 +75,12 @@ class CycleReads:
         self.entries.clear()
 
 def verify_store(db,broker,rule,cache=None):
+    if is_hidden(db,rule.account_id,rule.platform,rule.store_id):
+        raise Denied("Toko disembunyikan")
     load=lambda:run_account(db,broker,rule.account_id,"stores",{"platform":rule.platform})
     data=load() if cache is None else cache.read(("stores",rule.account_id,rule.platform),STORE_TTL,load)
     matches=[r for r in data["stores"] if str(r.get("shopId"))==rule.store_id]
-    if not data["complete"] or len(matches)!=1 or matches[0].get("status")!="normal" or (
+    if not data["complete"] or len(matches)!=1 or matches[0].get("status")!="normal" or inactive(matches[0]) or (
             rule.platform=="tiktok" and matches[0].get("operational_status")!="active"):
         raise Denied("Toko belum terverifikasi aktif")
     return matches[0]
@@ -135,6 +138,8 @@ def guard(db,target,actor_id,generation,row,info):
     if not rule or not rule.enabled or rule.generation!=generation or rule.actor_id!=actor_id or not within_hours(rule):
         raise Denied("Aturan otomasi berubah atau di luar jam operasi")
     managing_actor(db,rule)
+    if is_hidden(db,rule.account_id,rule.platform,rule.store_id):
+        raise Denied("Toko disembunyikan")
     # A blank package field must not overwrite tracking/hold evidence in
     # orderInfo (or vice versa). Recheck the raw package at both write gates.
     if blocked(row,info) or any(has_blocking_evidence(source) for source in (row,info)) or not candidate({**info,**row},rule):

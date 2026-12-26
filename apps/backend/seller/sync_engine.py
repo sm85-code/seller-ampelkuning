@@ -202,8 +202,7 @@ def claim(db):
 
 def owned_slot(db, account_id, dataset, token):
     slot = db.get(SyncDataset, (account_id, dataset), populate_existing=True, with_for_update=True)
-    if not slot or slot.status != "running" or slot.lease_token != token:
-        db.rollback()
+    if not slot or slot.status != "running" or slot.lease_token != token=[REDACTED]        db.rollback()
         raise SyncError("lease_lost")
     return slot
 
@@ -284,9 +283,7 @@ def refresh_one(db, broker, marketplace=False):
     job = claim(db)
     if job is None:
         return False
-    account_id, dataset, token = job
-
-    def read(key, args):
+    account_id, dataset, token=[REDACTED]    def read(key, args):
         Path("/tmp/seller-sync-heartbeat").touch()
         if args.get("query", args).get("page", 1) > 1:
             time.sleep(0.5)
@@ -331,7 +328,8 @@ def refresh_one(db, broker, marketplace=False):
             if not shops.get('complete') or shops.get('total')!=len(shops.get('stores',[])):
                 raise SyncError('incomplete_source')
             records=[]
-            for shop in shops['stores']:
+            from seller.store_visibility import visible_rows
+            for shop in visible_rows(db,account_id,platform,shops['stores']):
                 sid=str(shop['shopId'])
                 def shop_read(key,args):
                     result=read('_dashboard_product_catalog',{'query':args,'shop_ids':[sid],
@@ -358,7 +356,8 @@ def refresh_one(db, broker, marketplace=False):
             db.rollback()
             raise SyncError("access_disabled")
         if push_enabled:
-            queue_orders(db,slot,records,notify=dataset.endswith(":waitProcess"))
+            from seller.store_visibility import filter_records
+            queue_orders(db,slot,filter_records(db,account_id,platform,records),notify=dataset.endswith(":waitProcess"))
         stamp = now()
         slot.snapshot, slot.row_count = records, len(records)
         slot.status, slot.error_code, slot.priority = "success", None, AUTOMATIC

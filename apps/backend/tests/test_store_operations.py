@@ -35,7 +35,8 @@ def test_inactive_store_blocks_detail_preview_and_preserves_history(product_mock
     env,session,state=product_mock
     c=session("admin")
     env.mode["inactive_store"]=True
-    assert get(c,"stores",platform="tiktok").json()["stores"][0]["operational_status"]=="inactive"
+    assert get(c,"stores",platform="tiktok").json()["stores"]==[]
+    assert get(c,"stores",platform="tiktok",include_hidden=True).json()["stores"][0]["operational_status"]=="inactive"
     assert next(x for x in get(c,"overview").json()["platforms"] if x["platform"]=="tiktok")["active_store_count"]==0
     for action,params in (("detail",{}),("price-stock",{"price":110}),("attribute",{"attribute":"brand","brand_id":"0"})):
         r=post(c,action,platform="tiktok",**params)
