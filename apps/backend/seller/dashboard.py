@@ -8,7 +8,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session as DB
 from seller.auth import (current, db_dep, me, authorize, fail, audit, super_admin,
                          Input, user_view, revoke)
-from seller.store_visibility import decorate, overrides, visible_rows, hidden_ids, PLATFORMS
+from seller.store_visibility import decorate, overrides, visible_rows, hidden_ids
 from seller.models import StoreVisibility, User, EasyBossAccount, StaffScope, MCPOAuthClient, MCPOAuthToken, AccountRequest, now
 from seller.easyboss import Denied, BrokerError, SessionExpired
 from seller.service import allowed as service_allowed
@@ -72,7 +72,7 @@ def read(db, request, user, aid, menu, key, args, store_id=None, *, record_audit
             field = "stores" if key == "order_counts" else "products" if key.startswith("products_") else "orders"
             hidden = {p:hidden_ids(db,aid,p) for p in PLATFORMS}
             def visible(r):
-                excluded=hidden.get(r.get("platform") or args.get("platform"),())
+                excluded=hidden.get(r.get("platform") or args.get("platform"),set().union(*hidden.values()))
                 return not excluded or (r.get("shopId") is not None and str(r["shopId"]) not in excluded)
             retained=[r for r in result[field] if visible(r)]
             if len(retained)!=len(result[field]):
