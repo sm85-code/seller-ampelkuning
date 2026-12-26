@@ -19,7 +19,7 @@ def test_service_trial_and_access(env):
     uid = c.get('/api/auth/me').json()['id']
     assert c.patch('/api/admin/customers/'+uid,json={'overrides':{'warehouse':True}}).status_code == 403
     assert s.patch('/api/admin/customers/'+uid,json={'overrides':{'warehouse':True,'orders':False}}).status_code == 200
-    assert 'warehouse' in c.get('/api/service/me').json()['modules']
+    assert 'warehouse' not in c.get('/api/service/me').json()['modules']
     assert c.get('/api/dashboard/orders',params={'account_id':aid}).status_code == 403
     assert c.get('/api/dashboard/orders',params={'account_id':oid}).status_code == 403
     assert c.post('/api/dashboard/order-actions/options',json={'account_id':aid,'store_id':'S','order_id':'O'}).status_code == 403
@@ -56,7 +56,7 @@ def test_plans_config_and_legacy(env):
     assert s.put('/api/admin/service-plans/standard',json={'name':'Bad','modules':['home']}).status_code==409
     assert s.patch('/api/admin/customers/'+uid,json={'plan_id':'missing'}).status_code==422
     assert s.patch('/api/admin/customers/'+uid,json={'plan_id':'pro'}).status_code==200
-    assert c.get('/api/service/me').json()['modules']==['erp','home','orders']
+    assert c.get('/api/service/me').json()['modules']==['home','orders']
     assert s.get('/api/admin/service-plans').status_code==200
     assert s.get('/api/admin/customers').status_code==200
     assert s.get('/api/service/me').status_code==403
@@ -93,3 +93,47 @@ def test_service_validation(env):
     assert s.put('/api/admin/service-plans/custom',json=plan).status_code == 200
     assert s.put('/api/admin/service-plans/custom',json={**plan,'name':'Updated','active':False}).json()['active'] is False
     assert s.patch(url,json={'plan_id':'custom'}).status_code == 422
+
+
+def test_active_module_catalog_preserves_legacy_data(env):
+    from seller.models import ServicePlan
+    from seller.service import ACTIVE_MODULES, LEGACY_MODULES
+    s,c=admin(),client()
+    approved(c,s)
+    uid=c.get('/api/auth/me').json()['id']
+    legacy=list(LEGACY_MODULES)
+    visible=['home','orders','products','automation']
+    with DB(env.db) as d:
+        for id in ('starter','bisnis','pro','vip'):
+            d.get(ServicePlan,id).modules=visible+legacy
+        u=d.get(User,uid)
+        u.module_overrides={'warehouse':True,'inventory':False,'orders':True}
+        d.commit()
+    config=s.get('/api/admin/service-config').json()
+    assert config['core_modules']+config['optional_modules']==list(ACTIVE_MODULES)
+    plans=s.get('/api/admin/service-plans').json()
+    for plan in plans:
+        assert plan['modules']==visible
+        if plan['id']=='vip':
+            assert s.put('/api/admin/service-plans/vip',json={'name':plan['name'],'modules':plan['modules']}).status_code==409
+            continue
+        body={k:plan[k] for k in ('name','modules','active','staff_limit')}
+        result=s.put('/api/admin/service-plans/'+plan['id'],json=body)
+        assert result.status_code==200 and result.json()==plan
+    for plan in c.get('/api/billing/catalog').json()['plans']:
+        assert plan['modules']==visible
+    own=c.get('/api/service/me').json()
+    assert set(own['modules'])==set(visible) and own['overrides']=={'orders':True}
+    assert c.get('/api/auth/me').json()['service']==own
+    assert c.get('/api/billing/me').json()['service']==own
+    assert next(x['service'] for x in s.get('/api/admin/customers').json() if x['id']==uid)==own
+    result=s.patch('/api/admin/customers/'+uid,json={'overrides':{'products':False}})
+    assert result.status_code==200 and result.json()['service']['overrides']=={'products':False}
+    with DB(env.db) as d:
+        for id in ('starter','bisnis','pro','vip'):
+            assert d.get(ServicePlan,id).modules==visible+legacy
+        assert d.get(User,uid).module_overrides=={'warehouse':True,'inventory':False,'products':False}
+    # Existing VIP rules remain unchanged: full access and system-managed package.
+    vip=s.patch('/api/admin/customers/'+uid,json={'plan_id':'vip'}).json()['service']
+    assert vip['status']=='vip' and set(vip['modules'])==set(ACTIVE_MODULES) and vip['overrides']=={}
+    assert s.put('/api/admin/service-plans/pro',json={'name':'Pro','modules':['home','bogus']}).status_code==422

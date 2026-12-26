@@ -1,7 +1,7 @@
 import {render,screen,fireEvent,waitFor,cleanup,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import {BillingAdmin,BillingCustomer} from './pages/Billing'
-import {Layanan} from './pages/Layanan'
+import {Layanan,Pelanggan} from './pages/Layanan'
 import type {User} from './api'
 const service={status:'legacy',stored_status:'legacy',plan_id:'standard',ends_at:null,modules:['orders','products'],overrides:{}}
 const customer={id:'A',email:'synthetic@example.invalid',full_name:'Pelanggan Uji',active:true,role:'account_admin',accounts:[],service}
@@ -167,4 +167,51 @@ it('refills a page after cancellation and moves back when the last page disappea
  expect(screen.getByText(/Halaman 1.*20 tagihan/i)).toBeInTheDocument()
  expect(screen.getByRole('button',{name:'Berikutnya'})).toBeDisabled()
  expect(reads).toEqual([1,1,2,1])
+})
+
+
+it('shows only implemented modules in plan and customer editors and preserves VIP policy',async()=>{
+ const active=['home','stores','orders','products','reports','collect_box','staff','activity','sync','automation']
+ const legacy=['warehouse','inventory','purchases','finance','erp']
+ const all=[...active,...legacy]
+ const plans=['starter','bisnis','pro','vip'].map(id=>({id,name:id==='vip'?'VIP':id[0].toUpperCase()+id.slice(1),active:true,modules:all,staff_limit:id==='starter'?0:null}))
+ const oldCustomer={...customer,service:{...service,plan_id:'bisnis',started_at:null,trial_started_at:null,trial_ends_at:null,modules:all,overrides:{warehouse:true,orders:true}}}
+ const writes:{path:string;body:Record<string,unknown>}[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(path:string,init:RequestInit)=>{
+  if(init.body){writes.push({path,body:JSON.parse(String(init.body))});return json({})}
+  if(path.endsWith('/service-config'))return json({trial_days:14,core_modules:active.slice(0,-1),optional_modules:['automation',...legacy]})
+  if(path.endsWith('/service-plans'))return json(plans)
+  if(path.endsWith('/customers'))return json([oldCustomer])
+  if(path.endsWith('/service/me'))return json(oldCustomer.service)
+  if(path.endsWith('/billing/catalog'))return json({plans:[],trial_days:14})
+  return json({})
+ }))
+ render(<Pelanggan/>)
+ await screen.findByRole('option',{name:'Starter'})
+ for(const id of ['starter','bisnis','pro']){
+  fireEvent.change(screen.getByLabelText('Pilih Paket'),{target:{value:id}})
+  const group=screen.getByRole('group',{name:'Modul'})
+  expect(within(group).getAllByRole('checkbox')).toHaveLength(10)
+  expect(within(group).getByRole('checkbox',{name:'Proses Otomatis Pesanan'})).toBeChecked()
+  fireEvent.click(screen.getByRole('button',{name:'Simpan Paket'}))
+  await waitFor(()=>expect(writes.some(w=>w.path.endsWith('/'+id))).toBe(true))
+  expect(writes.find(w=>w.path.endsWith('/'+id))?.body.modules).toEqual(active)
+  await screen.findByText('Perubahan disimpan.')
+ }
+ fireEvent.change(screen.getByLabelText('Pilih Paket'),{target:{value:'vip'}})
+ expect(screen.getByText(/VIP dikelola sistem/)).toBeInTheDocument()
+ expect(within(screen.getByRole('group',{name:'Modul Aktif'})).getByText('Proses Otomatis Pesanan')).toBeInTheDocument()
+ expect(screen.queryByRole('button',{name:'Simpan Paket'})).not.toBeInTheDocument()
+ fireEvent.change(screen.getByLabelText('Pilih Pelanggan'),{target:{value:'A'}})
+ const scope=screen.getByRole('group',{name:'Akses Khusus Pelanggan'})
+ expect(within(scope).getAllByRole('combobox')).toHaveLength(10)
+ expect(within(scope).getByLabelText('Pesanan')).toHaveValue('true')
+ expect(screen.queryByText(/Gudang|Persediaan|Pembelian|Keuangan \(rencana\)|ERP \(tidak/)).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Simpan Layanan'}))
+ await waitFor(()=>expect(writes.some(w=>w.path.endsWith('/customers/A'))).toBe(true))
+ expect(writes.find(w=>w.path.endsWith('/customers/A'))?.body.overrides).toEqual({orders:true})
+ cleanup()
+ render(<Layanan user={oldCustomer as User} go={vi.fn()}/>)
+ expect(screen.getByText('Proses Otomatis Pesanan')).toBeInTheDocument()
+ for(const id of legacy)expect(screen.queryByText(id,{exact:true})).not.toBeInTheDocument()
 })
