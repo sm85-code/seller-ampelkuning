@@ -226,11 +226,13 @@ def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False,print_stat
 def live_number_result(db,aid,query,allowed,number,live,print_status):
     """Compute only authorized exact-match totals and lifecycle counts before paging."""
     from seller.store_visibility import hidden_ids
+    from seller.store_directory import policy
+    current=policy(db,aid)
     hidden={p:hidden_ids(db,aid,p) for p in PLATFORMS}
     def permitted(rows):
         return filter_prints(db,aid,[normalized_row(row) for row in rows
             if row["platformOrderSn"]==number and (not query["platform"] or row["platform"]==query["platform"])
-            and str(row["shopId"]) not in hidden.get(row["platform"],())
+            and not current.missing(row["shopId"],row["platform"]) and str(row["shopId"]) not in hidden.get(row["platform"],())
             and (allowed is None or str(row["shopId"]) in allowed)],print_status)
     rows=permitted(live["all"])
     counts={key:sum(lifecycle_tab(row)==stage for row in rows) for key,stage in

@@ -167,9 +167,9 @@ def step(db, broker, aid, dataset, token, priority, requested):
                     state['index'], state['phase']=0,'next'
                     return save(state) if state['stores'] else finish()
                 sid=state['stores'][state['index']]
+                if is_hidden(db,aid,platform,sid):
+                    return advance()
                 if state['phase']=='next':
-                    if is_hidden(db,aid,platform,sid):
-                        return advance()
                     try:
                         store_check(broker,cookies,NativeStore(account_id=aid,platform=platform,store_id=sid))
                         busy, old=product_state(broker,cookies,sid)

@@ -4,6 +4,7 @@ import time
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
+from sqlalchemy.orm.exc import ObjectDeletedError
 from seller.easyboss import BrokerError,Denied,RateLimited
 from seller.models import AutoOrderRule,EasyBossAccount,User,OrderWriteIntent,now
 from seller.service import allowed
@@ -213,6 +214,9 @@ def run_one(db,broker,cache=None,heartbeat=lambda:None):
         else:
             result.update(state="rate_limited",retry_after_seconds=exc.retry_after if isinstance(exc,RateLimited) else 3600)
             cache.clear()
+    except ObjectDeletedError:
+        db.rollback()
+        return True
     except (Denied,BrokerError) as exc:
         result["state"]="blocked"
         result["blocked_reason"]=stage if isinstance(exc,Denied) else "upstream_unavailable"

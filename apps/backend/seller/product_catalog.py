@@ -125,6 +125,8 @@ def catalog(request:Request,account_id:str,platform:Platform="shopee",status:Lit
             db.expire_all()
             if scope_for(db,user,account_id,"products",store_id or None)!=allowed:
                 fail(403,"Izin toko berubah. Muat ulang katalog.")
+            from seller.store_directory import filter_response
+            result=filter_response(db,account_id,platform,result)
             slot=db.get(SyncDataset,(account_id,dataset))
             result={**result,"source":"live","synced_at":now(),"stale":False,
                     "sync_status":slot.status if slot else "not_synced","error_code":slot.error_code if slot else None,"marketplace_synced_at":None,"marketplace_error":"marketplace_unverified"}

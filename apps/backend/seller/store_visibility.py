@@ -1,6 +1,7 @@
 """Seller-only store preferences; no upstream mutation or permission changes."""
 from sqlalchemy import select
 from seller.models import StoreVisibility, SyncDataset
+from seller.store_directory import policy
 
 PLATFORMS = ("shopee", "tiktok", "lazada")
 INACTIVE = {"inactive", "disabled", "offline", "nonactive", "nonaktif", "expired", "closed", "suspended", "false", "0"}
@@ -43,8 +44,8 @@ def visible_rows(db, aid, platform, rows):
 
 def filter_records(db, aid, platform, rows):
     hidden = hidden_ids(db, aid, platform)
-    return [r for r in rows if str(r.get("shopId")) not in hidden]
+    return [r for r in policy(db, aid).filter(rows, platform) if str(r.get("shopId")) not in hidden]
 
 
 def is_hidden(db, aid, platform, sid):
-    return str(sid) in hidden_ids(db, aid, platform)
+    return policy(db, aid).missing(sid, platform) or str(sid) in hidden_ids(db, aid, platform)

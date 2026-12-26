@@ -245,6 +245,16 @@ class StoreVisibility(Base):
     hidden: Mapped[bool] = mapped_column(Boolean)
 
 
+class VerifiedStoreDirectory(Base):
+    """Last complete successful directory; removed identities are not permissions."""
+    __tablename__ = "verified_store_directories"
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id", ondelete="CASCADE"), primary_key=True)
+    platform: Mapped[str] = mapped_column(String(20), primary_key=True)
+    store_ids: Mapped[list] = mapped_column(JSON)
+    removed_ids: Mapped[list] = mapped_column(JSON)
+    verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class MarketplacePull(Base):
     """Shared native pull state per account and marketplace (orders account-wide)."""
     __tablename__ = "marketplace_pulls"

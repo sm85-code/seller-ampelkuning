@@ -8,6 +8,7 @@ from seller.dashboard import scope_for
 from seller.models import SyncDataset, User, now
 from seller.sync_engine import eligible, enqueue
 from seller.store_visibility import hidden_ids, PLATFORMS
+from seller.store_directory import policy
 from seller.store_display import display_names, store_key
 from pydantic import Field
 
@@ -32,6 +33,7 @@ def snapshot_view(db, account_id, scope, platform, status, store, courier, keywo
     datasets=[]
     by_id={}
     hidden={p:hidden_ids(db,account_id,p) for p in PLATFORMS}
+    current=policy(db,account_id)
     for key,slot in zip(KEYS,slots):
         synced=slot.synced_at if slot else None
         stamp=synced.replace(tzinfo=timezone.utc) if synced else None
@@ -42,7 +44,7 @@ def snapshot_view(db, account_id, scope, platform, status, store, courier, keywo
         if not synced:
             continue
         for row in slot.snapshot:
-            if str(row.get("shopId")) in hidden.get(row.get("platform"),()) or (scope is not None and row.get("shopId") not in scope):
+            if current.missing(row.get("shopId"),row.get("platform")) or str(row.get("shopId")) in hidden.get(row.get("platform"),()) or (scope is not None and row.get("shopId") not in scope):
                 continue
             ident=row["opOrderPackageLogisticsTraceId"]
             previous=by_id.get(ident)

@@ -5,6 +5,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DB
 from seller.auth import Input, current, db_dep, authorize, fail, audit
+from seller.store_directory import policy
 from seller.models import EasyBossAccount, SyncDataset, User
 from seller.service import allowed
 from seller.sync_engine import DATASETS, eligible, enqueue, enqueue_many, status_view, dataset_menu
@@ -91,5 +92,6 @@ def snapshot(account_id: str, dataset: Dataset, page: int = Query(1, ge=1),
     if not slot or slot.synced_at is None:
         fail(404, "Snapshot belum tersedia.")
     start = (page - 1) * page_size
-    return {**status_view(slot), "items": slot.snapshot[start:start + page_size],
+    rows=policy(db,account.id).filter(slot.snapshot, dataset.split(":")[1] if not dataset.startswith("tracking:") else None)
+    return {**status_view(slot), "row_count":len(rows), "items": rows[start:start + page_size],
             "page": page, "page_size": page_size}

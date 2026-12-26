@@ -68,6 +68,9 @@ def check_access(db, actor_id, target, write):
     a = db.get(EasyBossAccount, target.account_id, populate_existing=True)
     if not user or not a or not a.upstream_id:
         raise Denied("Akun tidak tersedia")
+    from seller.store_directory import policy
+    if policy(db,a.id).missing(target.store_id):
+        raise Denied("Toko sudah tidak terdaftar di EasyBoss")
     if not service_allowed(db, user, a.owner_id, "orders"):
         raise Denied("Modul atau masa layanan tidak aktif.")
     grants = []

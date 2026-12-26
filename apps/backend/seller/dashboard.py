@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session as DB
 from seller.auth import (current, db_dep, me, authorize, fail, audit, super_admin,
                          Input, user_view, revoke)
 from seller.store_visibility import decorate, overrides, visible_rows, hidden_ids
+from seller.store_directory import filter_response, policy
 from seller.models import StoreVisibility, User, EasyBossAccount, StaffScope, MCPOAuthClient, MCPOAuthToken, AccountRequest, now
 from seller.easyboss import Denied, BrokerError, SessionExpired
 from seller.service import allowed as service_allowed
@@ -68,6 +69,8 @@ def read(db, request, user, aid, menu, key, args, store_id=None, *, record_audit
             # Never return counts, completeness or next-page hints derived from other stores.
             result = {field: result[field], "total": None, "complete": False,
                       "page": args.get("page", 1), "scope_filtered": True}
+        if key != "stores":
+            result=filter_response(db,aid,args.get("platform"),result)
         if key in ("orders","order_detail","order_counts") or key.startswith("products_"):
             field = "stores" if key == "order_counts" else "products" if key.startswith("products_") else "orders"
             hidden = {p:hidden_ids(db,aid,p) for p in PLATFORMS}
@@ -257,7 +260,7 @@ def shopee_active(request,db,user,aid,store_id):
         allowed=scope_for(db,user,aid,"orders",store_id)
         outcome="ok"
         hidden=hidden_ids(db,aid,"shopee")
-        return scoped_rows([r for r in rows if str(r.get("shopId")) not in hidden],allowed)
+        return scoped_rows([r for r in policy(db,aid).filter(rows,"shopee") if str(r.get("shopId")) not in hidden],allowed)
     except Denied:
         fail(403,"Akun atau parameter tidak diizinkan.")
     except BrokerError:
@@ -299,7 +302,7 @@ def period_orders(request, db, user, aid, store_id, query, bounds, *, include_to
         db.expire_all()
         if scope_for(db, user, aid, "orders", store_id) != allowed:
             fail(403, "Izin toko berubah. Muat ulang pesanan.")
-        result=attach_prints(db,aid,result)
+        result=attach_prints(db,aid,filter_response(db,aid,query["platform"],result))
         outcome = "ok"
         return result
     except Denied:
