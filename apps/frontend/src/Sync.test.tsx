@@ -29,7 +29,7 @@ it('queues read-only account-specific refresh and offers SA scheduling',async()=
  expect(input).toHaveValue(15)
  await interaction.click(within(row).getByRole('button',{name:'Simpan Jadwal'}))
  await waitFor(()=>expect(requests).toEqual([{account_id:'A',dataset:'orders:shopee',interval_minutes:15}]))
- expect(await within(row).findByText('Dalam antrean')).toBeInTheDocument()
+ expect(await within(row).findByText('Dalam Antrean')).toBeInTheDocument()
  expect(within(row).getByRole('button',{name:'Sinkronkan Data'})).toBeDisabled()
  expect(input).toHaveValue(15)
  // Explicitly clearing the field must still submit null, not omit the schedule.
@@ -71,7 +71,7 @@ it('promotes automatic queued work and queues all eligible datasets for the acti
  expect(await screen.findByText(/kapasitas snapshot yang aman/)).toBeInTheDocument()
  const order=screen.getByRole('region',{name:'orders:shopee'})
  expect(within(order).getByRole('button',{name:'Sinkronkan Data'})).toBeEnabled()
- expect(within(screen.getByRole('region',{name:'tracking:normal'})).getByRole('button',{name:'Sinkronkan Data'})).toBeDisabled()
+ expect(within(screen.getByRole('region',{name:'tracking:normal'})).getByRole('button',{name:'Sedang Berjalan...'})).toBeDisabled()
  fireEvent.click(within(order).getByRole('button',{name:'Sinkronkan Data'}))
  await waitFor(()=>expect(writes[0]).toEqual({url:'/api/sync/datasets',body:{account_id:'A',dataset:'orders:shopee'}}))
  expect(await within(order).findByText(/Prioritas Manual/)).toBeInTheDocument()
@@ -89,4 +89,19 @@ it('shows verified empty marketplace without hiding dataset controls',async()=>{
  expect(screen.getByText(/Belum ada toko pada marketplace ini/)).toBeInTheDocument()
  expect(screen.getByRole('button',{name:'Sinkronkan Semua'})).toBeEnabled()
  expect(screen.getAllByText(/0 data/)).toHaveLength(2)
+})
+
+it('labels inactive products and separates verified marketplace and Seller timestamps',async()=>{
+ const current={...slot,dataset:'products:shopee:offline',status:'success',row_count:674,marketplace_synced_at:'2026-12-26T11:36:00Z',synced_at:'2026-12-26T11:37:00Z'}
+ vi.stubGlobal('fetch',vi.fn(async()=>json({datasets:[current]})))
+ render(<Sinkronisasi account={account} user={{...user,role:'account_admin'}}/>)
+ const row=await screen.findByRole('region',{name:current.dataset})
+ expect(within(row).getByRole('heading',{name:'Produk · Shopee · Tidak Aktif'})).toBeInTheDocument()
+ expect(within(row).getByText('674 data')).toBeInTheDocument()
+ expect(within(row).getByText('Diperbaharui di EasyBoss')).toBeInTheDocument()
+ expect(within(row).getByText('26 Des, 18:36 WIB')).toBeInTheDocument()
+ expect(within(row).getByText('Diperbaharui di Seller')).toBeInTheDocument()
+ expect(within(row).getByText('26 Des, 18:37 WIB')).toBeInTheDocument()
+ expect(within(row).getByText('—')).toBeInTheDocument()
+ expect(screen.queryByText(/· dataset/)).not.toBeInTheDocument()
 })

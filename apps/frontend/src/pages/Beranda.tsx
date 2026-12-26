@@ -30,7 +30,7 @@ export function Beranda({account,go}:{account:Account;go:(page:string)=>void}){
    <button className="quiet" onClick={retry} disabled={busy}>Muat Ulang</button>
   </section>
   {pending&&<p role="status" className="muted">Memuat ringkasan marketplace… Menu sudah dapat digunakan.</p>}
-  {data?.source==='snapshot'&&<p role="status" className="home-snapshot-stamp muted">{data.synced_at?'Data Sinkronisasi · '+formatWib(data.synced_at):'Snapshot Belum Tersedia'}{data.refresh_pending?' · Pembaruan di Latar Belakang':data.stale?' · Data Belum Terbaru':''}</p>}
+  {data?.source==='snapshot'&&<p role="status" className="home-snapshot-stamp muted">{data.synced_at?'Diperbaharui di Seller · '+formatWib(data.synced_at):'Snapshot Belum Tersedia'}{data.refresh_pending?' · Pembaruan di Latar Belakang':data.stale?' · Data Belum Terbaru':''}</p>}
   {error&&<><Alert message={error}/><button className="quiet" onClick={retry}>Coba Lagi</button></>}
   {(data?.scope_filtered||account.store_ids!==null)&&<p className="notice">Dibatasi pada toko yang diizinkan</p>}
   <MarketplaceTabs value={platform} onChange={setPlatform}/>
