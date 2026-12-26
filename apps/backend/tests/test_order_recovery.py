@@ -268,3 +268,24 @@ def test_old_final_audit_cannot_mark_replacement_processed(upstream):
                        detail={"attempt_at":rec.attempt_at(stamp-timedelta(minutes=20))}))
         d.commit()
         assert rec.intent_state(d,d.get(OrderWriteIntent,KEY))=="busy"
+
+
+def test_concurrent_insert_retains_other_reservation(upstream,monkeypatch):
+    from seller import order_actions as action
+    env,session,mode,seen=upstream
+    c=session("admin")
+    dry=c.post(PATH,json=TARGET).json()
+    original=action.verify_intent
+    def competing_claim(*args,**kwargs):
+        original(*args,**kwargs)
+        # Another process committed after reconciliation found no claim,
+        # but before this request attempted its unique reservation.
+        with DB(env.db) as other:
+            seed(other,minutes=0,outcome=None)
+    monkeypatch.setattr(action,"verify_intent",competing_claim)
+    result=c.post(PATH,json={**TARGET,"dry_run":False,"confirm":True,"intent_token":dry["intent_token"]})
+    assert result.status_code==409
+    with DB(env.db) as d:
+        assert rec.intent_state(d,d.get(OrderWriteIntent,KEY))=="busy"
+        assert len(d.scalars(select(OrderWriteIntent)).all())==1
+    assert not any(k in ("save","arrange") for k,_ in seen)
