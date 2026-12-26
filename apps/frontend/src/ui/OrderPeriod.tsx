@@ -18,6 +18,9 @@ export function chooseOrderPeriod(period:OrderPeriodKey,previous:OrderPeriod):Or
  return {period,from:first.toISOString().slice(0,10),to:today}
 }
 export const defaultOrderPeriod=()=>chooseOrderPeriod("last7",emptyOrderPeriod)
+// Operational queues must not silently hide older unfinished orders.
+export const defaultOrderPeriodForTab=(tab:string)=>
+ ['waitProcess','waitShip','waitReceiverConfirm','submitPlatform'].includes(tab)?{...emptyOrderPeriod}:defaultOrderPeriod()
 export function validOrderPeriod(value:OrderPeriod){
  return value.period==='all'||(/^\d{4}-\d{2}-\d{2}$/.test(value.from)&&/^\d{4}-\d{2}-\d{2}$/.test(value.to)&&value.from<=value.to&&value.to<'9999-12-31')
 }
