@@ -30,6 +30,10 @@
  .topbar .theme select,:root[data-text-size="comfortable"] .topbar .theme select{width:clamp(112px,35vw,150px);min-height:44px;padding:6px 25px 6px 8px}
  .topbar .logout-mobile{flex:none;min-height:44px;white-space:nowrap;padding:6px 8px}
 }
+@media(max-width:380px){
+ .topbar .theme select,:root[data-text-size="comfortable"] .topbar .theme select{width:112px;font-size:.75rem}
+ .topbar .logout-mobile{font-size:.75rem;padding-inline:6px;gap:4px}
+}
 @media(max-width:350px){
  .topbar .dashboard-brand img{width:76px}
  .topbar .dashboard-brand{gap:4px}
