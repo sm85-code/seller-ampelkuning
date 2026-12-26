@@ -123,14 +123,14 @@ def test_staff_limits_and_trial(env):
 def test_cancel_and_vip(dashboard):
     e,session=dashboard
     sa,owner,other,staff=map(session,("super","admin","other","staff"))
-    from seller.service import MODULES
+    from seller.service import ACTIVE_MODULES
     assert [p["id"] for p in sa.get("/api/admin/service-plans").json()]==["starter","bisnis","pro","vip"]
     assert [p["id"] for p in owner.get("/api/billing/catalog").json()["plans"]]==["starter","bisnis","pro"]
     assert sa.put("/api/admin/service-plans/vip",json={"name":"VIP","modules":["home"]}).status_code==409
     path="/api/admin/customers/admin"
     assert sa.patch(path,json={"plan_id":"vip","status":"vip","overrides":{"orders":False}}).status_code==200
     s=owner.get("/api/service/me").json()
-    assert s["status"]=="vip" and s["plan_id"]=="vip" and s["ends_at"] is None and set(s["modules"])==set(MODULES)
+    assert s["status"]=="vip" and s["plan_id"]=="vip" and s["ends_at"] is None and set(s["modules"])==set(ACTIVE_MODULES)
     assert sa.patch(path,json={"status":"active","ends_at":(now()+timedelta(days=30)).isoformat()}).status_code==422
     assert sa.patch(path,json={"plan_id":"starter"}).status_code==422
     assert sa.patch(path,json={"status":"suspended"}).status_code==200
