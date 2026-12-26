@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from typing import Literal
 import httpx
 from pydantic import Field
+from sqlalchemy import select, delete
 from sqlalchemy.exc import IntegrityError, OperationalError
 from seller.auth import audit
 from seller.crypto import SecretError
@@ -26,7 +27,7 @@ from seller.policy import may_read_account, may_write_account
 from seller.service import allowed as service_allowed
 from seller.store_operations import require_tiktok_active
 from seller.order_lifecycle import raw_shopee_booked
-from seller.order_recovery import reconcile, confirm_readback, arranged, BUSY
+from seller.order_recovery import reconcile, confirm_readback, arranged, attempt_at, BUSY
 
 logger = logging.getLogger(__name__)
 
@@ -243,6 +244,19 @@ def execute(db, broker, user, action: Action, target, *, channel="dashboard", au
             raise
 
 
+def claim_filter(key, stamp, pid):
+    return (OrderWriteIntent.account_id==key[0],OrderWriteIntent.store_id==key[1],
+            OrderWriteIntent.order_id==key[2],OrderWriteIntent.created_at==stamp,
+            OrderWriteIntent.package_id==pid)
+
+
+def require_owned_claim(db, key, stamp, pid):
+    current=db.scalar(select(OrderWriteIntent.package_id).where(*claim_filter(key,stamp,pid)))
+    db.rollback()
+    if current!=pid:
+        raise ShippingConflict(BUSY)
+
+
 def _execute_once(db, broker, user, action: Action, target, *, channel, recovery=None, auto_generation=None):
     actor_id = user.id
     account_id = target.account_id if db.get(EasyBossAccount, target.account_id) else None
@@ -327,7 +341,7 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                                             order_id=target.order_id, package_id=pid, created_at=stamp))
                     audit(db, actor_id, operation, "started", account=account_id, order_id=target.order_id, channel=channel, created_at=stamp,
                           store_id=target.store_id, target_id=target.order_id,
-                          detail={"method": getattr(target, "method", None), "dry_run": getattr(target, "dry_run", None)})
+                          detail={"method": getattr(target, "method", None), "dry_run": getattr(target, "dry_run", None), "attempt_at":attempt_at(stamp)})
                     try:
                         db.commit()
                     except IntegrityError:
@@ -340,11 +354,13 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                     if auto_generation is not None:
                         guard(db,target,actor_id,auto_generation,row,info)
                     if save is not None:
+                        require_owned_claim(db,claim_key,stamp,pid)
                         xhr(broker, cookies, "save", target.order_id, pid, params=save)
                         if check_access(db, actor_id, target, True) != (context, ciphertext):
                             raise Denied("Sesi berubah setelah penyimpanan metode")
                         if auto_generation is not None:
                             guard(db,target,actor_id,auto_generation,row,info)
+                    require_owned_claim(db,claim_key,stamp,pid)
                     outcome = "unknown"
                     sent = True
                     try:
@@ -400,9 +416,10 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
         # be released if arrange was never sent; uncertain arrange calls require
         # independent status reconciliation before a fresh preview can retry.
         if claimed and not sent:
-            db.delete(db.get(OrderWriteIntent, claim_key))
+            db.execute(delete(OrderWriteIntent).where(*claim_filter(claim_key,stamp,pid)))
         audit(db, actor_id, operation, outcome, account=account_id, order_id=target.order_id, channel=channel,
                           store_id=target.store_id, target_id=target.order_id,
                           detail={"method": getattr(target, "method", None), "dry_run": getattr(target, "dry_run", None),
-                                  **({"pending_tracking":True} if pending_tracking else {})})
+                                  **({"pending_tracking":True} if pending_tracking else {}),
+                                  **({"attempt_at":attempt_at(stamp)} if claimed else {})})
         db.commit()

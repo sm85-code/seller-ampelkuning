@@ -233,3 +233,38 @@ def test_activity_reconciled_status(upstream):
     r=session("super").get("/api/activity/changes")
     assert r.status_code==200
     assert next(x for x in r.json()["items"] if x["target"]=="ORDER-A")["status"]=="ok"
+
+
+def test_replaced_claim_cannot_send_or_delete_new_reservation(upstream,monkeypatch):
+    from seller import order_actions as action
+    env,session,mode,seen=upstream
+    c=session("admin")
+    dry=c.post(PATH,json=TARGET).json()
+    original=action.require_owned_claim
+    def replaced(d,key,stamp,pid):
+        # Simulate a previous worker resuming after a new reservation has
+        # been established by another process.
+        intent=d.get(OrderWriteIntent,key)
+        intent.created_at=stamp+timedelta(seconds=1)
+        d.commit()
+        original(d,key,stamp,pid)
+    monkeypatch.setattr(action,"require_owned_claim",replaced)
+    result=c.post(PATH,json={**TARGET,"dry_run":False,"confirm":True,"intent_token":dry["intent_token"]})
+    assert result.status_code==409
+    with DB(env.db) as d:
+        assert d.get(OrderWriteIntent,KEY) is not None
+    assert not any(k=="arrange" for k,_ in seen)
+
+
+def test_old_final_audit_cannot_mark_replacement_processed(upstream):
+    env,_,_,_=upstream
+    with DB(env.db) as d:
+        stamp=now()-timedelta(minutes=1)
+        d.add(OrderWriteIntent(account_id="A",store_id="A",order_id="ORDER-A",package_id="A",created_at=stamp))
+        common=dict(actor_id="admin",account_id="A",store_id="A",target_id="ORDER-A",
+                    order_id="ORDER-A",operation="order_arrange",channel="dashboard")
+        d.add(AuditLog(**common,outcome="started",created_at=stamp,detail={"attempt_at":rec.attempt_at(stamp)}))
+        d.add(AuditLog(**common,outcome="ok",created_at=stamp+timedelta(seconds=1),
+                       detail={"attempt_at":rec.attempt_at(stamp-timedelta(minutes=20))}))
+        d.commit()
+        assert rec.intent_state(d,d.get(OrderWriteIntent,KEY))=="busy"

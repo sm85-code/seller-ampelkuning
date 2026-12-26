@@ -23,6 +23,10 @@ def age(stamp):
     return now() - stamp.replace(tzinfo=timezone.utc)
 
 
+def attempt_at(stamp):
+    return stamp.replace(tzinfo=timezone.utc).isoformat()
+
+
 def intent_state(db, intent):
     """Inspect only audit rows belonging to the committed reservation."""
     q=select(AuditLog).where(AuditLog.account_id==intent.account_id,
@@ -34,11 +38,20 @@ def intent_state(db, intent):
                  and x.created_at==intent.created_at),None)
     if origin is None:
         return "unverified"
-    if any(x.outcome=="ok" and (x.operation=="order_arrange_reconciled" or
-            (x.actor_id==origin.actor_id and x.channel==origin.channel)) for x in records):
+    marker=attempt_at(intent.created_at)
+    def belongs(x):
+        detail=x.detail or {}
+        # Legacy audit rows predate the explicit attempt marker; only use the
+        # original actor/channel. New attempts are matched exactly, including
+        # final outcomes from a worker that resumed after a crash recovery.
+        if x.operation=="order_arrange_reconciled":
+            return detail.get("attempt_at")==marker
+        return (x.actor_id==origin.actor_id and x.channel==origin.channel
+                and detail.get("attempt_at")==((origin.detail or {}).get("attempt_at")))
+    if any(x.outcome=="ok" and belongs(x) for x in records):
         return "processed"
     terminal=next((x for x in records if x.operation=="order_arrange" and x.outcome=="unknown"
-                   and x.actor_id==origin.actor_id and x.channel==origin.channel),None)
+                   and belongs(x)),None)
     if terminal is not None:
         return "retry" if age(terminal.created_at)>=(DELAY_AFTER if (terminal.detail or {}).get("pending_tracking") else RETRY_AFTER) else "busy"
     return "retry" if age(intent.created_at)>=CRASH_AFTER else "busy"
@@ -91,7 +104,7 @@ def reconcile(db, broker, cookies, target, actor_id, channel):
         if current and current.created_at==stamp:
             audit(db,actor_id,"order_arrange_reconciled","ok",account=key[0],
                   order_id=key[2],store_id=key[1],target_id=key[2],channel=channel,
-                  detail={"resolution":"already_processed","package_id":pid})
+                  detail={"resolution":"already_processed","package_id":pid,"attempt_at":attempt_at(stamp)})
             db.commit()
         raise ShippingConflict(ALREADY)
     if state!="retry":
@@ -112,7 +125,7 @@ def reconcile(db, broker, cookies, target, actor_id, channel):
     db.delete(current)
     audit(db,actor_id,"order_arrange_retry_released","ok",account=key[0],
           order_id=key[2],store_id=key[1],target_id=key[2],channel=channel,
-          detail={"resolution":"verified_unarranged","package_id":pid})
+          detail={"resolution":"verified_unarranged","package_id":pid,"attempt_at":attempt_at(stamp)})
     db.commit()
 
 
