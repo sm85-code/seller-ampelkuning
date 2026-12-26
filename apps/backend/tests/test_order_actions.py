@@ -63,12 +63,12 @@ def test_rest_order_actions(dashboard):
     assert post(a,"arrange",dry_run=False,confirm=True,intent_token=token).json()["arranged"] is True
     assert sum(x[2]==ARRANGE for x in env.seen)==1
     # Another process/client may retry, but the durable reservation rejects it.
-    assert post(a,"arrange",dry_run=False,confirm=True,intent_token=token).status_code==403
+    assert post(a,"arrange",dry_run=False,confirm=True,intent_token=token).status_code==409
     assert sum(x[2]==ARRANGE for x in env.seen)==1
     token_b=post(admin,"arrange",account_id="B",store_id="B",order_id="ORDER-B").json()["intent_token"]
     env.mode["write_fail"]=True
     assert post(admin,"arrange",account_id="B",store_id="B",order_id="ORDER-B",dry_run=False,confirm=True,intent_token=token_b).status_code==503
-    assert post(admin,"arrange",account_id="B",store_id="B",order_id="ORDER-B",dry_run=False,confirm=True,intent_token=token_b).status_code==403
+    assert post(admin,"arrange",account_id="B",store_id="B",order_id="ORDER-B",dry_run=False,confirm=True,intent_token=token_b).status_code==409
     env.mode["error"]="identity"
     assert post(a,"arrange").status_code==403
     with DB(env.db) as d:

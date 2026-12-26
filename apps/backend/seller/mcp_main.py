@@ -26,7 +26,7 @@ from seller.sync_engine import eligible, enqueue, status_view
 from seller.models import SyncDataset
 from sqlalchemy import select
 from typing import Literal
-from seller.shipping_contract import ShippingInputError
+from seller.shipping_contract import ShippingInputError, ShippingResultError
 from seller.price_move_actions import IMPORT_TOOL,PO_IMPORT_TOOL,MAX_BASE64
 from seller.native_actions import ACTIONS as NATIVE_ACTIONS, STATUS_TOOLS as NATIVE_STATUS, execute_native
 from seller.order_actions import OrderTarget, ArrangeOrder, OrderNotFound, execute
@@ -415,6 +415,9 @@ def invoke(db,broker,user,name,arguments,scope):
             result["isError"]=True
             outcome="failed"
         return result
+    except ShippingResultError as e:
+        outcome="failed"
+        return {"isError":True,"content":[{"type":"text","text":str(e)}]}
     except (OrderNotFound, ShippingInputError, ProductDenied) as e:
         return {"isError":True,"content":[{"type":"text","text":str(e)}]}
     except ValidationError as e:

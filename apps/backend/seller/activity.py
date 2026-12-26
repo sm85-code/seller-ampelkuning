@@ -12,6 +12,8 @@ router = APIRouter(prefix="/api/activity")
 WIB = timezone(timedelta(hours=7))
 OPERATIONS = {
     "order_arrange": ("Proses & atur pengiriman pesanan", "tulis"),
+    "order_arrange_reconciled": ("Verifikasi pengiriman yang sudah diproses", "tulis"),
+    "order_arrange_retry_released": ("Lepas pengunci pengiriman setelah verifikasi", "tulis"),
     "product_notes": ("Ubah deskripsi produk", "tulis"),
     "product_weight": ("Ubah berat produk", "tulis"),
     "product_dims": ("Ubah dimensi produk", "tulis"),
@@ -313,6 +315,11 @@ def changes(page: int = Query(1,ge=1), page_size: int = Query(25,ge=1,le=100),
     for row in db.execute(query.order_by(union.c.created_at.desc(),union.c.account_id,union.c.store_id,
                           union.c.target,union.c.kind,union.c.key).offset((page-1)*page_size).limit(page_size)):
         status, before, after = "unknown", None, None
+        if row.type == "pesanan":
+            from seller.order_recovery import intent_state
+            intent=db.get(o,(row.account_id,row.store_id,row.target))
+            if intent and intent_state(db,intent)=="processed":
+                status="ok"
         if row.type == "produk":
             intent = db.get(p,(row.account_id,row.store_id,row.target,row.kind,row.key))
             status,before,after = intent.status,intent.before_value,intent.after_value

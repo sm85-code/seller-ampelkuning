@@ -7,6 +7,7 @@ from seller.easyboss import BrokerError,Denied
 from seller.models import AutoOrderRule,EasyBossAccount,User,OrderWriteIntent,now
 from seller.service import allowed
 from seller.mcp_read import run_account,normalized_status
+from seller.order_recovery import may_preview
 
 MAX_PAGES=3
 MAX_PER_SCAN=5
@@ -90,7 +91,8 @@ def scan(db,broker,rule):
             if not isinstance(order,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",order) or order in seen:
                 raise BrokerError("Identitas pesanan ambigu")
             seen.add(order)
-            if not db.get(OrderWriteIntent,(rule.account_id,rule.store_id,order)):
+            intent=db.get(OrderWriteIntent,(rule.account_id,rule.store_id,order))
+            if intent is None or may_preview(db,intent):
                 found.append(order)
         if data["complete"]:
             return found,True
