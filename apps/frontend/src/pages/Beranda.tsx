@@ -45,7 +45,7 @@ export function Beranda({account,go}:{account:Account;go:(page:string)=>void}){
   <h2 className="home-section-title">Marketplace</h2>
   <div className="home-marketplaces">{platforms.filter(p=>!platform||p===platform).map(platform=>{const p=data?.platforms.find(x=>x.platform===platform);return <article className="home-marketplace" key={platform}>
    <Marketplace platform={platform}/><dl>{operational.map(([key,label])=><div key={key}><dt>{label}</dt><dd>{metric(p?.[key])}</dd></div>)}</dl>
-   {Boolean(p?.error)&&<div className="home-marketplace-error"><span>Tidak dapat dimuat</span><button className="quiet" onClick={retry} disabled={busy}>Coba Lagi</button></div>}
+   {p?.store_count===0&&!p.error&&<p className="muted">Belum ada toko pada marketplace ini.</p>}{Boolean(p?.error)&&<div className="home-marketplace-error"><span>Tidak dapat dimuat</span><button className="quiet" onClick={retry} disabled={busy}>Coba Lagi</button></div>}
   </article>})}</div>
   <Panel title="Aksi Cepat"><div className="home-quick-actions">{account.permissions.orders?.includes('read')&&<><button className="primary" onClick={()=>orderShortcut('waitProcess')}>Lihat Pesanan Perlu Diproses</button><button className="quiet" onClick={()=>orderShortcut('waitShip')}>Lihat Pesanan Menunggu Kirim</button></>}{account.permissions.reports?.includes('read')&&<button className="quiet" onClick={reportShortcut}>Lihat Laporan</button>}</div></Panel>
  </>

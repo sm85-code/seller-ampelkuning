@@ -79,3 +79,14 @@ it('promotes automatic queued work and queues all eligible datasets for the acti
  await waitFor(()=>expect(writes[1]).toEqual({url:'/api/sync/datasets/all',body:{account_id:'A'}}))
  expect(await screen.findByText(/Semua dataset akun aktif diprioritaskan/)).toBeInTheDocument()
 })
+
+it('shows verified empty marketplace without hiding dataset controls',async()=>{
+ const slots=[{...slot,dataset:'stores:lazada',status:'success',row_count:0},{...slot,dataset:'orders:lazada',status:'success',row_count:0}]
+ vi.stubGlobal('fetch',vi.fn(async()=>json({datasets:slots})))
+ render(<Sinkronisasi account={account} user={{...user,role:'account_admin'}}/>)
+ await screen.findByRole('region',{name:'stores:lazada'})
+ fireEvent.click(screen.getByRole('button',{name:'Lazada'}))
+ expect(screen.getByText(/Belum ada toko pada marketplace ini/)).toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'Sinkronkan Semua'})).toBeEnabled()
+ expect(screen.getAllByText(/0 data/)).toHaveLength(2)
+})

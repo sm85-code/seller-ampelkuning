@@ -13,7 +13,7 @@ from seller.models import EasyBossAccount, User, SyncDataset, now, uid
 from seller.service import modules_for
 from seller.mcp_read import run_account
 from seller.mcp_catalog import native_product_status
-from seller.easyboss import BrokerError, Denied
+from seller.easyboss import BrokerError, Denied, SessionExpired
 from seller.web_push import config as push_config, queue_orders
 
 PLATFORMS = ("shopee", "tiktok", "lazada")
@@ -252,7 +252,20 @@ def refresh_one(db, broker):
         if args.get("page", 1) > 1:
             time.sleep(0.5)
         renew(db, account_id, dataset, token)
-        result = run_account(db, broker, account_id, key, args)
+        try:
+            result = run_account(db, broker, account_id, key, args)
+        except (Denied, SessionExpired):
+            raise
+        except BrokerError:
+            # Some native endpoints reject a marketplace with no shops.
+            # Confirm live absence on the first page only, under the same account
+            # identity. Never turn a partial read or a real outage into success.
+            if key != "orders" or args.get("page") != 1:
+                raise
+            shops = run_account(db, broker, account_id, "stores", {"platform":args["platform"]})
+            if not (shops.get("complete") is True and shops.get("total")==0 and shops.get("stores")==[]):
+                raise
+            result = {"orders":[],"total":0,"complete":True}
         db.commit()
         return result
 
@@ -312,6 +325,14 @@ def fresh_slot(db, account_id, dataset):
     if slot.synced_at.replace(tzinfo=timezone.utc) + timedelta(minutes=minutes) <= now():
         return None
     return slot
+
+
+def empty_store_stamp(db, account_id, platform):
+    """Fresh complete empty directory, not a missing or failed snapshot."""
+    slot=fresh_slot(db,account_id,"stores:"+platform)
+    if slot is not None and slot.row_count==0 and slot.snapshot==[]:
+        return slot.synced_at
+    return None
 
 
 def valid_product_snapshot(slot,status):

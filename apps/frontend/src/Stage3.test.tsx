@@ -61,7 +61,7 @@ describe('Tahap 3',()=>{
  it('keeps all seven sales cards for an empty marketplace and hides profit',async()=>{
   const fetcher=vi.fn(async(input:string)=>{
    const u=new URL(input,'https://seller.example.invalid'),empty=u.searchParams.get('platform')==='lazada'
-   return json({orderCount:empty?0:39,exchangedOrderAmount:empty?'0':'8546297',exchangedEscrowAmount:empty?'0':'6186550',exchangedOrderAlreadySettledAmountTotal:empty?'0':'31846',exchangedOrderUnSettledAmountTotal:empty?'0':'6154704',exchangedCostAmount:'0',exchangedRefundAmount:'0',exchangedOrderProfit:999999,source:'snapshot_and_easyboss',synced_at:'2026-12-25T04:30:00Z'})
+   return json({orderCount:empty?0:39,exchangedOrderAmount:empty?'0':'8546297',exchangedEscrowAmount:empty?'0':'6186550',exchangedOrderAlreadySettledAmountTotal:empty?'0':'31846',exchangedOrderUnSettledAmountTotal:empty?'0':'6154704',exchangedCostAmount:'0',exchangedRefundAmount:'0',exchangedOrderProfit:999999,source:'snapshot_and_easyboss',empty_marketplaces:empty||u.searchParams.get('platform')===''?['lazada']:[],synced_at:empty?null:'2026-12-25T04:30:00Z'})
   })
   vi.stubGlobal('fetch',fetcher)
   render(<Dashboard account={{...account,permissions:{reports:['read']}}} menu="reports"/>)
@@ -70,8 +70,14 @@ describe('Tahap 3',()=>{
   expect(screen.getByText('Estimasi Dana Cair')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button',{name:'Semua'}))
   await waitFor(()=>expect(fetcher).toHaveBeenLastCalledWith(expect.stringContaining('platform='),expect.anything()))
+  expect(await screen.findByText(/Ringkasan tetap mencakup marketplace lainnya/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button',{name:'Lazada'}))
   await waitFor(()=>expect(screen.getAllByText('Rp0')).toHaveLength(6))
+  expect(screen.getByText('Belum ada toko pada Lazada.')).toBeInTheDocument()
+  expect(screen.queryByText(/Snapshot Pesanan Belum Tersedia/)).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Dasar Tanggal'),{target:{value:'settlement'}})
+  await waitFor(()=>expect(fetcher).toHaveBeenLastCalledWith(expect.stringContaining('basis=settlement'),expect.anything()))
+  expect(await screen.findByText('Belum ada toko pada Lazada.')).toBeInTheDocument()
   expect(screen.getByText('Jumlah Pesanan').parentElement?.querySelector('strong')).toHaveTextContent('0')
   for(const label of ['Nilai Pesanan','Estimasi Dana Cair','Sudah Cair','Belum Cair','Biaya','Pengembalian'])expect(screen.getByText(label).parentElement?.querySelector('strong')).toHaveTextContent('Rp0')
  })
