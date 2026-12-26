@@ -1,7 +1,7 @@
 """Store operational evidence, independent of EasyBoss connection status."""
 from concurrent.futures import ThreadPoolExecutor
 import re
-from seller.easyboss import BrokerError, Denied, SessionExpired
+from seller.easyboss import RateLimited, BrokerError, Denied, SessionExpired
 from seller.mcp_read import request_json, safe_value
 
 BRAND_PATH="/api/platform/tiktok/item/item/searchBrandList"
@@ -47,7 +47,7 @@ def enrich_tiktok_stores(broker,cookies,data):
     def probe(row):
         try:
             state,_=tiktok_brand_catalog(broker,cookies,str(row.get("shopId") or ""))
-        except SessionExpired:
+        except (SessionExpired,RateLimited):
             raise
         except BrokerError:
             state="unknown"
