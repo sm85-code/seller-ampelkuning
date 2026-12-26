@@ -83,7 +83,8 @@ def test_hidden_store_skipped_by_native_product_pull(dashboard,monkeypatch):
         d.add(StoreVisibility(account_id="A",platform="shopee",store_id="A",hidden=True))
         d.commit()
         eng.enqueue(d,"A","products:shopee:onsale")
-        aid,key,token=[REDACTED]        slot=d.get(SyncDataset,(aid,key))
+        aid,key,token=eng.claim(d)
+        slot=d.get(SyncDataset,(aid,key))
         assert mp.step(d,env.broker,aid,key,token,eng.MANUAL,slot.requested_at)[0]=="success"
 
 def test_legacy_lists_and_summary_hide_manual_store(dashboard):
@@ -104,7 +105,8 @@ def test_native_pull_rechecks_visibility_before_next_store(dashboard,monkeypatch
     monkeypatch.setattr(mp,"request_json",lambda *a:pytest.fail("hidden shop contacted"))
     with Session(env.db) as d:
         eng.enqueue(d,"A","products:shopee:onsale")
-        aid,key,token=[REDACTED]        requested=d.get(SyncDataset,(aid,key)).requested_at
+        aid,key,token=eng.claim(d)
+        requested=d.get(SyncDataset,(aid,key)).requested_at
         assert mp.step(d,env.broker,aid,key,token,eng.MANUAL,requested)[0]=="pending"
         d.add(StoreVisibility(account_id="A",platform="shopee",store_id="A",hidden=True))
         d.commit()
