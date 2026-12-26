@@ -126,7 +126,8 @@ it('resets the period to the status default, synchronizes chips and totals, and 
   if(u.pathname==='/api/dashboard/orders'){
    const all=!u.searchParams.has('period'),searched=u.searchParams.has('order_number')
    const n=searched?1:all?8:2
-   return json({orders:[{...booked,orderAmount:1000}],total:n,total_order_amount:String(n*1000),complete:true,source:'snapshot',status_counts:{to_process:n,to_ship:n,shipping:n}})
+   const badges=u.searchParams.get('badge_all_time')==='true'?8:n
+   return json({orders:[{...booked,orderAmount:1000}],total:n,total_order_amount:String(n*1000),complete:true,source:'snapshot',status_counts:{to_process:badges,to_ship:badges,shipping:badges,submit_platform:badges}})
   }
   return json({stores:[]})
  }))
@@ -135,9 +136,12 @@ it('resets the period to the status default, synchronizes chips and totals, and 
  const latest=()=>seen.filter(u=>u.pathname==='/api/dashboard/orders').at(-1)!
  const summary=()=>within(screen.getByLabelText('Ringkasan Pesanan'))
  await screen.findByText('Rp2.000')
+ expect(count('Menunggu Kirim')).toBe('8')
+ expect(count('Menunggu Konfirmasi Platform')).toBe('8')
+ expect(screen.getByText('Antrean Aktif · Semua Waktu')).toBeInTheDocument()
  for(const [tab,all] of [['waitProcess',true],['waitShip',true],['waitReceiverConfirm',true],['submitPlatform',true],['finished',false],['closed',false],['all',false]] as const){
   fireEvent.change(screen.getByLabelText('Status'),{target:{value:tab}})
-  await waitFor(()=>{expect(latest().searchParams.get('tab')).toBe(tab);expect(latest().searchParams.get('period')).toBe(all?null:'last7');expect(summary().getByText(all?'Rp8.000':'Rp2.000')).toBeInTheDocument();expect(summary().getByText('Semua halaman · '+(all?8:2)+' pesanan')).toBeInTheDocument()})
+  await waitFor(()=>{expect(latest().searchParams.get('tab')).toBe(tab);expect(latest().searchParams.get('period')).toBe(all?null:'last7');expect(latest().searchParams.get('badge_all_time')).toBe('true');expect(count('Menunggu Kirim')).toBe('8');expect(count('Sedang Dikirim')).toBe('8');expect(count('Menunggu Konfirmasi Platform')).toBe('8');expect(summary().getByText(all?'Rp8.000':'Rp2.000')).toBeInTheDocument();expect(summary().getByText('Semua halaman · '+(all?8:2)+' pesanan')).toBeInTheDocument()})
   expect(within(screen.getByLabelText('Filter aktif')).getByText(all?'Semua Waktu':'7 Hari Terakhir')).toBeInTheDocument()
   fireEvent.click(filter());const dialog=screen.getByRole('dialog',{name:'Filter'})
   expect(within(dialog).getByLabelText('Periode')).toHaveValue(all?'all':'last7')
@@ -148,14 +152,15 @@ it('resets the period to the status default, synchronizes chips and totals, and 
  fireEvent.click(filter());const dialog=screen.getByRole('dialog',{name:'Filter'})
  fireEvent.change(within(dialog).getByLabelText('Periode'),{target:{value:'today'}})
  fireEvent.click(within(dialog).getByRole('button',{name:'Tampilkan Hasil'}))
- await waitFor(()=>expect(latest().searchParams.get('period')).toBe('today'))
+ await waitFor(()=>{expect(latest().searchParams.get('period')).toBe('today');expect(latest().searchParams.has('badge_all_time')).toBe(false);expect(count('Menunggu Kirim')).toBe('2')})
  const input=screen.getByLabelText('Nomor pesanan (semua halaman)')
  fireEvent.change(input,{target:{value:'BOOKED'}});fireEvent.click(screen.getByRole('button',{name:'Cari'}))
- await waitFor(()=>{expect(latest().searchParams.get('order_number')).toBe('BOOKED');expect(latest().searchParams.has('period')).toBe(false);expect(summary().getByText('Rp1.000')).toBeInTheDocument()})
+ await waitFor(()=>{expect(latest().searchParams.get('order_number')).toBe('BOOKED');expect(latest().searchParams.has('period')).toBe(false);expect(summary().getByText('Rp1.000')).toBeInTheDocument();expect(count('Menunggu Kirim')).toBe('1')})
  expect(within(screen.getByLabelText('Filter aktif')).getByText('Semua Waktu (Pencarian)')).toBeInTheDocument()
  fireEvent.change(input,{target:{value:''}});fireEvent.click(screen.getByRole('button',{name:'Cari'}))
- await waitFor(()=>{expect(latest().searchParams.get('period')).toBe('today');expect(summary().getByText('Rp2.000')).toBeInTheDocument()})
+ await waitFor(()=>{expect(latest().searchParams.get('period')).toBe('today');expect(summary().getByText('Rp2.000')).toBeInTheDocument();expect(count('Menunggu Kirim')).toBe('2')})
  expect(within(screen.getByLabelText('Filter aktif')).getByText('Hari Ini')).toBeInTheDocument()
  fireEvent.click(screen.getByRole('button',{name:'Filter pesanan: Menunggu Kirim'}))
  expect(latest().searchParams.get('period')).toBe('today')
+ expect(seen.some(u=>u.pathname==='/api/dashboard/order-counts')).toBe(false)
 })

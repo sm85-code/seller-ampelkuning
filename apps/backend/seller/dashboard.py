@@ -225,20 +225,23 @@ def selected_period(period, date_from, date_to):
         fail(422, str(exc))
 
 
-def period_orders(request, db, user, aid, store_id, query, bounds, *, include_total_value=False, order_number="", refresh_snapshot=False, print_status: PrintStatus="all"):
+def period_orders(request, db, user, aid, store_id, query, bounds, *, include_total_value=False, order_number="", refresh_snapshot=False, print_status: PrintStatus="all", badge_all_time=False):
     allowed = scope_for(db, user, aid, "orders", store_id)
     outcome = "failed"
     try:
         args={"query":query,"range":bounds,"shop_ids":allowed}
         if include_total_value:
-            result = snapshot_orders(db,aid,query,bounds,allowed,order_number,refresh_snapshot,print_status)
+            result = snapshot_orders(db,aid,query,bounds,allowed,order_number,refresh_snapshot,print_status,badge_all_time)
             if order_number and not result["total"]:
                 # Exact lookup only, never a complete upstream list. Commit queued
                 # refresh requests before contacting the account-bound broker.
                 db.commit()
                 live = run_account(db,request.app.state.broker,aid,"_dashboard_order_number",
                                    {"query":query,"order_number":order_number,"shop_ids":allowed})
+                cached_submit_count=result["status_counts"]["submit_platform"]
                 result = live_number_result(db,aid,query,allowed,order_number,live,print_status)
+                if query["tab"]!="submitPlatform":
+                    result["status_counts"]["submit_platform"]=cached_submit_count
         else:
             result = run_account(db, request.app.state.broker, aid, "_dashboard_period_orders",args)
         db.refresh(user)
@@ -264,10 +267,10 @@ def orders(request: Request, account_id: str, platform: str = "", tab: str = "al
            user: User = Depends(current), db: DB = Depends(db_dep), prefer_snapshot: bool = False,
            period: Period = "all", date_from: date | None = None, date_to: date | None = None,
            include_total_value: bool = False, order_number: str = "", refresh_snapshot: bool = False,
-           print_status: PrintStatus = "all"):
+           print_status: PrintStatus = "all", badge_all_time: bool = False):
     bounds = None if order_number else selected_period(period, date_from, date_to)
-    if include_total_value or order_number or print_status != "all":
-        return period_orders(request,db,user,account_id,store_id,{"platform":platform,"tab":tab,"page":page,"page_size":page_size},bounds,include_total_value=True,order_number=order_number,refresh_snapshot=refresh_snapshot,print_status=print_status)
+    if include_total_value or order_number or print_status != "all" or badge_all_time:
+        return period_orders(request,db,user,account_id,store_id,{"platform":platform,"tab":tab,"page":page,"page_size":page_size},bounds,include_total_value=True,order_number=order_number,refresh_snapshot=refresh_snapshot,print_status=print_status,badge_all_time=badge_all_time)
     if bounds is not None:
         return period_orders(request, db, user, account_id, store_id,
                              {"platform": platform, "tab": tab, "page": page, "page_size": page_size}, bounds)

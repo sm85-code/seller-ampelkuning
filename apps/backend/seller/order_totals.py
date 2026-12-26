@@ -81,7 +81,6 @@ def normalized_row(row):
 
 
 def filter_rows(rows, platform, allowed, number, bounds):
-    lower,upper=native_bounds(*bounds) if bounds else (None,None)
     seen=set()
     result=[]
     for row in rows:
@@ -93,14 +92,22 @@ def filter_rows(rows, platform, allowed, number, bounds):
         seen.add(key)
         if (allowed is not None and str(row["shopId"]) not in allowed) or (number and row["platformOrderSn"]!=number):
             continue
-        if bounds:
-            try:
-                stamp=datetime.strptime(row.get("gmtOrderStart"),"%Y-%m-%d %H:%M:%S")
-            except (ValueError,TypeError):
-                return None
-            if not lower<=stamp<upper:
-                continue
         result.append(normalized_row(row))
+    return date_rows(result,bounds)
+
+
+def date_rows(rows,bounds):
+    if rows is None or not bounds:
+        return rows
+    lower,upper=native_bounds(*bounds)
+    result=[]
+    for row in rows:
+        try:
+            stamp=datetime.strptime(row.get("gmtOrderStart"),"%Y-%m-%d %H:%M:%S")
+        except (ValueError,TypeError):
+            return None
+        if lower<=stamp<upper:
+            result.append(row)
     return result
 
 
@@ -123,45 +130,65 @@ def lifecycle_tab(row):
     return None
 
 
-def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False,print_status: PrintStatus="all"):
+def merged_rows(db,aid,baseline,stamp,active,print_status):
+    if baseline is None:
+        return None
+    merged={str(row["opOrderPackageId"]):row for row in baseline}
+    # Overlay newer queues only. Absence from an active queue is not deletion.
+    for part,qstamp,_,_ in sorted(active.values(),key=lambda value:value[1] or stamp):
+        if part is not None and qstamp is not None and qstamp>stamp:
+            for row in part:
+                merged[str(row["opOrderPackageId"])]=row
+    return filter_prints(db,aid,list(merged.values()),print_status)
+
+
+def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False,print_status: PrintStatus="all",badge_all_time=False):
     validate(query,number)
     platforms=(query["platform"],) if query["platform"] else PLATFORMS
     tab=query["tab"]
     page,size=query["page"],query["page_size"]
     rows=[];stamps=[];missing=[];stale=False;pending=False
-    counts={"to_process":0,"to_ship":0,"shipping":0}
+    counts={"to_process":0,"to_ship":0,"shipping":0,"submit_platform":0}
+    badge_bounds=None if badge_all_time else bounds
     for platform in platforms:
         source,stamp,old,queued=snapshot_data(db,aid,"orders:"+platform,force)
         stale|=old;pending|=queued
-        filtered=filter_rows(source,platform,allowed,number,bounds) if source is not None else None
-        # A complete all-list remains the baseline. Overlay only newer, valid
-        # active snapshots; absence from an active queue is not a deletion.
+        # Read and validate each snapshot once. Both badge and list scopes
+        # share the same account/store/number validation and snapshot generation.
+        baseline=filter_rows(source,platform,allowed,number,None) if source is not None else None
         active={}
         for stage in ("waitProcess","submitPlatform"):
             queue,qstamp,qold,qqueued=snapshot_data(db,aid,"orders:"+platform+":"+stage,force)
-            part=filter_rows(queue,platform,allowed,number,bounds) if queue is not None else None
+            part=filter_rows(queue,platform,allowed,number,None) if queue is not None else None
             active[stage]=(part,qstamp,qold,qqueued)
             if tab=="all":
                 stale|=qold;pending|=qqueued
-        if filtered is not None:
-            merged={str(row["opOrderPackageId"]):row for row in filtered}
-            for part,qstamp,_,_ in sorted(active.values(),key=lambda value:value[1] or stamp):
-                if part is not None and qstamp is not None and qstamp>stamp:
-                    for row in part:
-                        merged[str(row["opOrderPackageId"])]=row
-            filtered=filter_prints(db,aid,list(merged.values()),print_status)
+        def scoped(date_bounds):
+            parts={stage:(date_rows(part,date_bounds),qstamp,qold,qqueued)
+                   for stage,(part,qstamp,qold,qqueued) in active.items()}
+            merged=merged_rows(db,aid,date_rows(baseline,date_bounds),stamp,parts,print_status)
+            submit=parts["submitPlatform"][0]
+            if submit is not None:
+                submit=filter_prints(db,aid,submit,print_status)
+            return merged,submit
+        filtered,submit=scoped(bounds)
+        badge_rows,badge_submit=(filtered,submit) if badge_bounds==bounds else scoped(badge_bounds)
         if filtered is None:
             missing.append(platform)
-            counts={key:None for key in counts}
         else:
             stamps.append(stamp)
-            for key,stage in (("to_process","waitProcess"),("to_ship","waitShip"),("shipping","waitReceiverConfirm")):
-                if counts[key] is not None:
-                    counts[key]+=sum(lifecycle_tab(row)==stage for row in filtered)
+        for key,stage in (("to_process","waitProcess"),("to_ship","waitShip"),("shipping","waitReceiverConfirm")):
+            if badge_rows is None:
+                counts[key]=None
+            elif counts[key] is not None:
+                counts[key]+=sum(lifecycle_tab(row)==stage for row in badge_rows)
+        if badge_submit is None:
+            counts["submit_platform"]=None
+        elif counts["submit_platform"] is not None:
+            counts["submit_platform"]+=len(badge_submit)
         if tab=="submitPlatform":
-            part,stamp,old,queued=active["submitPlatform"]
-            if part is not None:
-                part=filter_prints(db,aid,part,print_status)
+            part=submit
+            _,stamp,old,queued=active["submitPlatform"]
             stale|=old;pending|=queued
             if stamp is not None:
                 stamps.append(stamp)
@@ -185,7 +212,7 @@ def snapshot_orders(db,aid,query,bounds,allowed,number="",force=False,print_stat
             "per_marketplace_page":False,"scoped_total":allowed is not None,
             "source":"snapshot","synced_at":min(stamps) if stamps else None,
             "stale":stale or bool(missing),"refresh_pending":pending,"missing_platforms":missing,
-            "status_counts":counts,
+            "status_counts":counts,"status_counts_period":"all" if badge_bounds is None else "filtered",
             **({"date_from":bounds[0].isoformat(),"date_to":bounds[1].isoformat()} if bounds else {})}
 
 
@@ -199,8 +226,10 @@ def live_number_result(db,aid,query,allowed,number,live,print_status):
     counts={key:sum(lifecycle_tab(row)==stage for row in rows) for key,stage in
             (("to_process","waitProcess"),("to_ship","waitShip"),("shipping","waitReceiverConfirm"))}
     tab=query["tab"]
+    submit=permitted(live["submitPlatform"]) if tab=="submitPlatform" else None
+    counts["submit_platform"]=len(submit) if submit is not None else None
     if tab=="submitPlatform":
-        rows=permitted(live[tab])
+        rows=submit
     elif tab!="all":
         rows=[row for row in rows if lifecycle_tab(row)==tab]
     rows.sort(key=newest_order_key,reverse=True)
@@ -209,5 +238,5 @@ def live_number_result(db,aid,query,allowed,number,live,print_status):
     complete=page*size>=total
     return {"orders":rows[(page-1)*size:page*size],"total":total,**amount(rows),"page":page,"page_size":size,
             "complete":complete,"next_page":None if complete else page+1,"per_marketplace_page":False,
-            "scoped_total":allowed is not None,"source":"order_number_live","status_counts":counts,
+            "scoped_total":allowed is not None,"source":"order_number_live","status_counts":counts,"status_counts_period":"all",
             "stale":False,"refresh_pending":False,"missing_platforms":[]}
