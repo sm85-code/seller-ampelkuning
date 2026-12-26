@@ -5,6 +5,7 @@ from fastapi import APIRouter,Depends,Query,Request,HTTPException
 from sqlalchemy.orm import Session as DB
 from seller.auth import current,db_dep,fail,audit
 from seller.dashboard import scope_for
+from seller.store_visibility import filter_records, hidden_ids, inactive, overrides
 from seller.mcp_catalog import Platform, native_product_status
 from seller.models import SyncDataset,User,now
 from seller.sync_engine import eligible, valid_product_snapshot, fetch_snapshot, SyncError, empty_store_stamp
@@ -43,7 +44,7 @@ def search_snapshot(db,account_id,scope,platform,status,store_id,keyword,mode,pa
         fail(404,"Snapshot katalog belum tersedia. Sinkronkan produk terlebih dahulu.")
     stamp=slot.synced_at.replace(tzinfo=timezone.utc)
     stale=bool(slot.error_code) or stamp+timedelta(minutes=(slot.interval_minutes or 60)+5)<=now()
-    return {**filter_rows(slot.snapshot,scope,store_id,keyword,mode,page,page_size,native_status),
+    return {**filter_rows(filter_records(db,account_id,platform,slot.snapshot),scope,store_id,keyword,mode,page,page_size,native_status),
             "source":"EasyBoss snapshot","synced_at":slot.synced_at,"stale":stale,
             "error_code":slot.error_code,"sync_status":slot.status,
             "marketplace_synced_at":slot.marketplace_synced_at,"marketplace_error":slot.marketplace_error,
@@ -78,7 +79,7 @@ def live_catalog(broker,cookies,arguments):
     shops=xhr(broker,cookies,"stores",{"platform":platform})
     if not shops["complete"] or any(r.get("shopId") is None for r in shops["stores"]):
         raise BrokerError("Daftar toko belum lengkap")
-    ids=[str(r["shopId"]) for r in shops["stores"] if allowed is None or str(r["shopId"]) in allowed]
+    ids=[str(r["shopId"]) for r in shops["stores"] if (allowed is None or str(r["shopId"]) in allowed) and str(r["shopId"]) not in arguments.get("hidden_ids",()) and (not inactive(r) or str(r["shopId"]) in arguments.get("shown_ids",()))]
     args=(allowed,"",arguments["keyword"],arguments["mode"],q["page"],q["page_size"],arguments["native_status"])
     if not ids or (arguments["native_status"] and arguments["native_status"]!=native_product_status(status)):
         return filter_rows([], *args)
@@ -118,12 +119,14 @@ def catalog(request:Request,account_id:str,platform:Platform="shopee",status:Lit
         try:
             result=run_account(db,request.app.state.broker,account_id,"_dashboard_product_catalog",{
                 "query":{"platform":platform,"status":status,"keyword":"","page":page,"page_size":page_size},
-                "shop_ids":allowed,"keyword":keyword,"mode":search_by,"native_status":native_status,"verify_stock":True})
+                "shop_ids":allowed,"hidden_ids":hidden_ids(db,account_id,platform),"shown_ids":[sid for sid,hide in overrides(db,account_id,platform).items() if not hide],"keyword":keyword,"mode":search_by,"native_status":native_status,"verify_stock":True})
             db.refresh(user)
             db.flush()
             db.expire_all()
             if scope_for(db,user,account_id,"products",store_id or None)!=allowed:
                 fail(403,"Izin toko berubah. Muat ulang katalog.")
+            from seller.store_directory import filter_response
+            result=filter_response(db,account_id,platform,result)
             slot=db.get(SyncDataset,(account_id,dataset))
             result={**result,"source":"live","synced_at":now(),"stale":False,
                     "sync_status":slot.status if slot else "not_synced","error_code":slot.error_code if slot else None,"marketplace_synced_at":None,"marketplace_error":"marketplace_unverified"}

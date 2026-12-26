@@ -14,6 +14,7 @@ from seller.native_actions import (PRODUCT_SYNC, PRODUCT_STATUS, ORDER_SYNC, ORD
                                    ensure_success, store_check, NativeStore)
 from seller.auth import audit
 from seller.crypto import SecretError
+from seller.store_visibility import visible_rows, is_hidden
 
 PRODUCT_INTERVAL = timedelta(hours=3)
 ORDER_INTERVAL = timedelta(minutes=5)
@@ -159,12 +160,15 @@ def step(db, broker, aid, dataset, token, priority, requested):
                         raise BrokerError('incomplete shop directory')
                     if any(not s.get('shopId') for s in shops['stores']):
                         raise BrokerError('invalid shop directory')
-                    state['stores']=[str(s['shopId']) for s in shops['stores']]
-                    if len(set(state['stores']))!=len(state['stores']):
+                    ids=[str(s['shopId']) for s in shops['stores']]
+                    if len(set(ids))!=len(ids):
                         raise BrokerError('duplicate shops')
+                    state['stores']=[str(s['shopId']) for s in visible_rows(db,aid,platform,shops['stores']) if not is_hidden(db,aid,platform,s['shopId'])]
                     state['index'], state['phase']=0,'next'
                     return save(state) if state['stores'] else finish()
                 sid=state['stores'][state['index']]
+                if is_hidden(db,aid,platform,sid):
+                    return advance()
                 if state['phase']=='next':
                     try:
                         store_check(broker,cookies,NativeStore(account_id=aid,platform=platform,store_id=sid))

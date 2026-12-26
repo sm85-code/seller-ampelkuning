@@ -6,6 +6,8 @@ from seller.mcp_catalog import resolve
 from seller.order_period import native_bounds
 from seller.order_totals import snapshot_data, filter_rows, amount
 from seller.sync_engine import PLATFORMS
+from seller.store_visibility import filter_records
+from seller.models import VerifiedStoreDirectory
 
 FINANCE_FIELDS=("exchangedEscrowAmount","exchangedOrderAlreadySettledAmountTotal",
                 "exchangedOrderUnSettledAmountTotal","exchangedCostAmount","exchangedRefundAmount")
@@ -95,6 +97,7 @@ def report_summary(db,aid,native,bounds,basis):
     pending=False
     missing=[]
     empty_marketplaces=[]
+    finance_unverified=[]
     for platform,finance in native.items():
         if finance.get("no_stores") is True:
             empty_marketplaces.append(platform)
@@ -103,7 +106,7 @@ def report_summary(db,aid,native,bounds,basis):
         rows,stamp,old,queued=snapshot_data(db,aid,"orders:"+platform)
         stale|=old
         pending|=queued
-        sales=sales_values(period_rows(rows,platform,bounds,basis) if rows is not None else None)
+        sales=sales_values(period_rows(filter_records(db,aid,platform,rows),platform,bounds,basis) if rows is not None else None)
         if stamp is not None:
             stamps.append(stamp)
         if sales["orderCount"] is None:
@@ -113,6 +116,10 @@ def report_summary(db,aid,native,bounds,basis):
         empty=finance.get("orderCount") in (0,"0")
         amounts={key:amount([{"orderAmount":finance[key]}])["total_order_amount"]
                  if finance.get(key) is not None else ("0" if empty else None) for key in FINANCE_FIELDS}
+        directory=db.get(VerifiedStoreDirectory,(aid,platform))
+        if directory and directory.removed_ids:
+            amounts=dict.fromkeys(FINANCE_FIELDS)
+            finance_unverified.append(platform)
         parts.append({**sales,**amounts})
     result={}
     for key in COUNT_FIELDS:
@@ -120,4 +127,4 @@ def report_summary(db,aid,native,bounds,basis):
     for key in AMOUNT_FIELDS:
         result[key]=format(sum((Decimal(p[key]) for p in parts),Decimal(0)),"f") if all(p[key] is not None for p in parts) else None
     return {**result,"source":"snapshot_and_easyboss","synced_at":min(stamps) if stamps else None,
-            "stale":stale or bool(missing),"refresh_pending":pending,"missing_platforms":missing,"empty_marketplaces":empty_marketplaces}
+            "stale":stale or bool(missing),"refresh_pending":pending,"missing_platforms":missing,"empty_marketplaces":empty_marketplaces,"finance_unverified_platforms":finance_unverified}

@@ -401,6 +401,9 @@ def invoke(db,broker,user,name,arguments,scope):
             if key!="status" or name!="easyboss_account_status":
                 resolve(key,params)
             value=run_account(db,broker,args.account_id,key,params)
+            if key!="stores":
+                from seller.store_directory import filter_response
+                value=filter_response(db,args.account_id,params.get("platform"),value)
             if name=="easyboss_get_product_detail":
                 matches=[p for p in value["products"] if args.item_id in (str(p.get("itemId","")),str(p.get("platformItemId","")))]
                 if len(matches)>1:

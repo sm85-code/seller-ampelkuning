@@ -21,12 +21,12 @@ PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status",
                 "itemNum","sellCnt","ratingStar","isPreSell","saleAttrNames","packageDimensionUnit","gmtPlatformCreate","gmtPlatformModified")
 SKU_FIELDS=("itemSkuId","platformSkuId","skuSubName","outerSkuId","salePrice","originalPrice","stock","picUrl",
             "saleAttrValues","reservedStock","status","packageLength","packageWidth","packageHeight","packageWeight")
-COLLECT_ITEM_FIELDS=("commonCollectBoxDetailId","title","sourceItemId","source","price","minSkuPrice","maxSkuPrice",
+COLLECT_ITEM_FIELDS=("shopId","platform","commonCollectBoxDetailId","title","sourceItemId","source","price","minSkuPrice","maxSkuPrice",
                      "salePrice","minSkuSalePrice","maxSkuSalePrice","currency","stock","status","gmtCreate")
 WAREHOUSE_FIELDS=("warehouseId","warehouseName","isDefault","isNegativeInventory","isDefaultReturnWarehouse","sort","gmtCreate","gmtModified")
 WAREHOUSE_PROVIDER_FIELDS=("thirdWarehouseProviderId","providerCode","providerName","isRecommend","isEnablePushGoods","isPlatformWarehouse","providerPlatform","status","isThirdWarehouseLogistics")
 WAREHOUSE_GOODS_FIELDS=("goodsSkuId","goodsName","goodsSkuSubName","goodsSkuOuterId","goodsSkuCustomCode","goodsMode","goodsStatus","goodsGroupName","purchasePrice","stockNum","availableStockNum","faultyStockNum","lockedStockNum","onWayNum","onPlanNum","weight","length","width","height")
-SOURCE_FIELDS=("source","sourceName","platform","site","name")
+SOURCE_FIELDS=("shopId","source","sourceName","platform","site","name")
 ORDER_FIELDS=("opOrderPackageId","shopId","appPackageOperateStatus","gmtLastDelivery","shopName","platformShopName",
               "platformPackageId","appPackageNo","platformPackageNo","logisticsNo","logisticsCompany","logisticsMethod",
               "deliveryOption","itemQuantity","itemVariety","gmtPrintWaybill","gmtDelivery","gmtFinish","gmtReadyToShip",
@@ -295,7 +295,7 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
         items=[]
         seen=set()
         for row in rows(result,"detailList"):
-            item=string_ids(project(row,COLLECT_ITEM_FIELDS,secrets),("commonCollectBoxDetailId","sourceItemId"))
+            item=string_ids(project(row,COLLECT_ITEM_FIELDS,secrets),("commonCollectBoxDetailId","sourceItemId","shopId"))
             identifier=item.get("commonCollectBoxDetailId")
             if not isinstance(identifier,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",identifier) or identifier in seen:
                 raise BrokerError("Identitas item Collect Box tidak valid")
@@ -425,6 +425,9 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
         return {**account_status(db, a), "session_status": "verified"}
     if key == "tracking_detail":
         from seller.tracking import trace_details
+        from seller.store_directory import policy
+        if policy(db,a.id).missing(arguments["store_id"]):
+            raise Denied("Toko sudah tidak terdaftar di EasyBoss")
         return trace_details(broker,cookies,TrackingDetail.model_validate(arguments))
     _, args = resolve(key, arguments)
     from seller.remaining_reads import REMAINING_READS, verified_remaining_read

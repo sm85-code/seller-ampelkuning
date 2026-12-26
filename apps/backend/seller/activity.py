@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select, or_, and_, func, case, literal, union_all
 from sqlalchemy.orm import Session as DB
 from seller.auth import current, db_dep, clean_detail, fail
+from seller.store_directory import visible_history
 from seller.service import allowed as service_allowed, user_allowed
 from seller.models import AuditLog, User, EasyBossAccount, StaffScope, OrderWriteIntent, ProductWriteIntent
 
@@ -221,7 +222,7 @@ def activity(actor_id: str | None = None, account_id: str | None = None,
              user: User = Depends(current), db: DB = Depends(db_dep)):
     if not user_allowed(db,user,"activity"):
         fail(403,"Modul riwayat tidak aktif.")
-    scope = scoped(user)
+    scope = and_(scoped(user),visible_history(db,AuditLog.account_id,AuditLog.store_id))
     if user.role == "staff":
         permitted = []
         for grant in db.scalars(select(StaffScope).where(StaffScope.user_id == user.id)):
@@ -298,7 +299,7 @@ def changes(page: int = Query(1,ge=1), page_size: int = Query(25,ge=1,le=100),
     products = select(literal("produk").label("type"),p.account_id,p.store_id,p.product_id.label("target"),
                       p.kind,p.value_hash.label("key"),p.created_at).where(intent_scope(p,p.product_id,user))
     union = union_all(orders,products).subquery()
-    query = select(union)
+    query = select(union).where(visible_history(db,union.c.account_id,union.c.store_id))
     if user.role == "staff":
         # Filter store grants before pagination; JSON membership differs across SQLite and Postgres.
         conditions = []

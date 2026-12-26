@@ -24,6 +24,7 @@ export function combinePlatformRows(results:{platform:string;data:Row}[],field:s
   native_statuses:nativeStatuses,can_refresh:field==='products'&&results.some(x=>x.data.can_refresh===true),
   ...(field==='products'?{marketplace_synced_at:marketStamps.length===results.length?marketStamps[0]:null,marketplace_error:results.some(x=>!!x.data.marketplace_error),marketplace_failed_stores:[...new Set(results.flatMap(x=>Array.isArray(x.data.marketplace_failed_stores)?x.data.marketplace_failed_stores as string[]:[]))],catalog_refresh_platforms:results.filter(x=>x.data.can_refresh===true).map(x=>x.platform),
    sync_status:results.some(x=>['queued','running'].includes(String(x.data.sync_status)))?'running':results.some(x=>x.data.sync_status==='failed')?'failed':'success'}:{}),
+  ...(field==='stores'?{can_manage_visibility:results.every(x=>x.data.can_manage_visibility===true)}:{}),
   per_marketplace_page:true}
 }
 
