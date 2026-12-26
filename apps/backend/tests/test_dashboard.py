@@ -195,8 +195,8 @@ def test_home_snapshot_summary(dashboard,monkeypatch):
         d.commit()
     r=get(c,"overview",**flags).json()
     assert r["source"]=="snapshot" and r["stale"] and r["refresh_pending"]
-    assert r["totals"]=={"store_count":6,"active_store_count":3,"orders_to_process":3,"orders_to_ship":3,"orders_shipping":3,"orders_today":18,"turnover_today":"18000"}
-    assert all(p["orders_today"]==6 and p["turnover_today"]=="6000" for p in r["platforms"])
+    assert r["totals"]=={"store_count":3,"active_store_count":3,"orders_to_process":3,"orders_to_ship":3,"orders_shipping":3,"orders_today":9,"turnover_today":"18000"}
+    assert all(p["orders_today"]==3 and p["turnover_today"]=="6000" for p in r["platforms"])
     assert r["write_mode"]["user_can_write_orders"] and r["account"]["connection"]=="terhubung"
     scoped=get(session("staff"),"overview",**flags).json()
     assert scoped["scope_filtered"] and scoped["totals"]["orders_today"]==9 and scoped["totals"]["turnover_today"]=="18000"

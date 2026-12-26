@@ -35,8 +35,8 @@ function DatasetRow({slot,superAdmin,online,busy,onQueue}:{slot:Slot;superAdmin:
    <strong className={'status-badge status-'+(slot.status==='success'?'ok':slot.status==='failed'?'failed':'pending')}>{stateLabels[slot.status]||slot.status}</strong>
   </header>
   <dl className="dataset-times">
-   <div><dt>Diperbarui di EasyBoss</dt><dd>{slot.marketplace_synced_at?date(slot.marketplace_synced_at):domain==='products'||domain==='orders'?'Belum Terverifikasi':'—'}</dd></div>
-   <div><dt>Diperbarui di Seller</dt><dd>{date(slot.synced_at)}</dd></div>
+   <div><dt>Diperbaharui di EasyBoss</dt><dd>{slot.marketplace_synced_at?date(slot.marketplace_synced_at):domain==='products'||domain==='orders'?'Belum Terverifikasi':'—'}</dd></div>
+   <div><dt>Diperbaharui di Seller</dt><dd>{date(slot.synced_at)}</dd></div>
    <div><dt>Jadwal Berikutnya</dt><dd>{date(slot.next_due_at,true)}</dd></div>
   </dl>
   {slot.status==='queued'&&!!slot.priority&&<small className="muted">{(slot.priority??0)>=3?'Prioritas Perubahan Produk':slot.priority===2?'Prioritas Manual':'Prioritas Awal'}</small>}

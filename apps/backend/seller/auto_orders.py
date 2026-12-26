@@ -1,17 +1,20 @@
 """Local opt-in order automation. No cancellation, dispatch, or native rule mutations."""
 import re
+import time
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
-from seller.easyboss import BrokerError,Denied
+from sqlalchemy.orm.exc import ObjectDeletedError
+from seller.easyboss import BrokerError,Denied,RateLimited
 from seller.models import AutoOrderRule,EasyBossAccount,User,OrderWriteIntent,now
 from seller.service import allowed
+from seller.store_visibility import is_hidden, inactive
 from seller.mcp_read import run_account,normalized_status
 from seller.order_recovery import may_preview
 
-MAX_PAGES=3
-MAX_PER_SCAN=5
-INTERVAL=timedelta(minutes=5)
+INTERVAL=timedelta(minutes=3)
+STORE_TTL=900
+ORDER_PAUSE=0.5
 READY={"shopee":"READY_TO_SHIP","tiktok":"AWAITING_SHIPMENT","lazada":"pending"}
 # Package lifecycle is not the order lifecycle. The first two values below
 # are observed in complete EasyBoss waitProcess payloads. Keep the existing
@@ -57,46 +60,78 @@ def candidate(row,rule):
             and row.get("platformPackageStatus") in READY_PACKAGE[rule.platform]
             and (not rule.courier or (row.get("logisticsCompany") or row.get("logisticsName"))==rule.courier))
 
-def verify_store(db,broker,rule):
-    data=run_account(db,broker,rule.account_id,"stores",{"platform":rule.platform})
+class CycleReads:
+    """Worker-local cache; never share data across accounts or platforms."""
+    def __init__(self):
+        self.entries={}
+
+    def read(self,key,ttl,load):
+        entry=self.entries.get(key)
+        if entry is None or time.monotonic()>=entry[0]:
+            entry=(time.monotonic()+ttl,load())
+            self.entries[key]=entry
+        return entry[1]
+
+    def clear(self):
+        self.entries.clear()
+
+def verify_store(db,broker,rule,cache=None):
+    if is_hidden(db,rule.account_id,rule.platform,rule.store_id):
+        raise Denied("Toko disembunyikan")
+    load=lambda:run_account(db,broker,rule.account_id,"stores",{"platform":rule.platform})
+    data=load() if cache is None else cache.read(("stores",rule.account_id,rule.platform),STORE_TTL,load)
     matches=[r for r in data["stores"] if str(r.get("shopId"))==rule.store_id]
-    if not data["complete"] or len(matches)!=1 or matches[0].get("status")!="normal" or (
+    if not data["complete"] or len(matches)!=1 or matches[0].get("status")!="normal" or inactive(matches[0]) or (
             rule.platform=="tiktok" and matches[0].get("operational_status")!="active"):
         raise Denied("Toko belum terverifikasi aktif")
     return matches[0]
 
-def native_conflict(db,broker,rule):
-    data=run_account(db,broker,rule.account_id,"order_auto_pack_rules",{})
+def native_conflict(db,broker,rule,cache=None):
+    load=lambda:run_account(db,broker,rule.account_id,"order_auto_pack_rules",{})
+    data=load() if cache is None else cache.read(("native",rule.account_id),INTERVAL.total_seconds(),load)
     if not data["complete"]:
         return True
     for row in data["rows"]:
         if row.get("isEnabled") in (False,0,"0"):
             continue
-        if row.get("isApplyAllShop") not in (False,0,"0") or not isinstance(row.get("shopIds"),list) or rule.store_id in row["shopIds"]:
+        if row.get("isApplyAllShop") not in (False,0,"0") or not isinstance(row.get("shopIds"),list) or rule.store_id in map(str,row["shopIds"]):
             return True
     return False
 
-def scan(db,broker,rule):
-    found=[];seen=set();total=None
-    for page in range(1,MAX_PAGES+1):
-        data=run_account(db,broker,rule.account_id,"orders",{"platform":rule.platform,"tab":"waitProcess","page":page,"page_size":50})
+def queue_rows(db,broker,rule,heartbeat):
+    rows=[];total=None;page=1
+    while True:
+        heartbeat()
+        data=run_account(db,broker,rule.account_id,"_automation_orders",{"platform":rule.platform,"tab":"waitProcess","page":page,"page_size":50})
+        if type(data["total"]) is not int or data["total"]<0:
+            raise BrokerError("Jumlah antrean tidak valid")
         if total is None:
             total=data["total"]
         if data["total"]!=total:
             raise BrokerError("Antrean berubah selama pemeriksaan")
-        for row in data["orders"]:
-            if not candidate(row,rule):
-                continue
-            order=row.get("platformOrderSn")
-            if not isinstance(order,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",order) or order in seen:
-                raise BrokerError("Identitas pesanan ambigu")
-            seen.add(order)
-            intent=db.get(OrderWriteIntent,(rule.account_id,rule.store_id,order))
-            if intent is None or may_preview(db,intent):
-                found.append(order)
+        if (len(data["orders"])!=min(50,max(0,total-(page-1)*50))
+                or data["complete"]!=(page*50>=total)):
+            raise BrokerError("Halaman antrean tidak lengkap")
+        rows.extend(data["orders"])
         if data["complete"]:
-            return found,True
-    return found,False
+            return rows
+        page+=1
+
+def scan(db,broker,rule,cache=None,heartbeat=lambda:None):
+    load=lambda:queue_rows(db,broker,rule,heartbeat)
+    rows=load() if cache is None else cache.read(("queue",rule.account_id,rule.platform),INTERVAL.total_seconds(),load)
+    found=[];seen=set()
+    for row in rows:
+        if not candidate(row,rule):
+            continue
+        order=row.get("platformOrderSn")
+        if not isinstance(order,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",order) or order in seen:
+            raise BrokerError("Identitas pesanan ambigu")
+        seen.add(order)
+        intent=db.get(OrderWriteIntent,(rule.account_id,rule.store_id,order))
+        if intent is None or may_preview(db,intent):
+            found.append(order)
+    return found,True
 
 def guard(db,target,actor_id,generation,row,info):
     from seller.order_actions import blocked
@@ -104,6 +139,8 @@ def guard(db,target,actor_id,generation,row,info):
     if not rule or not rule.enabled or rule.generation!=generation or rule.actor_id!=actor_id or not within_hours(rule):
         raise Denied("Aturan otomasi berubah atau di luar jam operasi")
     managing_actor(db,rule)
+    if is_hidden(db,rule.account_id,rule.platform,rule.store_id):
+        raise Denied("Toko disembunyikan")
     # A blank package field must not overwrite tracking/hold evidence in
     # orderInfo (or vice versa). Recheck the raw package at both write gates.
     if blocked(row,info) or any(has_blocking_evidence(source) for source in (row,info)) or not candidate({**info,**row},rule):
@@ -115,8 +152,10 @@ def view(rule):
             "start_hour":rule.start_hour,"end_hour":rule.end_hour,"courier":rule.courier,
             "next_due_at":rule.next_due_at,"last_run_at":rule.last_run_at,"last_result":rule.last_result}
 
-def run_one(db,broker):
+def run_one(db,broker,cache=None,heartbeat=lambda:None):
     from seller.order_actions import ArrangeOrder,execute
+    from seller.real_login import LoginProblem
+    cache=cache if cache is not None else CycleReads()
     rule=db.scalar(select(AutoOrderRule).where(AutoOrderRule.enabled==True,AutoOrderRule.next_due_at<=now())
                    .order_by(AutoOrderRule.next_due_at).limit(1).with_for_update(skip_locked=True))
     if rule is None:
@@ -133,26 +172,51 @@ def run_one(db,broker):
             result["state"]="outside_hours"
         else:
             stage="store_verification"
-            verify_store(db,broker,rule)
+            verify_store(db,broker,rule,cache)
             stage="native_rule_check"
-            if native_conflict(db,broker,rule):
+            if native_conflict(db,broker,rule,cache):
                 result["state"]="native_rule_conflict"
             else:
                 stage="order_scan"
-                orders,complete=scan(db,broker,rule)
+                orders,complete=scan(db,broker,rule,cache,heartbeat)
                 result.update(eligible=len(orders),scan_complete=complete)
-                for order in orders[:MAX_PER_SCAN]:
+                for index,order in enumerate(orders):
+                    heartbeat()
+                    if index:
+                        time.sleep(ORDER_PAUSE)
+                    if native_conflict(db,broker,rule,cache):
+                        result["state"]="native_rule_conflict"
+                        break
                     target=ArrangeOrder(account_id=key[0],store_id=key[1],order_id=order,method="platform_default")
                     try:
                         dry=execute(db,broker,actor,"arrange",target,channel="system",auto_generation=generation)
                         confirmed=target.model_copy(update={"dry_run":False,"confirm":True,"intent_token":dry["intent_token"]})
                         execute(db,broker,actor,"arrange",confirmed,channel="system",auto_generation=generation)
                         result["processed"]+=1
+                    except (RateLimited,LoginProblem) as exc:
+                        if isinstance(exc,LoginProblem) and exc.code!="rate_limited":
+                            if db.get(OrderWriteIntent,(*key,order)):
+                                result["uncertain"]+=1
+                                break
+                            result["skipped"]+=1
+                            continue
+                        if db.get(OrderWriteIntent,(*key,order)):
+                            result["uncertain"]+=1
+                        raise
                     except (Denied,BrokerError):
                         if db.get(OrderWriteIntent,(*key,order)):
                             result["uncertain"]+=1
                             break
                         result["skipped"]+=1
+    except (RateLimited,LoginProblem) as exc:
+        if isinstance(exc,LoginProblem) and exc.code!="rate_limited":
+            result.update(state="blocked",blocked_reason="upstream_unavailable")
+        else:
+            result.update(state="rate_limited",retry_after_seconds=exc.retry_after if isinstance(exc,RateLimited) else 3600)
+            cache.clear()
+    except ObjectDeletedError:
+        db.rollback()
+        return True
     except (Denied,BrokerError) as exc:
         result["state"]="blocked"
         result["blocked_reason"]=stage if isinstance(exc,Denied) else "upstream_unavailable"
@@ -161,4 +225,6 @@ def run_one(db,broker):
         current.last_result=result
         current.last_run_at=now()
     db.commit()
+    if result["state"]=="rate_limited":
+        raise RateLimited(result["retry_after_seconds"])
     return True

@@ -331,7 +331,8 @@ def refresh_one(db, broker, marketplace=False):
             if not shops.get('complete') or shops.get('total')!=len(shops.get('stores',[])):
                 raise SyncError('incomplete_source')
             records=[]
-            for shop in shops['stores']:
+            from seller.store_visibility import visible_rows
+            for shop in visible_rows(db,account_id,platform,shops['stores']):
                 sid=str(shop['shopId'])
                 def shop_read(key,args):
                     result=read('_dashboard_product_catalog',{'query':args,'shop_ids':[sid],
@@ -351,20 +352,28 @@ def refresh_one(db, broker, marketplace=False):
         else:
             records = fetch_snapshot(dataset, read)
         push_enabled = dataset.startswith("orders:") and not dataset.endswith(":submitPlatform") and push_config() is not None
-        if push_enabled:
-            db.get(EasyBossAccount, account_id, with_for_update=True)
+        # Serialize snapshot publication with directory reconciliation.
+        db.get(EasyBossAccount, account_id, with_for_update=True)
         slot = owned_slot(db, account_id, dataset, token)
         if not eligible(db, account_id, dataset):
             db.rollback()
             raise SyncError("access_disabled")
+        from seller.store_directory import reconcile, policy
+        if domain == "stores":
+            reconcile(db, account_id, platform, records)
+        else:
+            records = policy(db, account_id).filter(records, platform or None)
         if push_enabled:
-            queue_orders(db,slot,records,notify=dataset.endswith(":waitProcess"))
+            from seller.store_visibility import filter_records
+            queue_orders(db,slot,filter_records(db,account_id,platform,records),notify=dataset.endswith(":waitProcess"))
         stamp = now()
         slot.snapshot, slot.row_count = records, len(records)
         slot.status, slot.error_code, slot.priority = "success", None, AUTOMATIC
         if marketplace and domain in ('products','orders'):
             slot.marketplace_error=native_error or ("marketplace_pending" if native_status=="pending" else None)
-            slot.marketplace_failed_stores=failed_stores
+            current=policy(db,account_id)
+            slot.marketplace_failed_stores=[sid for sid in failed_stores
+                                            if not current.missing(sid,platform if domain=="products" else None)]
             if native_stamp is not None:
                 slot.marketplace_synced_at=native_stamp
             if native_status=='failed' or native_error:

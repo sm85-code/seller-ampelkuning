@@ -7,6 +7,7 @@ from seller.auth import Input,current,db_dep,authorize,fail,audit
 from seller.models import AutoOrderRule,User,uid,now
 from seller.mcp_catalog import Platform
 from seller.easyboss import Denied,BrokerError
+from seller.store_visibility import is_hidden
 from seller.auto_orders import verify_store,native_conflict,scan,view
 
 router=APIRouter(prefix="/api/dashboard/order-automation")
@@ -35,7 +36,7 @@ def access(db,user,aid,write=False):
 def rules(account_id:str,user:User=Depends(current),db:DB=Depends(db_dep)):
     access(db,user,account_id)
     items=db.scalars(select(AutoOrderRule).where(AutoOrderRule.account_id==account_id).order_by(AutoOrderRule.store_id))
-    return {"rules":[view(r) for r in items]}
+    return {"rules":[view(r) for r in items if not is_hidden(db,account_id,r.platform,r.store_id)]}
 
 def validate(payload):
     if payload.start_hour>=payload.end_hour:
@@ -73,6 +74,9 @@ def save(payload:RuleInput,request:Request,user:User=Depends(current),db:DB=Depe
     from seller.models import EasyBossAccount
     db.get(EasyBossAccount,payload.account_id,with_for_update=True)
     access(db,user,payload.account_id,payload.enabled)
+    from seller.store_directory import policy
+    if policy(db,payload.account_id).missing(payload.store_id,payload.platform):
+        fail(409,"Toko sudah tidak terdaftar di EasyBoss.")
     rule=db.get(AutoOrderRule,key,populate_existing=True)
     if rule is None:
         rule=AutoOrderRule(account_id=key[0],store_id=key[1],platform=payload.platform)

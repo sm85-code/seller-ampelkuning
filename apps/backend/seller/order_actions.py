@@ -18,7 +18,7 @@ from sqlalchemy import select, delete
 from sqlalchemy.exc import IntegrityError, OperationalError
 from seller.auth import audit
 from seller.crypto import SecretError
-from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired, ORIGIN, session_expired_response
+from seller.easyboss import AccountContext, BrokerError, Denied, IdentityMismatch, SessionExpired, ORIGIN, session_expired_response, RateLimited, check_rate_limit
 from seller.mcp_catalog import Args, ShippingSelection
 from seller.mcp_oauth import expired
 from seller.mcp_read import safe_value, run_account, invalidate_rejected_read_session
@@ -68,6 +68,9 @@ def check_access(db, actor_id, target, write):
     a = db.get(EasyBossAccount, target.account_id, populate_existing=True)
     if not user or not a or not a.upstream_id:
         raise Denied("Akun tidak tersedia")
+    from seller.store_directory import policy
+    if policy(db,a.id).missing(target.store_id):
+        raise Denied("Toko sudah tidak terdaftar di EasyBoss")
     if not service_allowed(db, user, a.owner_id, "orders"):
         raise Denied("Modul atau masa layanan tidak aktif.")
     grants = []
@@ -113,6 +116,7 @@ def xhr(broker, cookies, key, order_id, package_id=None, tab="all", params=None)
             with client.stream("POST", ORIGIN + path, data=data, headers={
                 "Accept": "application/json", "X-Requested-With": "XMLHttpRequest",
                 "User-Agent": "Mozilla/5.0"}) as res:
+                check_rate_limit(status=res.status_code,retry_after=res.headers.get("Retry-After"))
                 if res.status_code in (401, 403):
                     raise SessionExpired("Sesi ditolak")
                 if res.status_code != 200 or "application/json" not in res.headers.get("content-type", "").lower():
@@ -131,6 +135,7 @@ def xhr(broker, cookies, key, order_id, package_id=None, tab="all", params=None)
         raise BrokerError("Permintaan EasyBoss gagal") from None
     if not isinstance(result, dict):
         raise BrokerError("EasyBoss menolak permintaan")
+    check_rate_limit(data=result)
     if session_expired_response(result):
         raise SessionExpired("Sesi EasyBoss kedaluwarsa")
     if key == "options" and result.get("errors"):
@@ -366,6 +371,8 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                     try:
                         result = xhr(broker, cookies, "arrange", target.order_id, pid, params=arrange)
                         validate_arranged(result, pid)
+                    except RateLimited:
+                        raise
                     except BrokerError as exc:
                         if arranged(row,info) or not confirm_readback(broker,cookies,target,pid,info.get("platform")):
                             if isinstance(exc,ShippingPendingError):

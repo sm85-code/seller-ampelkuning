@@ -16,6 +16,24 @@ LOCK_TIMEOUT = 30.0
 class BrokerError(RuntimeError):
     pass
 
+class RateLimited(BrokerError):
+    def __init__(self,retry_after=180):
+        self.retry_after=retry_after
+        super().__init__("EasyBoss membatasi permintaan")
+
+def check_rate_limit(*,status=None,retry_after=None,data=None):
+    if status==429:
+        try:
+            seconds=max(0,int(retry_after))
+        except (TypeError,ValueError):
+            seconds=180
+        raise RateLimited(seconds)
+    if data is not None:
+        message=" ".join(str(data.get(k) or "") for k in ("result","msg","message","errorCode","error","reason","errors")).casefold()
+        if (str(data.get("code"))=="429" or str(data.get("errorCode"))=="429"
+                or any(word in message for word in ("toomanyrequest","too many request","rate limit","terlalu banyak permintaan","请求太频繁","请求过于频繁"))):
+            raise RateLimited()
+
 class Denied(BrokerError):
     pass
 
@@ -121,6 +139,7 @@ class SessionBroker:
         try:
             with httpx.Client(cookies=jar, transport=self._transport, trust_env=False, follow_redirects=False, timeout=20.0) as client:
                 with client.stream(method, ORIGIN + path, headers={"Accept":"application/json"}) as response:
+                    check_rate_limit(status=response.status_code,retry_after=response.headers.get("Retry-After"))
                     if response.status_code in (401, 403):
                         raise SessionExpired("session rejected")
                     if response.status_code != 200:
@@ -137,6 +156,8 @@ class SessionBroker:
             raise
         except Exception:
             raise BrokerError("upstream request failed") from None
+        if isinstance(result,dict):
+            check_rate_limit(data=result)
         if isinstance(result, dict) and session_expired_response(result):
             raise SessionExpired("session rejected")
         if not isinstance(result, dict) or result.get("result") is not True:

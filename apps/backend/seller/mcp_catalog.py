@@ -96,6 +96,11 @@ class Orders(Page):
     platform: Literal["","shopee","tiktok","lazada"] = ""
     tab: Literal["waitProcess","waitShip","submitPlatform","waitReceiverConfirm","finished","closed","all"] = "all"
 
+class AutomationOrders(Orders):
+    page: int = Field(1,ge=1)
+    platform: Platform
+    tab: Literal["waitProcess"] = "waitProcess"
+
 class Tracking(Page):
     status: Literal["normal","pause"] = "normal"
     format: Literal["rows","csv"] = "rows"
@@ -228,9 +233,12 @@ def metadata(key):
             "evidence":"ui_schema_empty_live_verified_2026_12_24" if key in WAREHOUSE_LISTS or key in EXTRA_LISTS or key in CONFIG_EMPTY_LIVE or key in PRODUCT_EMPTY_LIVE or key in REMAINING_EMPTY_LIVE or key=="warehouse_authorized_providers" or key in ("collect_box_items","warehouse_goods_single","warehouse_shelf_lookup","drafts_tiktok","drafts_lazada") else "live_verified_2026_12_23" if key=="tracking" else "live_verified_2026_12_24"}
 
 def resolve(key, arguments):
-    if key not in CATALOG:
-        raise Denied("Endpoint tidak diizinkan")
-    b=CATALOG[key]
+    if key=="_automation_orders":
+        b=Binding(CATALOG["orders"].method,CATALOG["orders"].path,AutomationOrders,"orders","Antrean internal otomasi")
+    else:
+        if key not in CATALOG:
+            raise Denied("Endpoint tidak diizinkan")
+        b=CATALOG[key]
     try:
         a=b.args.model_validate(arguments)
     except ValidationError:
@@ -261,7 +269,7 @@ def payload(key,a,shop_ids=()):
                 **({"platformOrderSns":a.order_number} if a.order_number else {})}
     if key=="stores":
         return {"platform":a.platform,"pageNo":1,"pageSize":1000}
-    if key=="orders":
+    if key in ("orders","_automation_orders"):
         return {"pageSize":a.page_size,"page":a.page,"appPackageTab":a.tab,"platform":a.platform,
                 "sortField":"gmtOrderStart","sortType":"desc"}
     if key=="order_counts":

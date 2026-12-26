@@ -537,9 +537,10 @@ def account_patch(id: str, payload: AccountPatch, user: User = Depends(super_adm
 
 @router.get("/admin/audit-logs")
 def logs(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
+    from seller.store_directory import visible_history
     return [{"id": a.id, "actor_id": a.actor_id, "account_id": a.account_id, "request_id": a.request_id,
              "operation": a.operation, "outcome": a.outcome, "order_id": a.order_id, "created_at": a.created_at}
-            for a in db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()))]
+            for a in db.scalars(select(AuditLog).where(visible_history(db,AuditLog.account_id,AuditLog.store_id)).order_by(AuditLog.created_at.desc()))]
 
 def grant_accounts(db, actor, grants):
     ids = set(grants.by_account())

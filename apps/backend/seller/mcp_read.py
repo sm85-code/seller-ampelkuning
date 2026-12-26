@@ -8,11 +8,11 @@ import time
 import httpx
 from urllib.parse import urlencode
 from sqlalchemy import select, func
-from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, IdentityMismatch, SessionExpired, ORIGIN, MAX_BYTES, session_expired_response
+from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, IdentityMismatch, SessionExpired, ORIGIN, MAX_BYTES, session_expired_response, RateLimited, check_rate_limit
 from seller.crypto import SecretError
 from seller.models import EasyBossAccount, Session, now
 from seller.mcp_oauth import expired
-from seller.mcp_catalog import resolve, TrackingDetail, DETAIL_REPORT_KEYS, DRAFT_STATUSES
+from seller.mcp_catalog import resolve, TrackingDetail, DETAIL_REPORT_KEYS, DRAFT_STATUSES, AutomationOrders
 
 STORE_FIELDS=("shopId","shopName","platformShopName","platform","site","status")
 PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status","price","stock","currency",
@@ -21,12 +21,12 @@ PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status",
                 "itemNum","sellCnt","ratingStar","isPreSell","saleAttrNames","packageDimensionUnit","gmtPlatformCreate","gmtPlatformModified")
 SKU_FIELDS=("itemSkuId","platformSkuId","skuSubName","outerSkuId","salePrice","originalPrice","stock","picUrl",
             "saleAttrValues","reservedStock","status","packageLength","packageWidth","packageHeight","packageWeight")
-COLLECT_ITEM_FIELDS=("commonCollectBoxDetailId","title","sourceItemId","source","price","minSkuPrice","maxSkuPrice",
+COLLECT_ITEM_FIELDS=("shopId","platform","commonCollectBoxDetailId","title","sourceItemId","source","price","minSkuPrice","maxSkuPrice",
                      "salePrice","minSkuSalePrice","maxSkuSalePrice","currency","stock","status","gmtCreate")
 WAREHOUSE_FIELDS=("warehouseId","warehouseName","isDefault","isNegativeInventory","isDefaultReturnWarehouse","sort","gmtCreate","gmtModified")
 WAREHOUSE_PROVIDER_FIELDS=("thirdWarehouseProviderId","providerCode","providerName","isRecommend","isEnablePushGoods","isPlatformWarehouse","providerPlatform","status","isThirdWarehouseLogistics")
 WAREHOUSE_GOODS_FIELDS=("goodsSkuId","goodsName","goodsSkuSubName","goodsSkuOuterId","goodsSkuCustomCode","goodsMode","goodsStatus","goodsGroupName","purchasePrice","stockNum","availableStockNum","faultyStockNum","lockedStockNum","onWayNum","onPlanNum","weight","length","width","height")
-SOURCE_FIELDS=("source","sourceName","platform","site","name")
+SOURCE_FIELDS=("shopId","source","sourceName","platform","site","name")
 ORDER_FIELDS=("opOrderPackageId","shopId","appPackageOperateStatus","gmtLastDelivery","shopName","platformShopName",
               "platformPackageId","appPackageNo","platformPackageNo","logisticsNo","logisticsCompany","logisticsMethod",
               "deliveryOption","itemQuantity","itemVariety","gmtPrintWaybill","gmtDelivery","gmtFinish","gmtReadyToShip",
@@ -130,7 +130,7 @@ def rows(result,key):
 def page_info(total,a):
     complete=type(total) is int and a.page*a.page_size>=total
     return {"page":a.page,"page_size":a.page_size,"complete":complete,
-            "next_page":a.page+1 if not complete and a.page<1000 else None}
+            "next_page":a.page+1 if not complete and (a.page<1000 or isinstance(a,AutomationOrders)) else None}
 
 def output(key,result,a,secrets, *, dashboard_detail=False):
     from seller.remaining_reads import REMAINING_READS, remaining_output
@@ -167,7 +167,7 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
             seen.add(item["shopId"])
             counts.append(item)
         return {"stores":counts,"total":len(counts),"complete":True}
-    if key in ("orders","order_detail"):
+    if key in ("orders","order_detail","_automation_orders"):
         data=[]
         for r in rows(result,"packageList"):
             item=project(r,ORDER_FIELDS,secrets)
@@ -295,7 +295,7 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
         items=[]
         seen=set()
         for row in rows(result,"detailList"):
-            item=string_ids(project(row,COLLECT_ITEM_FIELDS,secrets),("commonCollectBoxDetailId","sourceItemId"))
+            item=string_ids(project(row,COLLECT_ITEM_FIELDS,secrets),("commonCollectBoxDetailId","sourceItemId","shopId"))
             identifier=item.get("commonCollectBoxDetailId")
             if not isinstance(identifier,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",identifier) or identifier in seen:
                 raise BrokerError("Identitas item Collect Box tidak valid")
@@ -338,6 +338,7 @@ def request_json(broker,cookies,method,path,data,*,files=None):
         with httpx.Client(cookies=jar,transport=broker._transport,trust_env=False,follow_redirects=False,timeout=20) as client:
             with client.stream(method,ORIGIN+path,data=data,files=files,headers={
                 "Accept":"application/json","X-Requested-With":"XMLHttpRequest","User-Agent":"Mozilla/5.0"}) as res:
+                check_rate_limit(status=res.status_code,retry_after=res.headers.get("Retry-After"))
                 if res.status_code in (401,403):
                     raise SessionExpired("Sesi kedaluwarsa")
                 if res.status_code!=200 or "application/json" not in res.headers.get("content-type","").lower():
@@ -356,6 +357,7 @@ def request_json(broker,cookies,method,path,data,*,files=None):
         raise BrokerError("Permintaan EasyBoss gagal") from None
     if not isinstance(result,dict):
         raise BrokerError("EasyBoss menolak query")
+    check_rate_limit(data=result)
     if session_expired_response(result):
         raise SessionExpired("Sesi EasyBoss kedaluwarsa")
     return result
@@ -423,6 +425,9 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
         return {**account_status(db, a), "session_status": "verified"}
     if key == "tracking_detail":
         from seller.tracking import trace_details
+        from seller.store_directory import policy
+        if policy(db,a.id).missing(arguments["store_id"]):
+            raise Denied("Toko sudah tidak terdaftar di EasyBoss")
         return trace_details(broker,cookies,TrackingDetail.model_validate(arguments))
     _, args = resolve(key, arguments)
     from seller.remaining_reads import REMAINING_READS, verified_remaining_read
@@ -574,9 +579,11 @@ def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_
                 try:
                     _, encrypted = broker._verify_easyboss_login_locked(
                         context, credential_ciphertext=credential, require_fresh_password=True)
-                except (IdentityMismatch, SecretError):
+                except (IdentityMismatch, SecretError, RateLimited):
                     raise
-                except BrokerError:
+                except BrokerError as exc:
+                    if getattr(exc,"code",None)=="rate_limited":
+                        raise RateLimited(3600) from None
                     raise SessionExpired("Sesi EasyBoss tidak dapat dipulihkan") from None
                 s = current()
                 if s is None:
