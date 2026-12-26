@@ -59,7 +59,8 @@ class Signup(AccountInput):
 
 class Login(Input):
     email: Email
-    password=[REDACTED]    _email = field_validator("email")(email_normal)
+    password: Password
+    _email = field_validator("email")(email_normal)
 
 class Reject(Input):
     reason: Annotated[str, Field(max_length=2000)] | None = None
@@ -115,7 +116,8 @@ class StaffGrants(Input):
 class StaffCreate(StaffGrants):
     full_name: Name
     email: Email
-    password=[REDACTED]    _email = field_validator("email")(email_normal)
+    password: LocalPassword
+    _email = field_validator("email")(email_normal)
 
 class StaffPatch(Input):
     full_name: Name | None = None
@@ -123,7 +125,9 @@ class StaffPatch(Input):
     grants: StaffGrants | None = None
 
 class Reset(Input):
-    password=[REDACTED] password_hash(password):
+    password: LocalPassword
+
+def password_hash(password):
     salt = secrets.token_bytes(16)
     return "scrypt$" + salt.hex() + "$" + scrypt(password.encode(), salt=salt, n=32768, r=8, p=1, maxmem=64*1024*1024).hex()
 
@@ -182,7 +186,8 @@ def token_digest(token):
     return sha256(token.encode()).hexdigest()
 
 def current(request: Request, db: DB = Depends(db_dep)):
-    token=[REDACTED]    session = db.get(DashboardSession, token_digest(token)) if token and len(token) <= 128 else None
+    token = request.cookies.get(COOKIE)
+    session = db.get(DashboardSession, token_digest(token)) if token and len(token) <= 128 else None
     if not session or session.expires_at.replace(tzinfo=timezone.utc) <= now():
         fail(401, "Silakan login.")
     user = db.get(User, session.user_id)
@@ -357,7 +362,8 @@ def login(payload: Login, request: Request, response: Response, db: DB = Depends
     old = request.cookies.get(COOKIE)
     if old:
         db.execute(delete(DashboardSession).where(DashboardSession.token_hash == token_digest(old)))
-    token=[REDACTED]    db.add(DashboardSession(token_hash=token_digest(token), user_id=u.id, expires_at=now()+timedelta(hours=12)))
+    token = secrets.token_urlsafe(32)
+    db.add(DashboardSession(token_hash=token_digest(token), user_id=u.id, expires_at=now()+timedelta(hours=12)))
     u.last_login_at = now()
     audit(db, u.id, "dashboard_login")
     db.commit()
@@ -366,7 +372,9 @@ def login(payload: Login, request: Request, response: Response, db: DB = Depends
 
 @router.post("/auth/logout")
 def logout(request: Request, response: Response, db: DB = Depends(db_dep)):
-    token=[REDACTED]    if token=[REDACTED]        db.execute(delete(DashboardSession).where(DashboardSession.token_hash == token_digest(token)))
+    token = request.cookies.get(COOKIE)
+    if token:
+        db.execute(delete(DashboardSession).where(DashboardSession.token_hash == token_digest(token)))
     from seller.web_push import forget_device, COOKIE as PUSH_COOKIE
     forget_device(db,request)
     db.commit()

@@ -163,7 +163,8 @@ def claim(db):
 
 def owned_slot(db, account_id, dataset, token):
     slot = db.get(SyncDataset, (account_id, dataset), populate_existing=True, with_for_update=True)
-    if not slot or slot.status != "running" or slot.lease_token != token=[REDACTED]        db.rollback()
+    if not slot or slot.status != "running" or slot.lease_token != token:
+        db.rollback()
         raise SyncError("lease_lost")
     return slot
 
@@ -244,7 +245,9 @@ def refresh_one(db, broker):
     job = claim(db)
     if job is None:
         return False
-    account_id, dataset, token=[REDACTED]    def read(key, args):
+    account_id, dataset, token = job
+
+    def read(key, args):
         Path("/tmp/seller-sync-heartbeat").touch()
         if args.get("page", 1) > 1:
             time.sleep(0.5)

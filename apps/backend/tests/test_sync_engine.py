@@ -75,7 +75,8 @@ def test_leases_and_access(dashboard, monkeypatch):
     ds='stores:shopee'
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=[REDACTED]        assert eng.claim(d) is None
+        aid,key,token=eng.claim(d)
+        assert eng.claim(d) is None
         with pytest.raises(eng.SyncError,match='lease_lost'):
             eng.renew(d,aid,key,'wrong-token')
         slot=d.get(SyncDataset,(aid,key));slot.lease_until=now()-timedelta(seconds=1);d.commit()
@@ -91,7 +92,8 @@ def test_leases_and_access(dashboard, monkeypatch):
         assert d.get(SyncDataset,(aid,key)).error_code=='access_disabled'
         d.get(User,'admin').module_overrides={};d.commit()
         eng.enqueue(d,aid,ds)
-        _,_,token=[REDACTED]        d.get(User,'admin').module_overrides={'stores':False};d.commit()
+        _,_,token=eng.claim(d)
+        d.get(User,'admin').module_overrides={'stores':False};d.commit()
         with pytest.raises(eng.SyncError,match='access_disabled'):
             eng.renew(d,aid,ds,token)
         assert eng.eligible(d,'missing',ds) is False
@@ -304,7 +306,8 @@ def test_manual_priority_batch_and_initial_queue(dashboard, monkeypatch):
         d.commit()
         eng.seed_account(d,'A');d.commit()
         assert d.get(SyncDataset,('A','tracking:normal')).priority==eng.INITIAL
-        aid,key,token=[REDACTED]        assert aid=='A' and key!='orders:shopee'  # initial before older automatic, backoff not due
+        aid,key,token=eng.claim(d)
+        assert aid=='A' and key!='orders:shopee'  # initial before older automatic, backoff not due
     response=a.post(path,json={**params,'dataset':'orders:shopee'})
     assert response.status_code==202
     assert response.json()['priority']==eng.MANUAL and response.json()['attempts']==0
