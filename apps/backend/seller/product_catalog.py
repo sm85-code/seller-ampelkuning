@@ -7,7 +7,7 @@ from seller.auth import current,db_dep,fail,audit
 from seller.dashboard import scope_for
 from seller.mcp_catalog import Platform, native_product_status
 from seller.models import SyncDataset,User,now
-from seller.sync_engine import eligible, valid_product_snapshot, fetch_snapshot, SyncError
+from seller.sync_engine import eligible, valid_product_snapshot, fetch_snapshot, SyncError, empty_store_stamp
 from seller.easyboss import BrokerError, Denied
 from seller.mcp_read import run_account, xhr
 
@@ -35,6 +35,11 @@ def fields(row,mode):
 def search_snapshot(db,account_id,scope,platform,status,store_id,keyword,mode,page,page_size,native_status=""):
     slot=db.get(SyncDataset,(account_id,f"products:{platform}:{status}"))
     if not slot or slot.synced_at is None or not valid_product_snapshot(slot,status):
+        empty_stamp=empty_store_stamp(db,account_id,platform)
+        if empty_stamp is not None:
+            return {**filter_rows([],scope,store_id,keyword,mode,page,page_size,native_status),
+                    "source":"EasyBoss snapshot","synced_at":empty_stamp,"stale":False,
+                    "error_code":None,"sync_status":"success","no_stores":True}
         fail(404,"Snapshot katalog belum tersedia. Sinkronkan produk terlebih dahulu.")
     stamp=slot.synced_at.replace(tzinfo=timezone.utc)
     stale=bool(slot.error_code) or stamp+timedelta(minutes=(slot.interval_minutes or 60)+5)<=now()

@@ -1,7 +1,7 @@
 """Seller sales totals use order snapshots; financial amounts stay native."""
 from datetime import datetime
 from decimal import Decimal
-from seller.easyboss import Denied
+from seller.easyboss import Denied, BrokerError
 from seller.mcp_catalog import resolve
 from seller.order_period import native_bounds
 from seller.order_totals import snapshot_data, filter_rows, amount
@@ -29,7 +29,16 @@ def native_finance(broker,cookies,arguments):
     from seller.mcp_read import xhr
     # The upstream serializes concurrent requests on the same session.
     # Measured sequential calls are faster than parallel calls in production.
-    return {q["platform"]:xhr(broker,cookies,"reports",q) for q in report_queries(arguments)}
+    result={}
+    for q in report_queries(arguments):
+        platform=q["platform"]
+        stores=xhr(broker,cookies,"stores",{"platform":platform})
+        if not stores["complete"]:
+            raise BrokerError("Daftar toko laporan belum lengkap")
+        # EasyBoss rejects a report when the marketplace has no connected shops.
+        # Use an explicit, verified empty store directory, never a failed query.
+        result[platform]={"no_stores":True} if stores["total"]==0 and stores["stores"]==[] else xhr(broker,cookies,"reports",q)
+    return result
 
 
 def period_rows(rows,platform,bounds,basis):
@@ -85,7 +94,12 @@ def report_summary(db,aid,native,bounds,basis):
     stale=False
     pending=False
     missing=[]
+    empty_marketplaces=[]
     for platform,finance in native.items():
+        if finance.get("no_stores") is True:
+            empty_marketplaces.append(platform)
+            parts.append({**dict.fromkeys(COUNT_FIELDS,0),**dict.fromkeys(AMOUNT_FIELDS,"0")})
+            continue
         rows,stamp,old,queued=snapshot_data(db,aid,"orders:"+platform)
         stale|=old
         pending|=queued
@@ -106,4 +120,4 @@ def report_summary(db,aid,native,bounds,basis):
     for key in AMOUNT_FIELDS:
         result[key]=format(sum((Decimal(p[key]) for p in parts),Decimal(0)),"f") if all(p[key] is not None for p in parts) else None
     return {**result,"source":"snapshot_and_easyboss","synced_at":min(stamps) if stamps else None,
-            "stale":stale or bool(missing),"refresh_pending":pending,"missing_platforms":missing}
+            "stale":stale or bool(missing),"refresh_pending":pending,"missing_platforms":missing,"empty_marketplaces":empty_marketplaces}

@@ -11,7 +11,7 @@ from seller.easyboss import Denied
 from seller.models import EasyBossAccount, SyncDataset, now
 from seller.order_period import native_bounds
 from seller.operational_orders import active_status, newest_order_key
-from seller.sync_engine import eligible, default_interval, PLATFORMS
+from seller.sync_engine import eligible, default_interval, PLATFORMS, empty_store_stamp
 from seller.mcp_catalog import resolve
 from seller.order_lifecycle import shopee_booked
 from seller.display_data import order_phase
@@ -67,6 +67,12 @@ def snapshot_data(db, aid, dataset, force=False):
     slot=db.scalar(select(SyncDataset).where(SyncDataset.account_id==aid,SyncDataset.dataset==dataset).options(undefer(SyncDataset.snapshot)))
     valid=slot is not None and slot.synced_at is not None and isinstance(slot.snapshot,list) and len(slot.snapshot)==slot.row_count
     rows,stamp=(slot.snapshot,slot.synced_at) if valid else (None,None)
+    # A freshly verified empty marketplace is not missing order data while its
+    # initial order slots are being built. Keep existing complete history intact.
+    if not valid and dataset.startswith("orders:"):
+        empty_stamp=empty_store_stamp(db,aid,dataset.split(":")[1])
+        if empty_stamp is not None:
+            return [],empty_stamp,False,False
     stale=not valid or bool(slot.error_code) or stamp.replace(tzinfo=timezone.utc)<=now()-timedelta(minutes=15 if dataset.startswith("orders:") else 30)
     pending=request_refresh(db,aid,dataset,slot,force) if stale or force else slot.status in ("queued","running")
     return rows,stamp,stale,pending

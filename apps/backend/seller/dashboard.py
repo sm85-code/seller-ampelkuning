@@ -12,7 +12,7 @@ from seller.models import User, EasyBossAccount, StaffScope, MCPOAuthClient, MCP
 from seller.easyboss import Denied, BrokerError, SessionExpired
 from seller.service import allowed as service_allowed
 from seller.mcp_read import run_account
-from seller.sync_engine import cached_read, cached_overview
+from seller.sync_engine import cached_read, cached_overview, empty_store_stamp, PLATFORMS
 from seller.mcp_catalog import Platform, resolve
 from seller.operational_orders import ACTIVE_TABS, active_counts, active_page, scoped_rows
 from seller.order_period import Period, period_range
@@ -232,7 +232,9 @@ def period_orders(request, db, user, aid, store_id, query, bounds, *, include_to
         args={"query":query,"range":bounds,"shop_ids":allowed}
         if include_total_value:
             result = snapshot_orders(db,aid,query,bounds,allowed,order_number,refresh_snapshot,print_status,badge_all_time)
-            if order_number and not result["total"]:
+            if order_number and not result["total"] and not all(
+                empty_store_stamp(db,aid,p) is not None for p in ((query["platform"],) if query["platform"] else PLATFORMS)
+            ):
                 # Exact lookup only, never a complete upstream list. Commit queued
                 # refresh requests before contacting the account-bound broker.
                 db.commit()
