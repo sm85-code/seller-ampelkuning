@@ -212,3 +212,57 @@ body{font-size:var(--type-body);line-height:1.5}
 .order-status-line .label-print-status{font-weight:600;white-space:normal;overflow-wrap:anywhere;max-width:100%;font-size:var(--type-meta)}
 .order-status-line .label-printed{color:var(--success);background:color-mix(in srgb,var(--success) 10%,var(--panel));border:1px solid color-mix(in srgb,var(--success) 30%,var(--line))}
 .order-status-line .label-unprinted{color:var(--muted);background:var(--panel);border:1px solid var(--line)}
+
+/* Ultra Compact: order-list cards only, on desktop pointer/viewport.
+   Keep the existing DOM, data and controls shared with mobile and detail sheets.
+   At narrower desktop content widths, reflow groups rather than hide information. */
+@media (min-width:1024px) and (hover:hover) and (pointer:fine){
+ .content[data-page="orders"] .order-card-grid{grid-template-columns:minmax(0,1fr);gap:8px}
+ .content[data-page="orders"] .order-card-grid>.order-card{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);
+  grid-template-areas:"identity products status" "store products facts" "money money actions";
+  gap:6px 12px;align-items:start;padding:12px;border-radius:12px
+ }
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-list-header{grid-area:identity;padding:0;gap:2px;align-content:start}
+ .content[data-page="orders"] .order-card-grid>.order-card .order-header-meta{grid-template-columns:minmax(0,1fr);gap:2px;min-height:0}
+ .content[data-page="orders"] .order-card-grid>.order-card .order-header-buyer{flex-wrap:wrap}
+ .content[data-page="orders"] .order-card-grid>.order-card .order-courier{text-align:left;max-width:none}
+ .content[data-page="orders"] .order-card-grid>.order-card .order-header-id{grid-template-columns:minmax(0,1fr);gap:0;min-height:0}
+ .content[data-page="orders"] .order-card-grid>.order-card .copy-number{justify-content:flex-start;text-align:left}
+ .content[data-page="orders"] .order-card-grid>.order-card .copy-number .icon-button{width:28px;min-width:28px;height:24px;min-height:24px;padding:2px}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-items{grid-area:products;margin:0;padding:0;border:0;min-width:0}
+ .content[data-page="orders"] .order-card-grid>.order-card .order-item{grid-template-columns:56px minmax(0,1fr);gap:8px;padding:5px 0}
+ .content[data-page="orders"] .order-card-grid>.order-card .order-item:first-child{padding-top:0}
+ .content[data-page="orders"] .order-card-grid>.order-card .order-item .product-photo{width:56px;height:56px}
+ .content[data-page="orders"] .order-card-grid>.order-card .order-item small,
+ .content[data-page="orders"] .order-card-grid>.order-card .order-item span{margin-top:2px}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-status-line{grid-area:status;margin:0;gap:4px;align-content:start}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-facts{grid-area:facts;margin:0;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px!important}
+ .content[data-page="orders"] .order-card-grid>.order-card .order-facts dd{margin-top:2px}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-money{display:contents}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-money>div:first-child{grid-area:store;min-width:0}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-money>div:last-child{grid-area:money;text-align:left;min-width:0;background:var(--surface);border-radius:8px;padding:8px}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-money strong{margin-top:2px}
+ .content[data-page="orders"] .order-card-grid>.order-card .net-income{margin-top:4px;padding-top:4px}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-note{grid-column:1/-1;margin:0}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-note p{margin:3px 0 0}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-footer{grid-area:actions;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:5px;margin:0;padding:0;border:0}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-footer>button{flex:none;min-width:0;min-height:40px;white-space:normal;overflow-wrap:anywhere;padding:6px 8px}
+ @container (min-width:900px){
+  .content[data-page="orders"] .order-card-grid>.order-card{
+   grid-template-columns:minmax(185px,1.05fr) minmax(0,1.55fr) minmax(175px,1.05fr) minmax(125px,.78fr) minmax(112px,.65fr);
+   grid-template-areas:"identity products status money actions" "store products facts money actions";
+   column-gap:10px
+  }
+  .content[data-page="orders"] .order-card-grid>.order-card>.order-items,
+  .content[data-page="orders"] .order-card-grid>.order-card>.order-status-line,
+  .content[data-page="orders"] .order-card-grid>.order-card>.order-facts{border-left:1px solid var(--line);padding-left:10px}
+ }
+ @container (max-width:620px){
+  .content[data-page="orders"] .order-card-grid>.order-card{
+   grid-template-columns:repeat(2,minmax(0,1fr));
+   grid-template-areas:"identity products" "store products" "status facts" "money actions"
+  }
+ }
+}
+
