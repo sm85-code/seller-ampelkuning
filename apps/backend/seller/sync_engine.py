@@ -371,7 +371,9 @@ def refresh_one(db, broker, marketplace=False):
         slot.status, slot.error_code, slot.priority = "success", None, AUTOMATIC
         if marketplace and domain in ('products','orders'):
             slot.marketplace_error=native_error or ("marketplace_pending" if native_status=="pending" else None)
-            slot.marketplace_failed_stores=failed_stores
+            current=policy(db,account_id)
+            slot.marketplace_failed_stores=[sid for sid in failed_stores
+                                            if not current.missing(sid,platform if domain=="products" else None)]
             if native_stamp is not None:
                 slot.marketplace_synced_at=native_stamp
             if native_status=='failed' or native_error:

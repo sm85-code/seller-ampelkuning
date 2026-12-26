@@ -84,7 +84,7 @@ def reconcile(db, aid, platform, rows):
                 slot.snapshot, slot.row_count = retained, len(retained)
         if domain in ("products", "orders") and slot.marketplace_failed_stores:
             slot.marketplace_failed_stores = [sid for sid in slot.marketplace_failed_stores
-                                               if not current.missing(sid, plat)]
+                                               if not current.missing(sid, plat if domain == "products" else None)]
     # Old pending notifications and restricted grants have no platform field.
     # Remove only when the identity is proven absent account-wide.
     for delivery in db.scalars(select(PushDelivery).where(PushDelivery.account_id == aid)):

@@ -74,6 +74,9 @@ def save(payload:RuleInput,request:Request,user:User=Depends(current),db:DB=Depe
     from seller.models import EasyBossAccount
     db.get(EasyBossAccount,payload.account_id,with_for_update=True)
     access(db,user,payload.account_id,payload.enabled)
+    from seller.store_directory import policy
+    if policy(db,payload.account_id).missing(payload.store_id,payload.platform):
+        fail(409,"Toko sudah tidak terdaftar di EasyBoss.")
     rule=db.get(AutoOrderRule,key,populate_existing=True)
     if rule is None:
         rule=AutoOrderRule(account_id=key[0],store_id=key[1],platform=payload.platform)

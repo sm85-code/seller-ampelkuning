@@ -162,3 +162,22 @@ def test_worker_handles_rule_deleted_during_scan(dashboard,monkeypatch):
             raise ObjectDeletedError(inspect(rule))
         monkeypatch.setattr(auto_orders,"managing_actor",vanished)
         assert auto_orders.run_one(d,env.broker)
+
+
+def test_deleted_store_cannot_be_recreated_from_stale_response(dashboard, monkeypatch):
+    from seller import auto_order_api, dashboard as dashboard_module
+    env,session=dashboard
+    with DB(env.db) as d:
+        reconcile(d,"A","shopee",[{"shopId":"A"}])
+        d.commit()
+    # Simulate a previously loaded valid directory/verification becoming stale
+    # before the account lock is obtained.
+    monkeypatch.setattr(auto_order_api,"verify_store",lambda *a:{"shopId":"gone"})
+    monkeypatch.setattr(dashboard_module,"read",lambda *a,**kw:{"complete":True,"stores":[{"shopId":"gone"}]})
+    client=session("admin")
+    payload={"account_id":"A","platform":"shopee","store_id":"gone"}
+    assert client.post("/api/dashboard/order-automation",json={**payload,"enabled":False}).status_code==409
+    assert client.post("/api/dashboard/stores/visibility",json={**payload,"hidden":True}).status_code==404
+    with DB(env.db) as d:
+        assert d.get(AutoOrderRule,("A","gone")) is None
+        assert d.get(StoreVisibility,("A","shopee","gone")) is None

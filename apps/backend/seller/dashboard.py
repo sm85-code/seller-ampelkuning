@@ -237,6 +237,8 @@ def change_store_visibility(payload: StoreVisibilityInput, request: Request, use
         fail(404,"Toko tidak ditemukan atau belum terverifikasi.")
     db.get(EasyBossAccount,payload.account_id,with_for_update=True)
     authorize(db,user,payload.account_id,"stores")
+    if policy(db,payload.account_id).missing(payload.store_id,payload.platform):
+        fail(404,"Toko sudah tidak terdaftar di EasyBoss.")
     key=(payload.account_id,payload.platform,payload.store_id)
     row=db.get(StoreVisibility,key)
     if row is None:
