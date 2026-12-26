@@ -4,8 +4,19 @@ from sqlalchemy import select
 from seller.models import User, ServicePlan, ServiceConfig, EasyBossAccount, StaffScope, now
 
 CORE = ('home','stores','orders','products','reports','collect_box','staff','activity','sync')
-OPTIONAL = ('warehouse','inventory','purchases','finance','erp','automation')
-MODULES = CORE + OPTIONAL
+OPTIONAL = ('automation',)
+ACTIVE_MODULES = CORE + OPTIONAL
+# Legacy IDs remain accepted and stored for compatibility, not advertised as features.
+LEGACY_MODULES = ('warehouse','inventory','purchases','finance','erp')
+MODULES = ACTIVE_MODULES + LEGACY_MODULES
+
+
+def visible_modules(modules):
+    return [key for key in modules if key in ACTIVE_MODULES]
+
+
+def visible_overrides(overrides):
+    return {key: enabled for key, enabled in (overrides or {}).items() if key in ACTIVE_MODULES}
 COMMERCIAL_PLANS = ("starter","bisnis","pro")
 
 
@@ -85,4 +96,4 @@ def service_view(db, owner):
     return {'status':effective_status(owner),'stored_status':owner.service_status,'plan_id':owner.service_plan_id,
             'started_at':owner.service_started_at,'ends_at':owner.service_ends_at,
             'trial_started_at':owner.trial_started_at,'trial_ends_at':owner.trial_ends_at,
-            'modules':sorted(modules_for(db,owner)), 'overrides':owner.module_overrides or {}}
+            'modules':visible_modules(sorted(modules_for(db,owner))), 'overrides':visible_overrides(owner.module_overrides)}

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DB
 from seller.auth import Input, current, super_admin, db_dep, fail, audit, user_view
 from seller.models import User, ServicePlan, ServiceConfig, now
-from seller.service import MODULES, CORE, OPTIONAL, COMMERCIAL_PLANS, service_view
+from seller.service import MODULES, CORE, OPTIONAL, COMMERCIAL_PLANS, LEGACY_MODULES, visible_modules, service_view
 
 router = APIRouter(prefix='/api')
 
@@ -45,7 +45,7 @@ class CustomerPatch(Input):
 
 
 def plan_view(plan):
-    return {'id':plan.id,'name':plan.name,'modules':plan.modules,'active':plan.active,'staff_limit':plan.staff_limit}
+    return {'id':plan.id,'name':plan.name,'modules':visible_modules(plan.modules),'active':plan.active,'staff_limit':plan.staff_limit}
 
 
 @router.get('/admin/service-config')
@@ -80,7 +80,11 @@ def save_plan(id: str, payload: PlanInput, actor: User = Depends(super_admin), d
         row = ServicePlan(id=id,**payload.model_dump())
         db.add(row)
     else:
-        for k,v in payload.model_dump(exclude_unset=True).items():
+        changes = payload.model_dump(exclude_unset=True)
+        # Hidden legacy entitlements survive a round trip through the new editor.
+        changes['modules'] = payload.modules + [key for key in row.modules
+                                               if key in LEGACY_MODULES and key not in payload.modules]
+        for k,v in changes.items():
             setattr(row,k,v)
     audit(db,actor.id,'service_plan_update',target_id=id,detail=payload.model_dump())
     db.commit()
@@ -106,7 +110,8 @@ def update_customer(id: str, payload: CustomerPatch, actor: User = Depends(super
             fail(422,'Paket tidak tersedia.')
         u.service_plan_id = plan.id
     if payload.overrides is not None:
-        u.module_overrides = payload.overrides
+        u.module_overrides = {**{key: enabled for key, enabled in (u.module_overrides or {}).items()
+                                 if key in LEGACY_MODULES}, **payload.overrides}
     if u.service_plan_id == 'vip' and payload.status not in ('suspended','cancelled'):
         if payload.status not in (None,'vip') or payload.ends_at is not None:
             fail(422,'VIP tidak memiliki tanggal akhir. Pilih paket publik untuk layanan berjangka.')

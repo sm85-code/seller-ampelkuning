@@ -8,7 +8,7 @@ from sqlalchemy import select,func
 from sqlalchemy.orm import Session as DB
 from seller.auth import Input,current,super_admin,db_dep,fail,audit
 from seller.models import BillingConfig,BillingRate,BillingInvoice,ServicePlan,ServiceConfig,User,now,uid
-from seller.service import service_view,COMMERCIAL_PLANS
+from seller.service import service_view,COMMERCIAL_PLANS,visible_modules
 
 router=APIRouter(prefix="/api")
 WIB=timezone(timedelta(hours=7))
@@ -54,7 +54,7 @@ def catalog_view(db):
         if plan is None or not plan.active or rate is None or rate.amount_idr<=0:
             continue
         monthly=rate.amount_idr
-        plans.append({"id":plan.id,"name":plan.name,"modules":plan.modules,"staff_limit":plan.staff_limit,
+        plans.append({"id":plan.id,"name":plan.name,"modules":visible_modules(plan.modules),"staff_limit":plan.staff_limit,
                       "monthly_idr":monthly,"totals":{str(m):discounted_total(monthly,m,settings) for m in DURATIONS}})
     return {"plans":plans,"trial_days":db.get(ServiceConfig,1).trial_days,
             "discount_3":settings["discount_3"],"discount_6":settings["discount_6"],
