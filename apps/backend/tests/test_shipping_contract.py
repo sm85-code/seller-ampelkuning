@@ -58,7 +58,7 @@ def test_shopee_plan():
                    {"method":"pickUp","response":response({"dropOff":{"options":{}}})}):
         with pytest.raises(ShippingInputError): plan("shopee",row,**kwargs)
     with pytest.raises(ShippingInputError): plan("shopee",{})
-    assert plan("shopee",{"deliveryOption":"dropOff"},response=response([]))[0]
+    assert plan("shopee",{"deliveryOption":"dropOff"},response=response([]))==(None,{})
     assert plan("tiktok",row)==(None,{})
     assert plan("tiktok",{},method="pickUp")[0]["opOrderPackageIdAndDeliveryOptionMap"]=={"A":"pickUp"}
     with pytest.raises(ShippingInputError): plan("tiktok",row,slug="JNE")
@@ -191,7 +191,7 @@ def test_guard_rechecked_after_save(dashboard,monkeypatch):
     assert result.status_code==403
     assert not any(p.endswith("arrangeOpOrderPackages") for _,_,p,_ in env.seen)
     with DB(env.db) as d:
-        assert d.get(OrderWriteIntent,("A","A","ORDER-A")) is not None
+        assert d.get(OrderWriteIntent,("A","A","ORDER-A")) is None
 
 def test_shopee_readiness_error_is_actionable(mcp_env):
     e=mcp_env

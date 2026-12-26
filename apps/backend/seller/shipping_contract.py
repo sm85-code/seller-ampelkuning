@@ -15,6 +15,32 @@ SHOPEE_NOT_READY = "Parameter pengiriman hanya tersedia saat paket siap dikirim;
 class ShippingInputError(Denied):
     """Fixed, actionable message safe for REST and MCP clients."""
 
+class ShippingConflict(ShippingInputError):
+    """The same shipment is already in flight or verified."""
+
+
+class ShippingResultError(BrokerError):
+    """A fixed user-facing message; never expose raw native errors."""
+
+
+DELAY_TRACKING_CODE="logistics.theTrackingNumberIsDelayedInGenerationPleaseCheckBackLater"
+
+
+class ShippingPendingError(ShippingResultError):
+    """Native EasyBoss explicitly reports that tracking is generated later."""
+
+
+def response_summary(result):
+    # Only fixed field names, types/counts and normalized booleans are logged.
+    return {key: (len(result[key]) if isinstance(result[key],(list,dict)) else
+                  result[key] if type(result[key]) is int and key in ("successCount","failedCount","failCount") else
+                  type(result[key]).__name__)
+            for key in ("result","successCount","failedCount","failCount","successOpOrderPackageIds",
+                        "errorMap","errors","error","skipOpOrderPackageIdIds",
+                        "partItemRelationSupplierGoodsPackageList","distributePriceChangePackageInfos")
+            if key in result}
+
+
 def form_fields(data):
     """Flatten nested mappings/lists using qs-style bracket notation."""
     flat = {}
@@ -168,7 +194,7 @@ def shipping_plan(row, info, pid, target, read):
                     params[field] = supplied
             if target.tracking_no:
                 params["trackingNo"] = target.tracking_no
-        needs_save = (needs_save if options.methods else current != method) or not row.get("logisticsNo") or bool(params)
+        needs_save = current != method or bool(params) or (method=="pickUp" and ((needs_save if options.methods else False) or not row.get("logisticsNo")))
     if not needs_save:
         return None, {}
     body = {"opOrderPackageIdAndDeliveryOptionMap": {pid: method}, "isSetDeliverToAllWaitProcess": 0}
@@ -176,13 +202,39 @@ def shipping_plan(row, info, pid, target, read):
         body["opOrderPackageIdAndDeliveryOptionParamsMap"] = {pid: params}
     return body, {}
 
+def validate_saved(result):
+    # Native EasyBoss UI accepts an empty/null/absent errorMap after a
+    # successful save. A bare object without any acknowledgement is ambiguous.
+    if (result.get("errorMap") not in ({}, [], None)
+            or result.get("errors") or result.get("error")
+            or (result.get("result","success") is not True and result.get("result","success")!="success")
+            or ("errorMap" not in result and result.get("result") not in (True,"success"))):
+        raise ShippingResultError("EasyBoss belum mengonfirmasi penyimpanan metode pengiriman. Pilih metode dan coba lagi.")
+
+
 def validate_arranged(result, pid):
+    error_map=result.get("errorMap")
+    if isinstance(error_map,dict) and any(isinstance(v,dict) and v.get("glReasonCode")==DELAY_TRACKING_CODE for v in error_map.values()):
+        raise ShippingPendingError("EasyBoss sedang menunggu nomor resi. Periksa status pengiriman kembali nanti.")
+
+    # The native order screen checks successCount/errorMap for a single
+    # package. Older contracts also return exact successful package IDs.
+    # Require positive, noncontradictory evidence; a generic success is not enough.
     ids = result.get("successOpOrderPackageIds")
-    if (not isinstance(ids, list) or [str(x) for x in ids] != [pid]
-            or type(result.get("failedCount")) is not int or result["failedCount"] != 0
-            or result.get("errorMap") not in ({}, []) or result.get("skipOpOrderPackageIdIds") != []
-            or result.get("error")):
-        raise BrokerError("Hasil proses tidak terverifikasi; periksa status sebelum mengulang")
+    count = result.get("successCount")
+    if ("successOpOrderPackageIds" in result and
+            (not isinstance(ids,list) or [str(x) for x in ids]!=[pid])):
+        raise ShippingResultError("Hasil proses EasyBoss belum terverifikasi. Status pesanan akan diperiksa sebelum dapat dicoba lagi.")
+    if (("result" in result and result["result"] is not True and result["result"]!="success")
+            or ("successCount" in result and (type(count) not in (int,str) or count not in (1,"1")))
+            or (ids is None and count not in (1,"1"))
+            or any(key in result and (type(result[key]) not in (int,str) or result[key] not in (0,"0")) for key in ("failedCount","failCount"))
+            or result.get("errorMap") not in ({}, [], None)
+            or result.get("skipOpOrderPackageIdIds") not in (None,[])
+            or result.get("errors") or result.get("error")
+            or result.get("partItemRelationSupplierGoodsPackageList") or result.get("distributePriceChangePackageInfos")):
+        raise ShippingResultError("Hasil proses EasyBoss belum terverifikasi. Status pesanan akan diperiksa sebelum dapat dicoba lagi.")
+
 
 def intent_payload(actor, target, pid, plan):
     body = target.model_dump(exclude={"dry_run", "confirm", "intent_token"})

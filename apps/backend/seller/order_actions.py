@@ -5,7 +5,7 @@ No generic caller-controlled URL or payload.
 """
 import base64
 from hashlib import sha256
-from seller.shipping_contract import OPTIONS, SAVE, PROVIDERS, SHOPEE_NOT_READY, ShippingInputError, form_fields, shipping_plan, shopee_options, validate_arranged, issue_intent, verify_intent
+from seller.shipping_contract import OPTIONS, SAVE, PROVIDERS, SHOPEE_NOT_READY, ShippingInputError, ShippingConflict, ShippingResultError, ShippingPendingError, validate_saved, response_summary, form_fields, shipping_plan, shopee_options, validate_arranged, issue_intent, verify_intent
 import json
 import logging
 import re
@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from typing import Literal
 import httpx
 from pydantic import Field
+from sqlalchemy import select, delete
 from sqlalchemy.exc import IntegrityError, OperationalError
 from seller.auth import audit
 from seller.crypto import SecretError
@@ -26,6 +27,7 @@ from seller.policy import may_read_account, may_write_account
 from seller.service import allowed as service_allowed
 from seller.store_operations import require_tiktok_active
 from seller.order_lifecycle import raw_shopee_booked
+from seller.order_recovery import reconcile, confirm_readback, arranged, attempt_at, BUSY
 
 logger = logging.getLogger(__name__)
 
@@ -133,10 +135,11 @@ def xhr(broker, cookies, key, order_id, package_id=None, tab="all", params=None)
         raise SessionExpired("Sesi EasyBoss kedaluwarsa")
     if key == "options" and result.get("errors"):
         raise ShippingInputError(SHOPEE_NOT_READY)
+    if key in ("save","arrange"):
+        logger.warning("EasyBoss write response stage=%s schema=%s",key,response_summary(result))
     if key == "save":
-        if result.get("errorMap") not in ({}, []) or (result.get("result", "success") is not True and result.get("result", "success") != "success"):
-            raise BrokerError("Penyimpanan metode tidak terverifikasi")
-    elif result.get("result") is not True and result.get("result") != "success":
+        validate_saved(result)
+    elif key!="arrange" and result.get("result") is not True and result.get("result") != "success":
         raise BrokerError("EasyBoss menolak permintaan")
     return result
 
@@ -241,12 +244,26 @@ def execute(db, broker, user, action: Action, target, *, channel="dashboard", au
             raise
 
 
+def claim_filter(key, stamp, pid):
+    return (OrderWriteIntent.account_id==key[0],OrderWriteIntent.store_id==key[1],
+            OrderWriteIntent.order_id==key[2],OrderWriteIntent.created_at==stamp,
+            OrderWriteIntent.package_id==pid)
+
+
+def require_owned_claim(db, key, stamp, pid):
+    current=db.scalar(select(OrderWriteIntent.package_id).where(*claim_filter(key,stamp,pid)))
+    db.rollback()
+    if current!=pid:
+        raise ShippingConflict(BUSY)
+
+
 def _execute_once(db, broker, user, action: Action, target, *, channel, recovery=None, auto_generation=None):
     actor_id = user.id
     account_id = target.account_id if db.get(EasyBossAccount, target.account_id) else None
     outcome = "denied"
     claim_key = (target.account_id, target.store_id, target.order_id)
     claimed = sent = False
+    pending_tracking=False
     operation = "order_" + action
     if action == "arrange" and target.dry_run:
         operation += "_dry_run"
@@ -260,6 +277,8 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                 recovery["ciphertext"] = ciphertext
             cookies = broker._box.open(ciphertext, purpose="cookie", account_id=target.account_id)
             broker._identity(context, cookies, "cookie")
+            if action=="arrange":
+                reconcile(db,broker,cookies,target,actor_id,channel)
             tab = "waitProcess" if action == "arrange" else "all"
             found=xhr(broker, cookies, "search", target.order_id, tab=tab)
             row, info, pid = (exact_label_order if action=="label" else exact_order)(found,target)
@@ -322,28 +341,37 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                                             order_id=target.order_id, package_id=pid, created_at=stamp))
                     audit(db, actor_id, operation, "started", account=account_id, order_id=target.order_id, channel=channel, created_at=stamp,
                           store_id=target.store_id, target_id=target.order_id,
-                          detail={"method": getattr(target, "method", None), "dry_run": getattr(target, "dry_run", None)})
+                          detail={"method": getattr(target, "method", None), "dry_run": getattr(target, "dry_run", None), "attempt_at":attempt_at(stamp)})
                     try:
                         db.commit()
                     except IntegrityError:
                         db.rollback()
-                        raise Denied("Pesanan sudah pernah dikirim untuk proses; periksa status") from None
+                        raise ShippingConflict(BUSY) from None
                     claimed = True
                     if check_access(db, actor_id, target, True) != (context, ciphertext):
                         raise Denied("Sesi berubah")
                     require_tiktok_active(broker,cookies,info.get("platform"),target.store_id)
                     if auto_generation is not None:
                         guard(db,target,actor_id,auto_generation,row,info)
-                    outcome = "unknown"
-                    sent = True
                     if save is not None:
+                        require_owned_claim(db,claim_key,stamp,pid)
                         xhr(broker, cookies, "save", target.order_id, pid, params=save)
                         if check_access(db, actor_id, target, True) != (context, ciphertext):
                             raise Denied("Sesi berubah setelah penyimpanan metode")
                         if auto_generation is not None:
                             guard(db,target,actor_id,auto_generation,row,info)
-                    result = xhr(broker, cookies, "arrange", target.order_id, pid, params=arrange)
-                    validate_arranged(result, pid)
+                    require_owned_claim(db,claim_key,stamp,pid)
+                    outcome = "unknown"
+                    sent = True
+                    try:
+                        result = xhr(broker, cookies, "arrange", target.order_id, pid, params=arrange)
+                        validate_arranged(result, pid)
+                    except BrokerError as exc:
+                        if arranged(row,info) or not confirm_readback(broker,cookies,target,pid,info.get("platform")):
+                            if isinstance(exc,ShippingPendingError):
+                                pending_tracking=True
+                                raise
+                            raise ShippingResultError("Hasil proses EasyBoss belum terverifikasi. Tunggu pemeriksaan status sebelum mencoba ulang.") from None
                     outcome = "ok"
                     details["arranged"] = True
                 else:
@@ -384,11 +412,14 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
             outcome = "failed"
         raise
     finally:
-        # Release a reservation ONLY when we know the mutation was never sent.
-        # Successful and uncertain sends remain claimed until separately reconciled.
+        # Saving the delivery method is not arranging a shipment. A claim can
+        # be released if arrange was never sent; uncertain arrange calls require
+        # independent status reconciliation before a fresh preview can retry.
         if claimed and not sent:
-            db.delete(db.get(OrderWriteIntent, claim_key))
+            db.execute(delete(OrderWriteIntent).where(*claim_filter(claim_key,stamp,pid)))
         audit(db, actor_id, operation, outcome, account=account_id, order_id=target.order_id, channel=channel,
                           store_id=target.store_id, target_id=target.order_id,
-                          detail={"method": getattr(target, "method", None), "dry_run": getattr(target, "dry_run", None)})
+                          detail={"method": getattr(target, "method", None), "dry_run": getattr(target, "dry_run", None),
+                                  **({"pending_tracking":True} if pending_tracking else {}),
+                                  **({"attempt_at":attempt_at(stamp)} if claimed else {})})
         db.commit()

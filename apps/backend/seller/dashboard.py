@@ -20,7 +20,7 @@ from seller.order_totals import snapshot_orders, snapshot_data, live_number_resu
 from seller.home_overview import read_home, permissions as home_permissions
 from seller.sales_report import report_summary
 from seller.store_display import display_names, store_key
-from seller.shipping_contract import ShippingInputError
+from seller.shipping_contract import ShippingInputError, ShippingConflict, ShippingResultError
 from seller.order_actions import OrderTarget, LabelOrder, ArrangeOrder, execute
 from seller.order_label_history import PrintStatus, attach_prints
 from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, PhotoUpload, ProductDenied, execute_product
@@ -390,6 +390,10 @@ def mcp_status(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
 def order_action(request, user, db, action, payload):
     try:
         return execute(db, request.app.state.broker, user, action, payload)
+    except ShippingConflict as exc:
+        fail(409,str(exc))
+    except ShippingResultError as exc:
+        fail(503,str(exc))
     except ShippingInputError as exc:
         fail(403, str(exc))
     except Denied:
