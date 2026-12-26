@@ -352,12 +352,17 @@ def refresh_one(db, broker, marketplace=False):
         else:
             records = fetch_snapshot(dataset, read)
         push_enabled = dataset.startswith("orders:") and not dataset.endswith(":submitPlatform") and push_config() is not None
-        if push_enabled:
-            db.get(EasyBossAccount, account_id, with_for_update=True)
+        # Serialize snapshot publication with directory reconciliation.
+        db.get(EasyBossAccount, account_id, with_for_update=True)
         slot = owned_slot(db, account_id, dataset, token)
         if not eligible(db, account_id, dataset):
             db.rollback()
             raise SyncError("access_disabled")
+        from seller.store_directory import reconcile, policy
+        if domain == "stores":
+            reconcile(db, account_id, platform, records)
+        else:
+            records = policy(db, account_id).filter(records, platform or None)
         if push_enabled:
             from seller.store_visibility import filter_records
             queue_orders(db,slot,filter_records(db,account_id,platform,records),notify=dataset.endswith(":waitProcess"))
