@@ -20,7 +20,7 @@ it('resolves saved rules per marketplace on Semua, retains missing-store fallbac
  for(const name of ['Shopee · Toko Shopee','TikTok · Toko TikTok','Lazada · Toko Lazada','Shopee · 999'])expect(await screen.findByText(name)).toBeInTheDocument()
  expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
  for(const [tab,name] of [['Shopee','Toko Shopee'],['TikTok','Toko TikTok'],['Lazada','Toko Lazada']]){
-  fireEvent.click(screen.getByRole('button',{name:tab,exact:true}))
+  fireEvent.click(screen.getByRole('button',{name:tab}))
   expect(await screen.findByText(tab+' · '+name)).toBeInTheDocument()
   expect(await screen.findByRole('option',{name})).toBeInTheDocument()
  }
