@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session as DB
 from seller.auth import Input, current, db_dep, authorize, fail, audit
 from seller.models import EasyBossAccount, SyncDataset, User
 from seller.service import allowed
-from seller.sync_engine import DATASETS, eligible, enqueue, status_view, dataset_menu
+from seller.sync_engine import DATASETS, eligible, enqueue, enqueue_many, status_view, dataset_menu
 
 router = APIRouter(prefix="/api/sync")
 Dataset = Literal["stores:shopee", "stores:tiktok", "stores:lazada",
@@ -19,8 +19,11 @@ Dataset = Literal["stores:shopee", "stores:tiktok", "stores:lazada",
                   "products:lazada:onsale", "products:lazada:offline", "tracking:normal", "tracking:pause"]
 
 
-class RefreshInput(Input):
+class AccountRefresh(Input):
     account_id: str = Field(min_length=1, max_length=36)
+
+
+class RefreshInput(AccountRefresh):
     dataset: Dataset
     interval_minutes: int | None = Field(default=None, ge=5, le=1440)
 
@@ -42,7 +45,7 @@ def datasets(account_id: str, user: User = Depends(current), db: DB = Depends(db
     slots = {s.dataset: s for s in db.scalars(select(SyncDataset).where(SyncDataset.account_id == account.id))}
     return {"account_id": account.id, "datasets": [
         status_view(slots[key]) if key in slots else {"dataset": key, "status": "not_synced",
-            "attempts": 0, "requested_at": None, "updated_at": None, "synced_at": None,
+            "attempts": 0, "priority": 0, "requested_at": None, "updated_at": None, "synced_at": None,
             "row_count": None, "error_code": None, "interval_minutes": None, "next_due_at": None}
         for key, (domain, _, _) in DATASETS.items() if allowed(db, user, account.owner_id, dataset_menu(key))]}
 
@@ -62,6 +65,20 @@ def queue(payload: RefreshInput, user: User = Depends(current), db: DB = Depends
           "interval_minutes": slot.interval_minutes})
     db.commit()
     return status_view(slot)
+
+
+@router.post("/datasets/all", status_code=202)
+def queue_all(payload: AccountRefresh, user: User = Depends(current), db: DB = Depends(db_dep)):
+    account = sync_access(db, user, payload.account_id)
+    keys = [key for key in DATASETS if eligible(db, account.id, key)
+            and allowed(db, user, account.owner_id, dataset_menu(key))]
+    if not keys:
+        fail(403, "Tidak ada dataset yang dapat disinkronkan.")
+    # Same account lock and transaction for all eligible slots; schedules unchanged.
+    slots = enqueue_many(db, account.id, keys)
+    audit(db, user.id, "sync_enqueue_all", account=account.id, detail={"datasets": keys})
+    db.commit()
+    return {"account_id": account.id, "datasets": [status_view(slot) for slot in slots]}
 
 
 @router.get("/snapshot")

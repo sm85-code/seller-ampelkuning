@@ -489,6 +489,8 @@ def approve(id: str, request: Request, user: User = Depends(super_admin), db: DB
     owner.active = True
     if owner.service_status == "pending":
         start_trial(db, owner)
+    from seller.sync_engine import seed_account
+    seed_account(db, aid)
     r.status, r.reviewer_id, r.reviewed_at, r.account_id, r.credential_ciphertext = "approved", user.id, now(), aid, None
     audit(db, user.id, "request_approve", "approved", account=aid, request=r.id)
     db.commit()
