@@ -8,7 +8,7 @@ from datetime import timedelta, timezone
 from types import SimpleNamespace
 from sqlalchemy import select
 from seller.models import AuditLog, OrderWriteIntent, now
-from seller.easyboss import BrokerError
+from seller.easyboss import BrokerError, RateLimited
 from seller.shipping_contract import ShippingConflict
 
 RETRY_AFTER = timedelta(minutes=5)  # longer than an upstream request and the old preview token
@@ -135,5 +135,7 @@ def confirm_readback(broker,cookies,target,pid,platform):
     try:
         row,info,actual=exact_order(xhr(broker,cookies,"search",target.order_id,tab="all"),target)
         return actual==pid and info.get("platform")==platform and arranged(row,info)
+    except RateLimited:
+        raise
     except BrokerError:
         return False

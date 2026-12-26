@@ -381,7 +381,7 @@ def test_tools_and_isolation(mcp_env):
         for key in ("collect_box_quota","collect_box_month","lazada_choice_count","warehouse_unauthorized_count"):
             assert not call(c,token,"easyboss_readonly_xhr_query",{"account_id":a,"endpoint_id":key}).get("isError")
     before=len(mcp_env.seen)
-    for key in ("https://evil.invalid","/api/order/package/shipPackages","status","not-in-catalog"):
+    for key in ("https://evil.invalid","/api/order/package/shipPackages","status","not-in-catalog","_automation_orders"):
         assert call(c,token,"easyboss_readonly_xhr_query",{"account_id":"A","endpoint_id":key})["isError"]
     assert call(c,token,"easyboss_list_orders",{"account_id":"A","page_size":100})["isError"]
     assert call(c,token,"easyboss_list_orders",{})["isError"]

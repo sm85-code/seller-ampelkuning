@@ -393,6 +393,8 @@ def invoke(db,broker,user,name,arguments,scope):
             account_id=args.account_id if db.get(EasyBossAccount,args.account_id) else None
             if name=="easyboss_readonly_xhr_query":
                 key,params=args.endpoint_id,args.arguments
+                if key=="_automation_orders":
+                    raise Denied("Endpoint internal")
             else:
                 key="products_"+args.platform if name in ("easyboss_list_products","easyboss_get_product_detail") else "drafts_"+args.platform if name=="easyboss_native_list_drafts" else "draft_counts_"+args.platform if name=="easyboss_native_draft_counts" else ROUTES[name]
                 params=args.model_dump(exclude={"account_id","item_id"})
