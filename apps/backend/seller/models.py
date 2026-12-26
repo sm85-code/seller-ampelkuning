@@ -223,6 +223,9 @@ class SyncDataset(Base):
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    marketplace_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    marketplace_error: Mapped[str | None] = mapped_column(String(40))
+    marketplace_failed_stores: Mapped[list | None] = mapped_column(JSON)
     error_code: Mapped[str | None] = mapped_column(String(40))
     interval_minutes: Mapped[int | None] = mapped_column(Integer)
     snapshot: Mapped[list | None] = mapped_column(JSON, deferred=True)
@@ -232,6 +235,17 @@ class SyncDataset(Base):
         Index("ix_sync_dataset_due", "status", "due_at"),
         Index("ix_sync_dataset_priority_due", "priority", "due_at"),
     )
+
+
+class MarketplacePull(Base):
+    """Shared native pull state per account and marketplace (orders account-wide)."""
+    __tablename__ = "marketplace_pulls"
+    account_id: Mapped[str] = mapped_column(ForeignKey("easyboss_accounts.id", ondelete="CASCADE"), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(40), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    state: Mapped[dict] = mapped_column(JSON)
 
 
 class AutoOrderRule(Base):

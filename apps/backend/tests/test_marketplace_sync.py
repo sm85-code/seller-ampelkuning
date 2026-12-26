@@ -1,0 +1,366 @@
+from datetime import timedelta
+from sqlalchemy.orm import Session as DB
+import pytest
+from seller import marketplace_pull as mp, product_stock_read as stocks, sync_engine as eng
+from seller.models import SyncDataset, EasyBossAccount, MarketplacePull, now
+from seller.easyboss import BrokerError
+from test_dashboard import dashboard
+from test_mcp import mcp_env
+from test_foundation import db
+from test_auth import env
+
+
+def row():
+    return {'shopId':'S','itemId':'P','platformItemId':'I','skuCount':2,'status':'onsale',
+            'stock':17022,'skus':[{'platformSkuId':'M1','itemSkuId':'1','stock':8000},
+                                {'platformSkuId':'M2','itemSkuId':'2','stock':9022}]}
+
+
+def entry(values,field='skus'):
+    return {'shopId':'S','platformItemId':'I','oldValue':{field:values}}
+
+
+def test_stock_reconciles_zero_and_preserves_input(monkeypatch):
+    source=row()
+    values=[{'skuId':'I','isItem':1,'stock':0},{'skuId':'M1','stock':0},{'skuId':'M2','stock':0}]
+    def request(b,c,method,path,args):
+        assert args=={'batchType':'stock','itemList':[{'shopId':'S','platformItemId':'I'}]}
+        return {'result':'success','itemList':[entry(values)]}
+    monkeypatch.setattr(stocks,'request_json',request)
+    verified=stocks.verify_stocks(None,[],'shopee',[source])[0]
+    assert verified['stock']==verified['minSkuStock']==verified['maxSkuStock']==0
+    assert [s['stock'] for s in verified['skus']]==[0,0]
+    assert verified['stock_source']=='EasyBoss stock batch'
+    assert source['stock']==17022
+    for platform,field in [('tiktok','skuList'),('lazada','skus')]:
+        monkeypatch.setattr(stocks,'request_json',lambda *a:{'result':'success','itemList':[entry(values[1:],field)]})
+        assert stocks.verify_stocks(None,[],platform,[source])[0]['stock']==0
+
+
+@pytest.mark.parametrize('result',[{'result':'fail'}, {'result':'success','itemList':[{'shopId':'OTHER','platformItemId':'I'}]},
+    {'result':'success','itemList':[entry([{'skuId':'M1','stock':0}])]},
+    {'result':'success','itemList':[entry([{'skuId':'M1','stock':0},{'skuId':'M1','stock':0}])]},
+    {'result':'success','itemList':[entry([{'skuId':'M1','stock':-1},{'skuId':'M2','stock':0}])]},
+    {'result':'success','itemList':[{'shopId':'S','platformItemId':'I'}]}])
+def test_stock_failure_is_unknown_not_zero(monkeypatch,result):
+    monkeypatch.setattr(stocks,'request_json',lambda *a:result)
+    r=stocks.verify_stocks(None,[],'shopee',[row()])[0]
+    assert r['stock'] is None and r['stock_source']=='unverified'
+    assert all(s['stock'] is None for s in r['skus'])
+
+
+def test_stock_rejects_duplicate_and_incomplete_sku(monkeypatch):
+    assert all(r['stock'] is None for r in stocks.verify_stocks(None,[],'shopee',[row(),row()]))
+    bad={**row(),'skuCount':3}
+    v=[{'skuId':'M1','stock':0},{'skuId':'M2','stock':0}]
+    with pytest.raises(BrokerError):
+        stocks.reconcile(bad,{'skus':v},'shopee')
+    single={**row(),'skuCount':1,'skus':[row()['skus'][0]]}
+    assert stocks.reconcile(single,{'skus':[{'skuId':'I','isItem':1,'stock':0}]},'shopee')['stock']==0
+
+
+def test_native_pull_reserves_and_polls(dashboard,monkeypatch):
+    env,_=dashboard
+    calls=[]
+    state={'busy':False,'end':'2026-08-11 00:00:00'}
+    monkeypatch.setattr(mp,'xhr',lambda *a:{'complete':True,'total':1,'stores':[{'shopId':'S'}]})
+    monkeypatch.setattr(mp,'store_check',lambda *a:None)
+    def request(b,c,m,path,args):
+        calls.append(path)
+        if path==mp.PRODUCT_SYNC:
+            state['busy']=True
+            return {'result':'success'}
+        assert path==mp.PRODUCT_STATUS
+        return {'result':'success','shopFullItemRsycingInfoMap':{'S':{'shopId':'S','isExistsRsyncQueue':state['busy'],'gmtRsyncItemEnd':state['end']}}}
+    monkeypatch.setattr(mp,'request_json',request)
+    ds='products:shopee:onsale'
+    with DB(env.db) as d:
+        eng.enqueue(d,'A',ds)
+        aid,key,token=eng.claim(d)
+        slot=d.get(SyncDataset,(aid,key))
+        requested=slot.requested_at
+        def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,requested)
+        assert run()[0]=='pending'
+        assert run()[0]=='pending'
+        assert d.get(MarketplacePull,(aid,'products:shopee')).state['phase']=='poll'
+        assert run()[0]=='pending'
+        state['busy']=False
+        assert run()[0]=='pending'  # old completion cannot prove this request
+        state['end']='2026-12-26 18:47:26'
+        outcome=run()
+        assert outcome[0]=='success' and outcome[1] and not outcome[2]
+        assert run()[0]=='success'
+        assert calls.count(mp.PRODUCT_SYNC)==1
+
+
+def test_native_order_status_validation(monkeypatch):
+    good={'result':'success','percentage':100,'failCount':'0','gmtOpEnd':'2026-12-26 00:00:00'}
+    before={'S':'2026-12-25 00:00:00'}
+    assert mp.order_finished(before,50,{'S':good})==(False,[])
+    assert mp.order_finished(before,100,{'S':{**good,'gmtOpEnd':before['S']}})==(False,[])
+    assert mp.order_finished(before,100,{'S':good})==(True,[])
+    assert mp.order_finished(before,100,{'S':{**good,'failCount':1}})==(True,['S'])
+    assert mp.stamp_changed(None,'invalid') is False
+    monkeypatch.setattr(mp,'request_json',lambda *a:{'result':'success','rsyncOpOrderPercentage':100,'shopIdAndRsyncOpOrderResultMap':{'S':good}})
+    assert mp.order_state(None,[])==(100,{'S':good})
+    monkeypatch.setattr(mp,'request_json',lambda *a:{'result':'success','rsyncOpOrderPercentage':101})
+    with pytest.raises(BrokerError):
+        mp.order_state(None,[])
+
+
+def test_worker_waits_then_publishes_verified_catalog(dashboard,monkeypatch):
+    env,_=dashboard
+    ds='products:shopee:onsale'
+    outcomes=iter([('pending',None,[],None),('success',now(),[],None)])
+    monkeypatch.setattr(mp,'step',lambda *a:next(outcomes))
+    calls=[]
+    def read(d,b,aid,key,args):
+        calls.append(key)
+        if key=='stores':
+            return {'stores':[{'shopId':'S'}],'complete':True,'total':1}
+        assert args['verify_stock'] and args['shop_ids']==['S']
+        return {'products':[{**row(),'stock':0,'stock_source':'EasyBoss stock batch'}],'total':1,'complete':True}
+    monkeypatch.setattr(eng,'run_account',read)
+    with DB(env.db) as d:
+        eng.enqueue(d,'A',ds)
+        assert eng.refresh_one(d,env.broker,True)
+        assert not calls
+        slot=d.get(SyncDataset,('A',ds))
+        assert slot.status=='queued' and slot.synced_at is None
+        slot.due_at=now()-timedelta(seconds=1);d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        slot=d.get(SyncDataset,('A',ds))
+        assert slot.status=='success' and slot.marketplace_synced_at and slot.snapshot[0]['stock']==0
+
+
+def test_shopee_no_variant_has_model_zero():
+    source={**row(),'skuCount':'0','skus':[],'stock':9979}
+    assert stocks.reconcile(source,{'skus':[{'skuId':0,'stock':0}]},'shopee')['stock']==0
+    with pytest.raises(BrokerError):
+        stocks.reconcile(source,{'skus':[{'skuId':'other','stock':0}]},'shopee')
+
+
+def test_exact_verified_item_patch_and_priority(dashboard):
+    env,_=dashboard
+    with DB(env.db) as d:
+        ds='products:shopee:onsale'
+        eng.enqueue(d,'A',ds)
+        slot=d.get(SyncDataset,('A',ds))
+        other={**row(),'shopId':'OTHER'}
+        slot.snapshot=[other,row()]
+        slot.synced_at=now()
+        d.commit()
+        stamp=slot.synced_at
+        eng.invalidate_product_snapshot(d,'A','shopee',verified=('S','P','I','stock',{'M1':0,'M2':0}));d.commit()
+        assert slot.snapshot[1]['stock']==0 and slot.snapshot[0]['stock']==17022
+        assert slot.synced_at==stamp and slot.priority==eng.WRITE and slot.status=='queued'
+        eng.invalidate_product_snapshot(d,'A','shopee',verified=('S','P','I','title',{'title':'Updated'}));d.commit()
+        assert slot.snapshot[1]['itemTitle']=='Updated'
+        eng.invalidate_product_snapshot(d,'A','shopee',verified=('S','P','I','price',{'M1':100,'M2':200}));d.commit()
+        assert slot.snapshot[1]['skus'][0]['originalPrice']==100
+
+
+def test_bad_product_progress(monkeypatch):
+    for result in ({'result':'success','shopFullItemRsycingInfoMap':{}},
+                   {'result':'success','shopFullItemRsycingInfoMap':{'S':{'shopId':'S','isExistsRsyncQueue':'true'}}}):
+        monkeypatch.setattr(mp,'request_json',lambda *a:result)
+        with pytest.raises(BrokerError):
+            mp.product_state(None,[],'S')
+
+
+def test_pull_denied_and_bad_directory(dashboard,monkeypatch):
+    env,_=dashboard
+    ds='products:shopee:onsale'
+    with DB(env.db) as d:
+        eng.enqueue(d,'A',ds)
+        aid,key,token=eng.claim(d)
+        requested=d.get(SyncDataset,(aid,key)).requested_at
+        def run(req=requested): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
+        account=d.get(EasyBossAccount,aid)
+        account.write_enabled=False;d.commit()
+        assert run()[3]=='marketplace_access_disabled'
+        account.write_enabled=True;d.commit()
+        for data in ({'complete':False,'total':1,'stores':[]},
+                     {'complete':True,'total':1,'stores':[{}]},
+                     {'complete':True,'total':2,'stores':[{'shopId':'S'},{'shopId':'S'}]}):
+            monkeypatch.setattr(mp,'xhr',lambda *a:data)
+            assert run(now()+timedelta(seconds=1))[0]=='failed'
+        monkeypatch.setattr(mp,'xhr',lambda *a:{'complete':True,'total':0,'stores':[]})
+        assert run(now()+timedelta(seconds=1))[0]=='success'
+
+
+def test_other_platform_active_and_expired(dashboard,monkeypatch):
+    env,_=dashboard
+    with DB(env.db) as d:
+        eng.enqueue(d,'A','products:shopee:onsale')
+        eng.enqueue(d,'A','products:tiktok:onsale')
+        aid,key,token=eng.claim(d)
+        assert key=='products:shopee:onsale'
+        sibling=MarketplacePull(account_id=aid,scope='products:tiktok',status='running',
+                               started_at=now(),state={'phase':'init','failed':[]})
+        d.add(sibling);d.commit()
+        requested=d.get(SyncDataset,(aid,key)).requested_at
+        def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,requested)
+        assert run()[0]=='pending'
+        sibling.started_at=now()-timedelta(hours=3);d.commit()
+        monkeypatch.setattr(mp,'xhr',lambda *a:{'complete':True,'total':0,'stores':[]})
+        assert run()[0]=='success'
+        assert sibling.status=='failed'
+
+
+@pytest.mark.parametrize('mode',['guard','timeout','uncertain','revoked','session','pollerror'])
+def test_failed_product_store_is_reported(dashboard,monkeypatch,mode):
+    from seller.models import Session
+    env,_=dashboard
+    ds='products:shopee:onsale'
+    with DB(env.db) as d:
+        eng.enqueue(d,'A',ds)
+        aid,key,token=eng.claim(d)
+        req=d.get(SyncDataset,(aid,key)).requested_at
+        def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
+        if mode=='session':
+            d.delete(d.get(Session,aid));d.commit()
+            assert run()[0]=='failed'
+            return
+        monkeypatch.setattr(mp,'xhr',lambda *a:{'complete':True,'total':1,'stores':[{'shopId':'S'}]})
+        assert run()[0]=='pending'
+        if mode=='guard':
+            def guard(*a): raise BrokerError('inactive store')
+            monkeypatch.setattr(mp,'store_check',guard)
+        else:
+            monkeypatch.setattr(mp,'store_check',lambda *a:None)
+        state={'status_calls':0}
+        def request(b,c,m,path,args):
+            if path==mp.PRODUCT_SYNC:
+                if mode=='uncertain':
+                    raise BrokerError('timeout')
+                return {'result':'success'}
+            state['status_calls']+=1
+            if mode=='revoked':
+                d.get(EasyBossAccount,aid).write_enabled=False;d.commit()
+            if mode=='pollerror' and state['status_calls']>1:
+                raise BrokerError('temporary read failure')
+            return {'result':'success','shopFullItemRsycingInfoMap':{'S':{'shopId':'S','isExistsRsyncQueue':False,'gmtRsyncItemEnd':'2026-01-01 00:00:00'}}}
+        monkeypatch.setattr(mp,'request_json',request)
+        result=run()
+        if mode in ('guard','revoked'):
+            assert result[0]=='failed' and result[2]==['S']
+            return
+        assert result[0]=='pending'
+        if mode=='pollerror':
+            assert run()[0]=='pending'
+        monkeypatch.setattr(mp,'deadline',lambda state:True)
+        result=run()
+        assert result[0]=='failed' and result[2]==['S']
+
+
+@pytest.mark.parametrize('mode',['ok','fail','timeout','revoked','uncertain'])
+def test_order_native_worker_state_machine(dashboard,monkeypatch,mode):
+    env,_=dashboard
+    ds='orders:shopee'
+    with DB(env.db) as d:
+        eng.enqueue(d,'A',ds)
+        aid,key,token=eng.claim(d)
+        req=d.get(SyncDataset,(aid,key)).requested_at
+        def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
+        state={'progress':100,'end':'2026-12-25 00:00:00','failed':0,'writes':0}
+        def request(b,c,m,path,args):
+            if path==mp.ORDER_SYNC:
+                assert args=={'rsyncDays':'1'}
+                state['writes']+=1
+                if mode=='uncertain':
+                    raise BrokerError('uncertain')
+                return {'result':'success'}
+            if mode=='revoked':
+                d.get(EasyBossAccount,aid).write_enabled=False;d.commit()
+            return {'result':'success','rsyncOpOrderPercentage':state['progress'],
+                    'shopIdAndRsyncOpOrderResultMap':{'S':{'result':'success','percentage':100,'failCount':state['failed'],'gmtOpEnd':state['end']}}}
+        monkeypatch.setattr(mp,'request_json',request)
+        outcome=run()
+        if mode=='revoked':
+            assert outcome[3]=='marketplace_access_disabled' and not state['writes']
+            return
+        assert outcome[0]=='pending' and state['writes']==1
+        assert run()[0]=='pending'
+        if mode=='timeout':
+            monkeypatch.setattr(mp,'deadline',lambda state:True)
+            assert run()[3]=='marketplace_unverified'
+        else:
+            state['end']='2026-12-26 00:00:00'
+            if mode=='fail':
+                state['failed']=1
+            outcome=run()
+            assert outcome[0]==('failed' if mode=='fail' else 'success')
+            assert state['writes']==1
+
+
+@pytest.mark.parametrize('mode',['directory','identity','limit','bytes','stock','native_failed','orders_pending'])
+def test_worker_marketplace_failure_and_fast_orders(dashboard,monkeypatch,mode):
+    env,_=dashboard
+    ds='orders:shopee' if mode=='orders_pending' else 'products:shopee:onsale'
+    if mode=='native_failed':
+        native=('failed',None,['S'],'marketplace_store_failed')
+    elif mode=='orders_pending':
+        native=('pending',None,[],None)
+    else:
+        native=('success',now(),[],None)
+    monkeypatch.setattr(mp,'step',lambda *a:native)
+    def read(d,b,aid,key,args):
+        if key=='stores':
+            return {'stores':[{'shopId':'S'}],'complete':mode!='directory','total':1}
+        if key=='orders':
+            return {'orders':[{'opOrderPackageId':'P','shopId':'S'}],'total':1,'complete':True}
+        return {'products':[{**row(),'shopId':'OTHER' if mode=='identity' else 'S',
+                            'stock_source':'unverified' if mode=='stock' else 'EasyBoss stock batch'}],'total':1,'complete':True}
+    monkeypatch.setattr(eng,'run_account',read)
+    if mode=='limit':
+        # Force the aggregate (multi-store) bound, after a valid individual read.
+        monkeypatch.setattr(eng,'fetch_snapshot',lambda *a:[row(),row()])
+        monkeypatch.setattr(eng,'MAX_PAGES',1)
+        monkeypatch.setattr(eng,'PAGE_SIZE',1)
+    if mode=='bytes':
+        monkeypatch.setattr(eng,'fetch_snapshot',lambda *a:[row()])
+        monkeypatch.setattr(eng,'MAX_BYTES',1)
+    with DB(env.db) as d:
+        eng.enqueue(d,'A',ds)
+        if mode=='orders_pending':
+            d.get(SyncDataset,('A',ds)).priority=eng.AUTOMATIC;d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        slot=d.get(SyncDataset,('A',ds))
+        if mode in ('stock','native_failed'):
+            assert slot.status=='failed' and slot.marketplace_failed_stores==['S']
+        elif mode=='orders_pending':
+            assert slot.status=='success' and slot.marketplace_error=='marketplace_pending'
+        else:
+            assert slot.error_code=={'directory':'incomplete_source','identity':'missing_identity','limit':'snapshot_limit','bytes':'snapshot_limit'}[mode]
+
+
+def test_verified_patch_handles_mismatch_single_price_and_other_attribute(dashboard):
+    env,_=dashboard
+    with DB(env.db) as d:
+        ds='products:shopee:offline'
+        eng.enqueue(d,'A',ds)
+        slot=d.get(SyncDataset,('A',ds))
+        slot.snapshot=[{**row(),'skus':[row()['skus'][0]]}]
+        d.commit()
+        for kind,after in [('stock',{'M2':2}),('price',{'M2':2}),('description',{'attribute':'x'})]:
+            eng.invalidate_product_snapshot(d,'A','shopee',verified=('S','P','I',kind,after));d.commit()
+            assert slot.snapshot[0]['stock']==17022
+        eng.invalidate_product_snapshot(d,'A','shopee',verified=('S','P','I','price',{'M1':123}));d.commit()
+        assert slot.snapshot[0]['originalPrice']==123
+
+
+def test_account_revoked_before_native_lock(dashboard,monkeypatch):
+    from contextlib import contextmanager
+    env,_=dashboard
+    with DB(env.db) as d:
+        eng.enqueue(d,'A','products:shopee:onsale')
+        aid,key,token=eng.claim(d)
+        requested=d.get(SyncDataset,(aid,key)).requested_at
+        @contextmanager
+        def revoked(account_id):
+            d.get(EasyBossAccount,aid).write_enabled=False
+            d.commit()
+            yield
+        monkeypatch.setattr(env.broker,'_locked',revoked)
+        assert mp.step(d,env.broker,aid,key,token,eng.MANUAL,requested)[0]=='failed'

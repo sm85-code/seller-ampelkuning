@@ -15,13 +15,14 @@ export function combinePlatformRows(results:{platform:string;data:Row}[],field:s
  const total=results.every(x=>typeof x.data.total==='number')?results.reduce((n,x)=>n+Number(x.data.total),0):null
  const complete=results.every(x=>x.data.complete===true)
  const stamps=results.map(x=>x.data.synced_at).filter((v):v is string=>typeof v==='string').sort()
+ const marketStamps=results.map(x=>x.data.marketplace_synced_at).filter((v):v is string=>typeof v==='string').sort()
  const nativeStatuses=[...new Set(results.flatMap(x=>Array.isArray(x.data.native_statuses)?x.data.native_statuses as string[]:[]))].sort()
  return {[field]:rows,total,complete,next_page:complete||page>=1000?null:page+1,
   scope_filtered:results.some(x=>x.data.scope_filtered===true),scoped_total:results.some(x=>x.data.scoped_total===true),
   source:results.every(x=>x.data.source==='EasyBoss snapshot')?'EasyBoss snapshot':results.every(x=>x.data.source==='snapshot')?'snapshot':'mixed',
   synced_at:stamps.length===results.length?stamps[0]:null,stale:results.some(x=>x.data.stale===true),
   native_statuses:nativeStatuses,can_refresh:field==='products'&&results.some(x=>x.data.can_refresh===true),
-  ...(field==='products'?{catalog_refresh_platforms:results.filter(x=>x.data.can_refresh===true).map(x=>x.platform),
+  ...(field==='products'?{marketplace_synced_at:marketStamps.length===results.length?marketStamps[0]:null,marketplace_error:results.some(x=>!!x.data.marketplace_error),marketplace_failed_stores:[...new Set(results.flatMap(x=>Array.isArray(x.data.marketplace_failed_stores)?x.data.marketplace_failed_stores as string[]:[]))],catalog_refresh_platforms:results.filter(x=>x.data.can_refresh===true).map(x=>x.platform),
    sync_status:results.some(x=>['queued','running'].includes(String(x.data.sync_status)))?'running':results.some(x=>x.data.sync_status==='failed')?'failed':'success'}:{}),
   per_marketplace_page:true}
 }

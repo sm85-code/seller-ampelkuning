@@ -1262,5 +1262,8 @@ def execute_native(db,broker,user,name,args):
                     "parameters":parameters,"upstream_dispatched":True,**extra}
         finally:
             db.get(NativeDispatch,key).status=result_status
+            if result_status in ("accepted","unknown") and (action==lifecycle.ACTION or action in ("shopee_draft_publish","other_draft_publish","product_drafts_publish_batch")):
+                from seller.sync_engine import invalidate_product_snapshot
+                invalidate_product_snapshot(db,args.account_id,args.platform)
             audit(db,actor_id,name,"ok" if result_status=="accepted" else "unknown" if result_status=="unknown" else "denied",account=args.account_id,channel="mcp",store_id=getattr(args,"store_id",None),target_id=getattr(args,"trace_id",getattr(args,"detail_id",getattr(args,"packaging_id",getattr(args,"record_id",None)))),detail={"dispatch_status":result_status})
             db.commit()

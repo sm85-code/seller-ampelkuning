@@ -1,4 +1,4 @@
-"""Durable local refresh of verified EasyBoss read projections only.
+"""Durable native marketplace pull and local refresh of EasyBoss projections.
 
 One queue slot per account/dataset; no marketplace mutations. Previous snapshots
 are retained until a complete, bounded refresh succeeds. A worker lease fences
@@ -28,7 +28,7 @@ DATASETS.update({f"tracking:{status}": ("tracking", "", status) for status in ("
 MAX_PAGES = 1000
 PAGE_SIZE = 50
 MAX_BYTES = 128 * 1024 * 1024
-AUTOMATIC, INITIAL, MANUAL = 0, 1, 2
+AUTOMATIC, INITIAL, MANUAL, WRITE = 0, 1, 2, 3
 LEASE = timedelta(minutes=5)
 MAX_ATTEMPTS = 3
 
@@ -61,9 +61,9 @@ def enqueue_many(db, account_id, datasets, *, schedule=None, change_schedule=Fal
                                priority=MANUAL, attempts=0, due_at=stamp, requested_at=stamp,
                                updated_at=stamp, interval_minutes=default_interval(dataset))
             db.add(slot)
-        elif slot.status != "running" and (slot.status != "queued" or slot.priority != MANUAL or slot.error_code):
+        elif slot.status != "running" and (slot.status != "queued" or slot.priority < MANUAL or slot.error_code):
             # Explicit requests can retry a failed/backing-off slot now.
-            slot.status, slot.attempts, slot.priority = "queued", 0, MANUAL
+            slot.status, slot.attempts, slot.priority = "queued", 0, max(slot.priority, MANUAL)
             slot.due_at = slot.requested_at = slot.updated_at = stamp
         if change_schedule:
             slot.interval_minutes = schedule
@@ -76,23 +76,62 @@ def enqueue(db, account_id, dataset, *, schedule=None, change_schedule=False):
     return enqueue_many(db, account_id, [dataset], schedule=schedule, change_schedule=change_schedule)[0]
 
 
-def invalidate_product_snapshot(db, account_id, platform):
+def invalidate_product_snapshot(db, account_id, platform, *, verified=None):
     """Fence an in-flight snapshot after an attempted product mutation.
     Retain the last complete rows, but never present them as fresh.
     Caller owns the transaction with the reconciled write intent.
     """
-    key=f"products:{platform}:onsale"
     db.get(EasyBossAccount, account_id, with_for_update=True)
-    slot=db.get(SyncDataset,(account_id,key),with_for_update=True,populate_existing=True)
-    if slot is None:
-        return
-    stamp=now()
-    slot.error_code="product_changed"
-    slot.updated_at=stamp
-    slot.lease_token=slot.lease_until=None
-    slot.status="queued" if eligible(db,account_id,key) else "failed"
-    slot.attempts=0
-    slot.due_at=slot.requested_at=stamp
+    for variant in ("onsale","offline"):
+        key=f"products:{platform}:{variant}"
+        slot=db.get(SyncDataset,(account_id,key),with_for_update=True,populate_existing=True)
+        if slot is None:
+            continue
+        stamp=now()
+        slot.error_code="product_changed"
+        slot.marketplace_error="marketplace_unverified"
+        slot.updated_at=stamp
+        slot.lease_token=slot.lease_until=None
+        slot.status="queued" if eligible(db,account_id,key) else "failed"
+        slot.attempts=0
+        slot.priority=WRITE
+        slot.due_at=slot.requested_at=stamp
+        # Update just the verified fields of the exact existing item. Never
+        # bump the whole snapshot timestamp or insert a row into the wrong tab.
+        if verified and slot.snapshot:
+            store,item,pid,kind,after=verified
+            records=list(slot.snapshot)
+            for i,row in enumerate(records):
+                if (str(row.get('shopId')),str(row.get('itemId')),str(row.get('platformItemId')))!=(store,item,pid):
+                    continue
+                row=dict(row)
+                if kind=='title':
+                    row.update(itemTitle=after['title'],title=after['title'])
+                elif kind=='stock':
+                    skus=row.get('skus') or []
+                    ids=[str(s.get('platformSkuId')) for s in skus]
+                    if len(ids)!=len(after) or set(ids)!=set(after):
+                        continue
+                    row['skus']=[{**s,'stock':after[str(s['platformSkuId'])]} for s in skus]
+                    quantities=list(after.values())
+                    row.update(stock=sum(quantities),minSkuStock=min(quantities),maxSkuStock=max(quantities),
+                               stock_source='EasyBoss stock batch')
+                elif kind=='price':
+                    skus=row.get('skus') or []
+                    ids=[str(s.get('platformSkuId')) for s in skus]
+                    if len(ids)!=len(after) or set(ids)!=set(after):
+                        continue
+                    # Regular prices are confirmed; do not overwrite an
+                    # independently managed campaign/discount sale price.
+                    row['skus']=[{**s,'originalPrice':after[str(s['platformSkuId'])]} for s in skus]
+                    row['maxSkuOriginalPrice']=max(after.values())
+                    if len(skus)==1:
+                        row['originalPrice']=next(iter(after.values()))
+                else:
+                    continue
+                records[i]=row
+                slot.snapshot=records
+                break
 
 
 def default_interval(dataset):
@@ -103,7 +142,7 @@ def default_interval(dataset):
         return 5 if variant in ("waitProcess","submitPlatform") else 30
     if domain == "tracking":
         return 30 if variant=="normal" else 180
-    return 60
+    return 180
 
 
 def seed_account(db, aid):
@@ -241,7 +280,7 @@ def fetch_snapshot(dataset, read):
     raise SyncError("snapshot_limit")
 
 
-def refresh_one(db, broker):
+def refresh_one(db, broker, marketplace=False):
     job = claim(db)
     if job is None:
         return False
@@ -249,7 +288,7 @@ def refresh_one(db, broker):
 
     def read(key, args):
         Path("/tmp/seller-sync-heartbeat").touch()
-        if args.get("page", 1) > 1:
+        if args.get("query", args).get("page", 1) > 1:
             time.sleep(0.5)
         renew(db, account_id, dataset, token)
         try:
@@ -270,7 +309,47 @@ def refresh_one(db, broker):
         return result
 
     try:
-        records = fetch_snapshot(dataset, read)
+        native_status, native_stamp, failed_stores, native_error = None, None, [], None
+        domain, platform, variant = DATASETS[dataset]
+        if marketplace and domain in ("products","orders"):
+            from seller.marketplace_pull import step
+            slot=owned_slot(db,account_id,dataset,token)
+            priority,requested=slot.priority,slot.requested_at
+            db.commit()
+            native_status,native_stamp,failed_stores,native_error=step(db,broker,account_id,dataset,token,priority,requested)
+            if native_status=='pending' and (domain=='products' or priority>=MANUAL):
+                slot=owned_slot(db,account_id,dataset,token)
+                slot.status,slot.attempts='queued',0
+                slot.marketplace_error=None
+                slot.due_at=now()+timedelta(seconds=5)
+                slot.lease_token=slot.lease_until=None
+                db.commit()
+                return True
+        if marketplace and domain=='products':
+            # Per-shop bounded reads avoid a failing large aggregate request.
+            shops=read('stores',{'platform':platform})
+            if not shops.get('complete') or shops.get('total')!=len(shops.get('stores',[])):
+                raise SyncError('incomplete_source')
+            records=[]
+            for shop in shops['stores']:
+                sid=str(shop['shopId'])
+                def shop_read(key,args):
+                    result=read('_dashboard_product_catalog',{'query':args,'shop_ids':[sid],
+                        'keyword':'','mode':'all','native_status':'','verify_stock':True})
+                    if any(str(r.get('shopId'))!=sid for r in result.get('products',[])):
+                        raise SyncError('missing_identity')
+                    return result
+                records.extend(fetch_snapshot(dataset,shop_read))
+                if len(records)>MAX_PAGES*PAGE_SIZE:
+                    raise SyncError('snapshot_limit')
+            if len(json.dumps(records,ensure_ascii=False,separators=(",",":")).encode())>MAX_BYTES:
+                raise SyncError("snapshot_limit")
+            stock_failures={str(r['shopId']) for r in records if r.get('stock_source')!='EasyBoss stock batch'}
+            if stock_failures:
+                failed_stores=sorted(set(failed_stores)|stock_failures)
+                native_error=native_error or 'marketplace_stock_unverified'
+        else:
+            records = fetch_snapshot(dataset, read)
         push_enabled = dataset.startswith("orders:") and not dataset.endswith(":submitPlatform") and push_config() is not None
         if push_enabled:
             db.get(EasyBossAccount, account_id, with_for_update=True)
@@ -283,6 +362,14 @@ def refresh_one(db, broker):
         stamp = now()
         slot.snapshot, slot.row_count = records, len(records)
         slot.status, slot.error_code, slot.priority = "success", None, AUTOMATIC
+        if marketplace and domain in ('products','orders'):
+            slot.marketplace_error=native_error or ("marketplace_pending" if native_status=="pending" else None)
+            slot.marketplace_failed_stores=failed_stores
+            if native_stamp is not None:
+                slot.marketplace_synced_at=native_stamp
+            if native_status=='failed' or native_error:
+                slot.status='failed'
+                slot.error_code=native_error or 'marketplace_unverified'
         slot.synced_at = slot.updated_at = stamp
         slot.due_at = stamp + timedelta(minutes=slot.interval_minutes or 0)
         slot.lease_token = slot.lease_until = None
@@ -309,6 +396,8 @@ def status_view(slot):
     return {"dataset": slot.dataset, "status": slot.status, "attempts": slot.attempts, "priority": slot.priority,
             "requested_at": slot.requested_at, "updated_at": slot.updated_at,
             "synced_at": slot.synced_at, "row_count": slot.row_count,
+            "marketplace_synced_at":slot.marketplace_synced_at,"marketplace_error":slot.marketplace_error,
+            "marketplace_failed_stores":slot.marketplace_failed_stores or [],
             "error_code": slot.error_code, "interval_minutes": slot.interval_minutes,
             "next_due_at": slot.due_at if slot.status == "queued" or (
                 slot.status in ("success","failed") and slot.interval_minutes is not None) else None}
