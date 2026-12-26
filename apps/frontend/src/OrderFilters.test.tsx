@@ -50,7 +50,7 @@ it('refreshes the active filter when detail reveals the package moved',async()=>
  expect(screen.queryByText('BOOKED')).not.toBeInTheDocument()
 })
 
-it('applies period and custom dates to list and counts while marketplace and status stay independent',async()=>{
+it('applies manual custom dates and retains them across marketplace changes',async()=>{
  const seen:URL[]=[]
  vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
   const u=new URL(input,'https://seller.example.invalid')
@@ -70,6 +70,7 @@ it('applies period and custom dates to list and counts while marketplace and sta
  await waitFor(()=>expect(seen.some(u=>u.pathname==='/api/dashboard/orders'&&u.searchParams.get('period')==='last7')).toBe(true))
  expect(seen.some(u=>u.pathname==='/api/dashboard/order-counts')).toBe(false)
  expect(seen.some(u=>u.pathname==='/api/dashboard/orders'&&u.searchParams.get('period')==='last7')).toBe(true)
+ fireEvent.change(screen.getByLabelText('Status'),{target:{value:'closed'}})
  fireEvent.click(screen.getByRole('button',{name:/^Filter(?:\s+\d+ filter aktif)?$/}))
  dialog=screen.getByRole('dialog',{name:'Filter'})
  fireEvent.change(within(dialog).getByLabelText('Periode'),{target:{value:'custom'}})
@@ -79,7 +80,6 @@ it('applies period and custom dates to list and counts while marketplace and sta
  fireEvent.change(within(dialog).getByLabelText('Sampai Tanggal'),{target:{value:'2026-12-25'}})
  fireEvent.click(within(dialog).getByRole('button',{name:'Tampilkan Hasil'}))
  fireEvent.click(screen.getByRole('button',{name:'TikTok'}))
- fireEvent.change(screen.getByLabelText('Status'),{target:{value:'closed'}})
  await waitFor(()=>expect(seen.some(u=>u.pathname==='/api/dashboard/orders'&&u.searchParams.get('platform')==='tiktok'&&u.searchParams.get('tab')==='closed'&&u.searchParams.get('date_from')==='2026-12-24'&&u.searchParams.get('date_to')==='2026-12-25')).toBe(true))
  fireEvent.click(screen.getByRole('button',{name:/^Filter(?:\s+\d+ filter aktif)?$/}))
  dialog=screen.getByRole('dialog',{name:'Filter'})
@@ -116,4 +116,46 @@ it('keeps backend total across pages and searches exact order number across all 
  fireEvent.click(screen.getByRole('button',{name:'Cari'}))
  await screen.findByText('Rp43.000')
  expect(seen.filter(u=>u.pathname==='/api/dashboard/orders').at(-1)?.searchParams.get('period')).toBe('last7')
+})
+
+
+it('resets the period to the status default, synchronizes chips and totals, and preserves manual period through exact search',async()=>{
+ const seen:URL[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
+  const u=new URL(input,'https://seller.example.invalid');seen.push(u)
+  if(u.pathname==='/api/dashboard/orders'){
+   const all=!u.searchParams.has('period'),searched=u.searchParams.has('order_number')
+   const n=searched?1:all?8:2
+   return json({orders:[{...booked,orderAmount:1000}],total:n,total_order_amount:String(n*1000),complete:true,source:'snapshot',status_counts:{to_process:n,to_ship:n,shipping:n}})
+  }
+  return json({stores:[]})
+ }))
+ render(<Dashboard account={account} menu="orders"/>)
+ const filter=()=>screen.getByRole('button',{name:/^Filter(?:\s+\d+ filter aktif)?$/})
+ const latest=()=>seen.filter(u=>u.pathname==='/api/dashboard/orders').at(-1)!
+ const summary=()=>within(screen.getByLabelText('Ringkasan Pesanan'))
+ await summary().findByText('Rp2.000')
+ for(const [tab,all] of [['waitProcess',true],['waitShip',true],['waitReceiverConfirm',true],['submitPlatform',true],['finished',false],['closed',false],['all',false]] as const){
+  fireEvent.change(screen.getByLabelText('Status'),{target:{value:tab}})
+  await waitFor(()=>{expect(latest().searchParams.get('tab')).toBe(tab);expect(latest().searchParams.get('period')).toBe(all?null:'last7');expect(summary().getByText(all?'Rp8.000':'Rp2.000')).toBeInTheDocument();expect(summary().getByText('Semua halaman · '+(all?8:2)+' pesanan')).toBeInTheDocument()})
+  expect(within(screen.getByLabelText('Filter aktif')).getByText(all?'Semua Waktu':'7 Hari Terakhir')).toBeInTheDocument()
+  fireEvent.click(filter());const dialog=screen.getByRole('dialog',{name:'Filter'})
+  expect(within(dialog).getByLabelText('Periode')).toHaveValue(all?'all':'last7')
+  fireEvent.click(within(dialog).getByRole('button',{name:'Tampilkan Hasil'}))
+ }
+ fireEvent.change(screen.getByLabelText('Status'),{target:{value:'waitShip'}})
+ await waitFor(()=>expect(latest().searchParams.get('tab')).toBe('waitShip'))
+ fireEvent.click(filter());const dialog=screen.getByRole('dialog',{name:'Filter'})
+ fireEvent.change(within(dialog).getByLabelText('Periode'),{target:{value:'today'}})
+ fireEvent.click(within(dialog).getByRole('button',{name:'Tampilkan Hasil'}))
+ await waitFor(()=>expect(latest().searchParams.get('period')).toBe('today'))
+ const input=screen.getByLabelText('Nomor pesanan (semua halaman)')
+ fireEvent.change(input,{target:{value:'BOOKED'}});fireEvent.click(screen.getByRole('button',{name:'Cari'}))
+ await waitFor(()=>{expect(latest().searchParams.get('order_number')).toBe('BOOKED');expect(latest().searchParams.has('period')).toBe(false);expect(summary().getByText('Rp1.000')).toBeInTheDocument()})
+ expect(within(screen.getByLabelText('Filter aktif')).getByText('Semua Waktu (Pencarian)')).toBeInTheDocument()
+ fireEvent.change(input,{target:{value:''}});fireEvent.click(screen.getByRole('button',{name:'Cari'}))
+ await waitFor(()=>{expect(latest().searchParams.get('period')).toBe('today');expect(summary().getByText('Rp2.000')).toBeInTheDocument()})
+ expect(within(screen.getByLabelText('Filter aktif')).getByText('Hari Ini')).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Filter pesanan: Menunggu Kirim'}))
+ expect(latest().searchParams.get('period')).toBe('today')
 })
