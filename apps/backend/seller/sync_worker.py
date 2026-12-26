@@ -22,7 +22,7 @@ def main():
             if time.monotonic() >= next_seed:
                 seed_schedules(db)
                 next_seed = time.monotonic() + 60
-            worked = refresh_one(db, app.state.broker)
+            worked = refresh_one(db, app.state.broker, True)
             for _ in range(5):
                 if not deliver_one(db, app.state.box):
                     break
