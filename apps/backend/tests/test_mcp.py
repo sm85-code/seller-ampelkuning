@@ -134,7 +134,7 @@ def mcp_env(db,monkeypatch):
                 orders[0].update(isSplit=0, logisticsName="JNE", packageCollectionMethod="dropoff", deliveryOption="dropOff", logisticsNo="TEST-TRACK")
                 orders[0]["orderInfo"].update(platform="tiktok",shopId=a,platformOrderStatus="AWAITING_COLLECTION")
             if mode.get("auto_ready"):
-                orders[0].update(isSplit=0,appPackageOperateStatus="wait_audit",deliveryOption="pickUp",logisticsName="JNE")
+                orders[0].update(isSplit=0,appPackageOperateStatus="wait_audit",platformPackageStatus="TO_FULFILL",isShipped="0",deliveryOption="pickUp",logisticsName="JNE")
                 orders[0]["orderInfo"].update(platform="tiktok",shopId=a,platformOrderStatus="AWAITING_SHIPMENT")
             if mode.get("shopee_booked"):
                 orders[0].update(isSplit=0,appPackageOperateStatus="wait_audit",platformPackageStatus="LOGISTICS_REQUEST_CREATED",logisticsNo="TEST-TRACK")
