@@ -14,10 +14,9 @@ from seller.native_actions import (PRODUCT_SYNC, PRODUCT_STATUS, ORDER_SYNC, ORD
                                    ensure_success, store_check, NativeStore)
 from seller.auth import audit
 from seller.crypto import SecretError
-from zoneinfo import ZoneInfo
 
 PRODUCT_INTERVAL = timedelta(hours=3)
-ORDER_INTERVAL = timedelta(minutes=30)
+ORDER_INTERVAL = timedelta(minutes=5)
 
 
 def utc(stamp):
@@ -199,9 +198,8 @@ def step(db, broker, aid, dataset, token, priority, requested):
                 if progress in (0,100):
                     if not still_authorized():
                         state['error']='marketplace_access_disabled';return save(state,'failed')
-                    end=datetime.now(ZoneInfo('Asia/Jakarta'))
-                    fields={'rsyncDays':'1','gmtStartModified':(end-timedelta(days=1)).strftime('%Y-%m-%d %H:%M:%S'),
-                            'gmtEndModified':end.strftime('%Y-%m-%d %H:%M:%S')}
+                    # Match the previously verified native days=1 contract.
+                    fields={'rsyncDays':'1'}
                     audit(db,None,'marketplace_order_sync','started',account=aid,channel='system');db.commit()
                     try:
                         ensure_success(request_json(broker,cookies,'POST',ORDER_SYNC,fields))
