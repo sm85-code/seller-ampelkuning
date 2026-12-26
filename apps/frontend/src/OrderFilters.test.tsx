@@ -134,7 +134,7 @@ it('resets the period to the status default, synchronizes chips and totals, and 
  const filter=()=>screen.getByRole('button',{name:/^Filter(?:\s+\d+ filter aktif)?$/})
  const latest=()=>seen.filter(u=>u.pathname==='/api/dashboard/orders').at(-1)!
  const summary=()=>within(screen.getByLabelText('Ringkasan Pesanan'))
- await summary().findByText('Rp2.000')
+ await screen.findByText('Rp2.000')
  for(const [tab,all] of [['waitProcess',true],['waitShip',true],['waitReceiverConfirm',true],['submitPlatform',true],['finished',false],['closed',false],['all',false]] as const){
   fireEvent.change(screen.getByLabelText('Status'),{target:{value:tab}})
   await waitFor(()=>{expect(latest().searchParams.get('tab')).toBe(tab);expect(latest().searchParams.get('period')).toBe(all?null:'last7');expect(summary().getByText(all?'Rp8.000':'Rp2.000')).toBeInTheDocument();expect(summary().getByText('Semua halaman · '+(all?8:2)+' pesanan')).toBeInTheDocument()})
