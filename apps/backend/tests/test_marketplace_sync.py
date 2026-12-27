@@ -429,6 +429,7 @@ def test_lazada_omitted_stock_requires_matching_batch_item(monkeypatch):
         assert args=={'shopId':'S','platformItemId':'I'}
         return {'result':'success','itemDetail':{'shopId':'S','platformItemId':'I','skuMap':{
             'red':{'platformSkuId':'M1','stock':0},'blue':{'platformSkuId':'M2','stock':13}}}}
+    monkeypatch.setattr(stocks,'request_json',request)
     verified=stocks.verify_stocks(None,[],'lazada',[source,missing])
     assert verified[0]['stock_source']=='EasyBoss product detail'
     assert verified[0]['stock']==13
