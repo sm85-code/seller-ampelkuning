@@ -5,9 +5,10 @@ entitlement. This is not a general native-write or MCP permission. Persist a
 reservation before dispatch and never retry an uncertain request in the same run.
 """
 from datetime import timedelta, timezone, datetime
+from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from seller.models import MarketplacePull, EasyBossAccount, Session, SyncDataset, now
-from seller.easyboss import AccountContext, BrokerError, Denied
+from seller.easyboss import AccountContext, BrokerError, Denied, RateLimited, SessionExpired
 from seller.mcp_oauth import expired
 from seller.mcp_read import request_json, xhr
 from seller.native_actions import (PRODUCT_SYNC, PRODUCT_STATUS, ORDER_SYNC, ORDER_STATUS,
@@ -64,6 +65,53 @@ def order_finished(before, progress, shops):
         return False, []
     failures = [str(sid) for sid,row in shops.items() if row.get('result') != 'success' or str(row.get('percentage')) != '100' or str(row.get('failCount')) != '0']
     return True, failures
+
+
+def fixed_order_fields():
+    # Match the observed native UI and the confirmed native_actions contract.
+    end=now().astimezone(ZoneInfo('Asia/Jakarta'))
+    return {'rsyncDays':'1','gmtStartModified':(end-timedelta(days=1)).strftime('%Y-%m-%d %H:%M:%S'),
+            'gmtEndModified':end.strftime('%Y-%m-%d %H:%M:%S')}
+
+
+def rejection_category(response):
+    """Classify only bounded provider error fields; never store the raw message."""
+    message=' '.join(str(response.get(k) or '')[:500] for k in
+                     ('result','msg','message','errorCode','reason','errors','error')).casefold()
+    for category,terms in (
+        ('frequency',('cooldown','too frequent','too soon','too often','interval','频繁','间隔','terlalu sering')),
+        ('quota',('quota','limit exceeded','kuota','额度','配额')),
+        ('authorization',('unauthorized','authorization','expired','otorisasi','授权','过期')),
+        ('busy',('already running','in progress','正在同步','sedang berlangsung')),
+        ('invalid_parameters',('parameter','invalid argument','参数'))):
+        if any(term in message for term in terms):
+            return category
+    return 'unclassified'
+
+
+def dispatch_sync(db,broker,cookies,aid,operation,path,fields,*,store_id=None):
+    """One reserved dispatch. Record safe diagnostics, then reconcile by polling."""
+    detail={}
+    try:
+        response=request_json(broker,cookies,'POST',path,fields)
+        try:
+            ensure_success(response)
+            outcome='accepted'
+        except BrokerError:
+            outcome='rejected'
+            detail['reason_category']=rejection_category(response)
+            code=str(response.get('errorCode') or response.get('code') or '')
+            if code.isascii() and code.isdecimal() and len(code)<=8:
+                detail['provider_code']=code
+    except RateLimited as exc:
+        outcome='rate_limited'
+        detail['retry_after']=exc.retry_after
+    except SessionExpired:
+        outcome='session_expired'
+    except BrokerError:
+        outcome='unknown'
+    audit(db,None,operation+'_response',outcome,account=aid,channel='system',store_id=store_id,detail=detail)
+    db.commit()
 
 
 def step(db, broker, aid, dataset, token, priority, requested):
@@ -182,16 +230,17 @@ def step(db, broker, aid, dataset, token, priority, requested):
                             return advance(True)
                         audit(db,None,'marketplace_product_sync','started',account=aid,channel='system',store_id=sid)
                         db.commit()
-                        try:
-                            ensure_success(request_json(broker,cookies,'POST',PRODUCT_SYNC,{'shopIds':[sid]}))
-                        except BrokerError:
-                            pass  # uncertain; poll only, never dispatch twice
+                        dispatch_sync(db,broker,cookies,aid,'marketplace_product_sync',PRODUCT_SYNC,{'shopIds':[sid]},store_id=sid)
                     return 'pending',None,[],None
                 busy, end=product_state(broker,cookies,sid)
                 if not busy and stamp_changed(state.get('baseline'),end):
                     audit(db,None,'marketplace_product_sync','ok',account=aid,channel='system',store_id=sid)
                     return advance()
-                return advance(True) if deadline(state) else save(state)
+                if deadline(state):
+                    audit(db,None,'marketplace_product_sync_verification','timeout',account=aid,channel='system',store_id=sid,
+                          detail={'queue_active':busy,'completion_advanced':stamp_changed(state.get('baseline'),end)})
+                    return advance(True)
+                return save(state)
             # Native order sync is account-wide, not per marketplace. Refresh
             # local operational snapshots while the native request is pending.
             progress, shops=order_state(broker,cookies)
@@ -202,19 +251,18 @@ def step(db, broker, aid, dataset, token, priority, requested):
                 if progress in (0,100):
                     if not still_authorized():
                         state['error']='marketplace_access_disabled';return save(state,'failed')
-                    # Match the previously verified native days=1 contract.
-                    fields={'rsyncDays':'1'}
+                    fields=fixed_order_fields()
                     audit(db,None,'marketplace_order_sync','started',account=aid,channel='system');db.commit()
-                    try:
-                        ensure_success(request_json(broker,cookies,'POST',ORDER_SYNC,fields))
-                    except BrokerError:
-                        pass
+                    dispatch_sync(db,broker,cookies,aid,'marketplace_order_sync',ORDER_SYNC,fields)
                 return 'pending',None,[],None
             done, failed=order_finished(state['baseline'],progress,shops)
             if done:
                 state['failed']=failed
                 return finish()
             if deadline(state):
+                audit(db,None,'marketplace_order_sync_verification','timeout',account=aid,channel='system',
+                      detail={'progress':progress,'shops':len(shops),
+                              'completion_advanced':sum(stamp_changed(state['baseline'].get(sid),r.get('gmtOpEnd')) for sid,r in shops.items())})
                 state['error']='marketplace_unverified';return save(state,'failed')
             return save(state)
     except (BrokerError,SecretError):
