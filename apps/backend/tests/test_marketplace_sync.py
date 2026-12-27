@@ -407,11 +407,30 @@ def test_lazada_null_batch_detail_fallback(monkeypatch,case):
             stocks.verify_stocks(None,[],'lazada',[source])
         return
     verified=stocks.verify_stocks(None,[],'tiktok' if case=='other_platform' else 'lazada',[source])[0]
-    if case=='valid':
+    if case in ('valid','no_old_value'):
         assert verified['stock_source']=='EasyBoss product detail'
         assert [s['stock'] for s in verified['skus']]==[0,13]
         assert (verified['stock'],verified['minSkuStock'],verified['maxSkuStock'])==(13,0,13)
         assert source['stock']==17022
     else:
         assert verified['stock_source']=='unverified' and verified['stock'] is None
-    assert len(calls)==(1 if case in ('no_old_value','other_platform','batch_rejected','malformed_batch') else 2)
+    assert len(calls)==(1 if case in ('other_platform','batch_rejected','malformed_batch') else 2)
+
+
+def test_lazada_omitted_stock_requires_matching_batch_item(monkeypatch):
+    source=row()
+    missing={**row(),'platformItemId':'OTHER'}
+    calls=[]
+    monkeypatch.setattr(stocks,'pause',lambda p:None)
+    def request(b,c,m,path,args):
+        calls.append(args)
+        if 'batchType' in args:
+            return {'result':'success','itemList':[{'shopId':'S','platformItemId':'I'}]}
+        assert args=={'shopId':'S','platformItemId':'I'}
+        return {'result':'success','itemDetail':{'shopId':'S','platformItemId':'I','skuMap':{
+            'red':{'platformSkuId':'M1','stock':0},'blue':{'platformSkuId':'M2','stock':13}}}}
+    verified=stocks.verify_stocks(None,[],'lazada',[source,missing])
+    assert verified[0]['stock_source']=='EasyBoss product detail'
+    assert verified[0]['stock']==13
+    assert verified[1]['stock_source']=='unverified' and verified[1]['stock'] is None
+    assert len(calls)==2
