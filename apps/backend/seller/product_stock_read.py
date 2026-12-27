@@ -4,12 +4,13 @@ The listing can be stale even after rsyncFullItem completes. Never copy the
 listing stock into a verified snapshot when the independent batch is missing.
 """
 from copy import deepcopy
-from seller.easyboss import BrokerError
+from seller.easyboss import BrokerError, RateLimited, SessionExpired
 from seller.mcp_read import request_json
 from seller.mcp_catalog import product_action_binding
-from seller.product_actions import number, valid_id, object_rows
+from seller.product_actions import number, valid_id, object_rows, pause
 
 BATCH_SIZE=20
+VERIFIED_STOCK_SOURCES=('EasyBoss stock batch','EasyBoss product detail')
 
 
 def unavailable(row):
@@ -59,6 +60,30 @@ def reconcile(row, old, platform):
     return row
 
 
+def lazada_detail_stock(broker,cookies,row):
+    """Fallback only for an explicitly empty stock batch item, with exact shop/item/SKU identities."""
+    sid,pid=identity(row)
+    method,path=product_action_binding('lazada','detail')
+    pause('lazada')
+    response=request_json(broker,cookies,method,path,{'shopId':sid,'platformItemId':pid})
+    detail=response.get('itemDetail')
+    if (response.get('result')!='success' or not isinstance(detail,dict)
+            or str(detail.get('shopId'))!=sid or str(detail.get('platformItemId'))!=pid
+            or not isinstance(detail.get('skuMap'),dict)):
+        raise BrokerError('unverified product detail')
+    models=object_rows(list(detail['skuMap'].values()))
+    skus=object_rows(row.get('skus'))
+    expected=[str(s.get('platformSkuId')) for s in skus]
+    actual=[str(s.get('platformSkuId')) for s in models]
+    if (not all(valid_id(s.get('platformSkuId')) for s in skus+models)
+            or len(set(expected))!=len(expected) or len(actual)!=len(set(actual))
+            or set(actual)!=set(expected)):
+        raise BrokerError('unverified detail SKU identities')
+    verified=reconcile(row,{'skus':[{'skuId':s['platformSkuId'],'stock':s.get('stock')} for s in models]},'lazada')
+    verified['stock_source']='EasyBoss product detail'
+    return verified
+
+
 def verify_stocks(broker,cookies,platform,rows):
     """Only the exact previously verified listing page; failures are explicit."""
     verified=[]
@@ -76,16 +101,22 @@ def verify_stocks(broker,cookies,platform,rows):
             items=object_rows(response.get('itemList'))
             if len({identity(r) for r in items})!=len(items) or any(identity(r) not in targets for r in items):
                 raise BrokerError('stock batch identity mismatch')
-            index={identity(r):r.get('oldValue') for r in items}
+            index={identity(r):r for r in items}
         except BrokerError:
             verified.extend(unavailable(r) for r in batch)
             continue
         for row in batch:
-            old=index.get(identity(row))
+            item=index.get(identity(row),{})
+            old=item.get('oldValue')
             try:
+                if platform=='lazada' and 'oldValue' in item and old is None:
+                    verified.append(lazada_detail_stock(broker,cookies,row))
+                    continue
                 if not isinstance(old,dict):
                     raise BrokerError('missing stock batch item')
                 verified.append(reconcile(row,old,platform))
+            except (RateLimited, SessionExpired):
+                raise
             except BrokerError:
                 verified.append(unavailable(row))
     return verified

@@ -345,7 +345,8 @@ def refresh_one(db, broker, marketplace=False):
                     raise SyncError('snapshot_limit')
             if len(json.dumps(records,ensure_ascii=False,separators=(",",":")).encode())>MAX_BYTES:
                 raise SyncError("snapshot_limit")
-            stock_failures={str(r['shopId']) for r in records if r.get('stock_source')!='EasyBoss stock batch'}
+            from seller.product_stock_read import VERIFIED_STOCK_SOURCES
+            stock_failures={str(r['shopId']) for r in records if r.get('stock_source') not in VERIFIED_STOCK_SOURCES}
             if stock_failures:
                 failed_stores=sorted(set(failed_stores)|stock_failures)
                 native_error=native_error or 'marketplace_stock_unverified'

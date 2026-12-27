@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session as DB
 import pytest
 from seller import marketplace_pull as mp, product_stock_read as stocks, sync_engine as eng
 from seller.models import SyncDataset, EasyBossAccount, MarketplacePull, now
-from seller.easyboss import BrokerError
+from seller.easyboss import BrokerError, RateLimited, SessionExpired
 from test_dashboard import dashboard
 from test_mcp import mcp_env
 from test_foundation import db
@@ -294,7 +294,7 @@ def test_order_native_worker_state_machine(dashboard,monkeypatch,mode):
             assert state['writes']==1
 
 
-@pytest.mark.parametrize('mode',['directory','identity','limit','bytes','stock','native_failed','orders_pending'])
+@pytest.mark.parametrize('mode',['directory','identity','limit','bytes','stock','native_failed','orders_pending','detail_stock'])
 def test_worker_marketplace_failure_and_fast_orders(dashboard,monkeypatch,mode):
     env,_=dashboard
     ds='orders:shopee' if mode=='orders_pending' else 'products:shopee:onsale'
@@ -311,7 +311,7 @@ def test_worker_marketplace_failure_and_fast_orders(dashboard,monkeypatch,mode):
         if key=='orders':
             return {'orders':[{'opOrderPackageId':'P','shopId':'S'}],'total':1,'complete':True}
         return {'products':[{**row(),'shopId':'OTHER' if mode=='identity' else 'S',
-                            'stock_source':'unverified' if mode=='stock' else 'EasyBoss stock batch'}],'total':1,'complete':True}
+                            'stock_source':'unverified' if mode=='stock' else 'EasyBoss product detail' if mode=='detail_stock' else 'EasyBoss stock batch'}],'total':1,'complete':True}
     monkeypatch.setattr(eng,'run_account',read)
     if mode=='limit':
         # Force the aggregate (multi-store) bound, after a valid individual read.
@@ -329,6 +329,8 @@ def test_worker_marketplace_failure_and_fast_orders(dashboard,monkeypatch,mode):
         slot=d.get(SyncDataset,('A',ds))
         if mode in ('stock','native_failed'):
             assert slot.status=='failed' and slot.marketplace_failed_stores==['S']
+        elif mode=='detail_stock':
+            assert slot.status=='success' and slot.marketplace_error is None
         elif mode=='orders_pending':
             assert slot.status=='success' and slot.marketplace_error=='marketplace_pending'
         else:
@@ -364,3 +366,52 @@ def test_account_revoked_before_native_lock(dashboard,monkeypatch):
             yield
         monkeypatch.setattr(env.broker,'_locked',revoked)
         assert mp.step(d,env.broker,aid,key,token,eng.MANUAL,requested)[0]=='failed'
+
+
+@pytest.mark.parametrize('case', ['valid','bad_result','bad_detail','wrong_shop','wrong_item','bad_map',
+    'empty_map','missing_sku','duplicate_sku','bad_sku','duplicate_listing','bad_listing','negative_stock',
+    'rate_limited','session_expired','no_old_value','other_platform','batch_rejected','malformed_batch'])
+def test_lazada_null_batch_detail_fallback(monkeypatch,case):
+    source=row()
+    models={'red':{'platformSkuId':'M1','stock':0},'blue':{'platformSkuId':'M2','stock':13}}
+    detail={'shopId':'S','platformItemId':'I','skuMap':models}
+    result={'result':'success','itemDetail':detail}
+    batch={'shopId':'S','platformItemId':'I','oldValue':None}
+    if case=='bad_result':result['result']='fail'
+    if case=='bad_detail':result['itemDetail']=None
+    if case=='wrong_shop':detail['shopId']='OTHER'
+    if case=='wrong_item':detail['platformItemId']='OTHER'
+    if case=='bad_map':detail['skuMap']=[]
+    if case=='empty_map':detail['skuMap']={}
+    if case=='missing_sku':models.pop('blue')
+    if case=='duplicate_sku':models['blue']['platformSkuId']='M1'
+    if case=='bad_sku':models['blue']['platformSkuId']=None
+    if case=='duplicate_listing':source['skus'][1]['platformSkuId']='M1'
+    if case=='bad_listing':source['skus'][1]['platformSkuId']=None
+    if case=='negative_stock':models['blue']['stock']=-1
+    if case=='no_old_value':batch.pop('oldValue')
+    if case=='malformed_batch':batch['oldValue']={}
+    calls=[]
+    monkeypatch.setattr(stocks,'pause',lambda p:None)
+    def request(b,c,m,path,args):
+        calls.append(args)
+        if 'batchType' in args:
+            return {'result':'fail' if case=='batch_rejected' else 'success','itemList':[batch]}
+        assert args=={'shopId':'S','platformItemId':'I'}
+        if case=='rate_limited':raise RateLimited()
+        if case=='session_expired':raise SessionExpired('expired')
+        return result
+    monkeypatch.setattr(stocks,'request_json',request)
+    if case in ('rate_limited','session_expired'):
+        with pytest.raises((RateLimited,SessionExpired)):
+            stocks.verify_stocks(None,[],'lazada',[source])
+        return
+    verified=stocks.verify_stocks(None,[],'tiktok' if case=='other_platform' else 'lazada',[source])[0]
+    if case=='valid':
+        assert verified['stock_source']=='EasyBoss product detail'
+        assert [s['stock'] for s in verified['skus']]==[0,13]
+        assert (verified['stock'],verified['minSkuStock'],verified['maxSkuStock'])==(13,0,13)
+        assert source['stock']==17022
+    else:
+        assert verified['stock_source']=='unverified' and verified['stock'] is None
+    assert len(calls)==(1 if case in ('no_old_value','other_platform','batch_rejected','malformed_batch') else 2)
