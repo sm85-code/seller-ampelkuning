@@ -14,7 +14,7 @@ from seller.models import EasyBossAccount, Session, now
 from seller.mcp_oauth import expired
 from seller.mcp_catalog import resolve, TrackingDetail, DETAIL_REPORT_KEYS, DRAFT_STATUSES, AutomationOrders
 
-STORE_FIELDS=("shopId","shopName","platformShopName","platform","site","status")
+STORE_FIELDS=("shopId","shopName","platformShopName","platform","site","status","platformShopId","authStatus","platformStatus")
 PRODUCT_FIELDS=("itemId","platformItemId","itemTitle","title","shopId","status","price","stock","currency",
                 "skuCount","salePrice","originalPrice","platformPromotionId","skus","platform","site","platformStatus","picUrl",
                 "maxSkuOriginalPrice","maxSkuSalePrice","minSkuStock","maxSkuStock","weight","cid","brandName","breadcrumb",
@@ -153,7 +153,7 @@ def output(key,result,a,secrets, *, dashboard_detail=False):
         from seller.tracking import tracking_rows
         return tracking_rows(result,a,secrets)
     if key=="stores":
-        stores=[project(r,STORE_FIELDS,secrets) for r in rows(result,"shopList")]
+        stores=[string_ids(project(r,STORE_FIELDS,secrets),("shopId","platformShopId")) for r in rows(result,"shopList")]
         total=safe_value(result.get("total"),secrets)
         return {"stores":stores,"total":total,"complete":type(total) is int and total==len(stores)}
     if key=="order_counts":
@@ -401,6 +401,13 @@ def _overview_data(broker, cookies):
         return dict(zip(jobs, pool.map(probe, jobs)))
 
 def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=False):
+    if key == "_erp_order_detail":
+        from seller.erp_read_contract import Binding, read_detail
+        from seller.store_directory import policy
+        binding = Binding(arguments["platform"], arguments["store_id"], arguments["marketplace_shop_id"])
+        if policy(db,a.id).missing(binding.easyboss_id,binding.platform):
+            raise Denied("Toko sudah tidak terdaftar di EasyBoss")
+        return read_detail(broker,cookies,binding,arguments["order_number"])
     if key == "_dashboard_product_catalog":
         from seller.product_catalog import live_catalog
         return live_catalog(broker,cookies,arguments)
@@ -513,7 +520,13 @@ def invalidate_rejected_read_session(db, account_id, rejected_cookie):
 
 def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_REJECTED, dashboard_detail=False):
     # Validate arguments before contacting EasyBoss or attempting authentication.
-    if key == "tracking_detail":
+    if key == "_erp_order_detail":
+        from seller.erp_read_contract import Binding, identity
+        if set(arguments) != {"platform","store_id","marketplace_shop_id","order_number"}:
+            raise Denied("Invalid ERP detail arguments")
+        Binding(arguments["platform"], arguments["store_id"], arguments["marketplace_shop_id"])
+        identity(arguments["order_number"])
+    elif key == "tracking_detail":
         TrackingDetail.model_validate(arguments)
     elif key == "_dashboard_sales_report":
         from seller.sales_report import report_queries
