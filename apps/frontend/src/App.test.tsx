@@ -13,7 +13,7 @@ beforeEach(()=>{location.hash='login';role=null;calls=[];vi.stubGlobal('fetch',v
  if(input==='/api/auth/me')return role?json({id:'u',email:'u@example.invalid',full_name:'Uji',role,active:true,accounts}):json({detail:'Silakan login'},401)
  if(input==='/api/auth/login'){role='account_admin';return json({role})}
  if(input==='/api/auth/signup')return json({status:'pending'},201)
- if(input==='/api/billing/catalog')return json({plans:[{id:'starter',name:'Starter',monthly_idr:99000,totals:{1:99000,3:267300,6:504900,12:990000},modules:['home','orders','products','sync'],staff_limit:0}],trial_days:14,discount_3:10,discount_6:15,annual_free_months:2,bank_name:'BCA',whatsapp:'081234567890'})
+ if(input==='/api/billing/catalog')return json({plans:[{id:'starter',name:'Starter',monthly_idr:99000,totals:{1:99000,3:267300,6:504900,12:990000},modules:['home','orders','products','sync'],staff_limit:0}],trial_days:7,discount_3:10,discount_6:15,annual_free_months:2,bank_name:'BCA',whatsapp:'081234567890'})
  if(input==='/api/accounts')return json(accounts)
  if(input.startsWith('/api/dashboard/overview'))return json({account:{connection:'terhubung',connection_label:'Terhubung'},totals:{active_store_count:1,orders_to_process:2},platforms:[],write_mode:{},scope_filtered:false})
  if(input.startsWith('/api/admin/requests'))return json([])
@@ -113,7 +113,7 @@ it('shows public pricing from the catalog and starts signup from the landing pag
  await screen.findByText('Rp99.000')
  fireEvent.click(screen.getByRole('button',{name:/Tahunan.*Gratis 2 Bulan/}))
  expect(screen.getByText('Rp82.500')).toBeInTheDocument()
- fireEvent.click(within(screen.getByRole('banner')).getByRole('button',{name:'Coba Gratis 14 Hari'}))
+ fireEvent.click(within(screen.getByRole('banner')).getByRole('button',{name:'Coba Gratis 7 Hari'}))
  await screen.findByRole('heading',{name:'Daftar akun'})
  expect(calls.some(c=>c.path==='/api/billing/catalog')).toBe(true)
 })
@@ -131,4 +131,53 @@ it('uses the same Seller lockup in the signed-in desktop and mobile workspace',a
  fireEvent.change(screen.getByLabelText('Tema Tampilan'),{target:{value:'dark'}})
  expect(document.documentElement).toHaveClass('dark')
  expect(document.querySelectorAll('.dashboard-brand')).toHaveLength(2)
+})
+
+
+it.each(['starter','bisnis','pro'])('hides excluded features and rejects direct hash navigation for %s',async plan=>{
+ role='account_admin';location.hash='collect_box'
+ const original=vi.mocked(fetch).getMockImplementation()!
+ vi.mocked(fetch).mockImplementation((input,init)=>{
+  if(input==='/api/auth/me'){
+   const excluded=plan==='pro'?['collect_box']:['collect_box','reports']
+   const perms=Object.fromEntries(Object.keys(MENUS).filter(m=>!excluded.includes(m)).map(m=>[m,['read']]))
+   return Promise.resolve(json({id:'u',email:'u@example.invalid',full_name:'Uji',role,active:true,can_manage_staff:plan==='pro',accounts:accounts.map(a=>({...a,permissions:perms}))}))
+  }
+  return original(input,init)
+ })
+ render(<App/>);await screen.findByRole('heading',{name:'Beranda'})
+ const nav=within(screen.getByRole('navigation',{name:'Navigasi desktop'}))
+ expect(nav.queryByRole('button',{name:'Koleksi Produk'})).not.toBeInTheDocument()
+ expect(!!nav.queryByRole('button',{name:'Laporan'})).toBe(plan==='pro')
+ expect(!!nav.queryByRole('button',{name:'Staf'})).toBe(plan==='pro')
+ expect(calls.some(c=>c.path.includes('/dashboard/collect-box'))).toBe(false)
+ if(plan!=='pro'){
+  act(()=>{location.hash='reports';window.dispatchEvent(new HashChangeEvent('hashchange'))})
+  await waitFor(()=>expect(location.hash).toBe('#home'))
+  act(()=>{location.hash='staff';window.dispatchEvent(new HashChangeEvent('hashchange'))})
+  await waitFor(()=>expect(location.hash).toBe('#home'))
+ }
+})
+
+it('offers a seven-day trial only for Starter and Bisnis and preselects Pro without trial',async()=>{
+ location.hash='home'
+ const original=vi.mocked(fetch).getMockImplementation()!
+ vi.mocked(fetch).mockImplementation(async(input,init)=>{
+  if(input==='/api/billing/catalog'){
+   const c=await (await original(input,init)).json()
+   const base=c.plans[0]
+   return json({...c,plans:[{...base,trial_eligible:true},{...base,id:'bisnis',name:'Bisnis',trial_eligible:true},{...base,id:'pro',name:'Pro',trial_eligible:false}]})
+  }
+  return original(input,init)
+ })
+ render(<App/>)
+ for(const name of ['Starter','Bisnis']){
+  const heading=await screen.findByRole('heading',{name})
+  expect(within(heading.closest('article')!).getByRole('button',{name:'Coba Gratis 7 Hari'})).toBeInTheDocument()
+ }
+ const pro=await screen.findByRole('heading',{name:'Pro'})
+ expect(within(pro.closest('article')!).queryByRole('button',{name:/Coba Gratis/})).not.toBeInTheDocument()
+ fireEvent.click(within(pro.closest('article')!).getByRole('button',{name:'Pilih Paket'}))
+ await screen.findByRole('heading',{name:'Daftar akun'})
+ expect(screen.getByLabelText('Paket')).toHaveValue('pro')
 })

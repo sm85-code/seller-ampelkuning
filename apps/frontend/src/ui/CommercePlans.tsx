@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {formatRupiah} from '../format'
 export type Months=1|3|6|12
 export type CommercialSettings={bank_name:string;bank_account:string;bank_holder:string;whatsapp:string;discount_3:number;discount_6:number;annual_free_months:number}
-export type CommercialPlan={id:string;name:string;modules:string[];staff_limit:number|null;monthly_idr:number;totals:Record<string,number>}
+export type CommercialPlan={id:string;name:string;modules:string[];staff_limit:number|null;trial_eligible?:boolean;monthly_idr:number;totals:Record<string,number>}
 export type Catalog={plans:CommercialPlan[];trial_days:number;discount_3:number;discount_6:number;annual_free_months:number;bank_name:string;whatsapp:string}
 export const monthsOptions:Months[]=[1,3,6,12]
 export function waLink(number:string,message:string){return 'https://wa.me/'+(number.startsWith('0')?'62'+number.slice(1):number)+'?text='+encodeURIComponent(message)}
@@ -29,10 +29,10 @@ export function PlanShowcase({catalog,activePlan,onChoose,busy=false,publicView=
  const total=plan.totals[String(months)],monthly=Math.round(total/months),saving=plan.monthly_idr*months-total
  const current=activePlan===plan.id
  return <article key={plan.id} className={'commerce-plan '+(plan.id==='bisnis'?'commerce-plan-featured':'')}><div className="commerce-plan-heading"><h3>{plan.name}</h3>{plan.id==='bisnis'&&<span className="commerce-popular">Paling Populer</span>}</div>
- <p className="commerce-plan-sub">{plan.id==='starter'?'Operasional Toko Sehari-Hari':plan.id==='bisnis'?'Otomasi dan Tim yang Bertumbuh':'Kendali Lengkap untuk Tim Besar'}</p>
+ <p className="commerce-plan-sub">{plan.id==='starter'?'Operasional Toko Sehari-Hari':plan.id==='bisnis'?'Otomasi untuk Operasional Toko':'Kendali Lengkap untuk Tim Besar'}</p>
  <div className="commerce-price">{saving>0&&<del>{formatRupiah(plan.monthly_idr)}/Bulan</del>}<div><strong>{formatRupiah(monthly)}</strong><small>/Bulan</small></div></div>
  <p className="commerce-total">{formatRupiah(total)} / {months} Bulan{saving>0&&<span> · Hemat {formatRupiah(saving)}</span>}</p>
- <button type="button" className={plan.id==='bisnis'?'primary':'quiet'} disabled={busy} onClick={()=>onChoose(plan,months)}>{publicView?'Coba Gratis '+catalog.trial_days+' Hari':current?'Perpanjang Paket':'Pilih Paket'}</button>
+ <button type="button" className={plan.id==='bisnis'?'primary':'quiet'} disabled={busy} onClick={()=>onChoose(plan,months)}>{publicView?((plan.trial_eligible??plan.id!=='pro')?'Coba Gratis '+catalog.trial_days+' Hari':'Pilih Paket'):current?'Perpanjang Paket':'Pilih Paket'}</button>
  <div className="commerce-feature-list">{planFeatures(plan).map(feature=><div key={feature}><Check/><span>{feature}</span></div>)}<div><Check/><span>Tanpa Batas Toko</span></div></div>
  </article>})}</div>{catalog.plans.length===0&&<p className="muted">Paket Belum Tersedia.</p>}</div>
 }

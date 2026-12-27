@@ -32,6 +32,8 @@ def test_safe_detail():
 def test_grants_and_password(env):
     s, owner = admin(), client()
     aid = approved(owner, s)
+    from test_auth import paid_pro
+    paid_pro(owner,s)
     assert s.get("/api/admin/requests").json()[0]["requester_name"] == "Test User"
     extra = owner.post("/api/accounts/requests", json={"account_label":"Second","easyboss_email":"extra@example.invalid","easyboss_password":PW})
     other = s.post("/api/admin/requests/"+extra.json()["id"]+"/approve").json()["account_id"]

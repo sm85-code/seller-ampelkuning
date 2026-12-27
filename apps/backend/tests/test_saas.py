@@ -8,7 +8,7 @@ from test_auth import env, client, admin, approved, sign, login, PW
 
 def test_service_trial_and_access(env):
     s, c, other = admin(), client(), client()
-    assert s.get('/api/admin/service-config').json()['trial_days'] == 14
+    assert s.get('/api/admin/service-config').json()['trial_days'] == 7
     aid = approved(c,s)
     oid = approved(other,s,'other@example.invalid')
     own = c.get('/api/service/me').json()
@@ -55,7 +55,7 @@ def test_plans_config_and_legacy(env):
     assert s.put('/api/admin/service-plans/bad',json={'name':'Bad','modules':['mcp']}).status_code==422
     assert s.put('/api/admin/service-plans/standard',json={'name':'Bad','modules':['home']}).status_code==409
     assert s.patch('/api/admin/customers/'+uid,json={'plan_id':'missing'}).status_code==422
-    assert s.patch('/api/admin/customers/'+uid,json={'plan_id':'pro'}).status_code==200
+    assert s.patch('/api/admin/customers/'+uid,json={'plan_id':'pro','status':'active','ends_at':(now()+timedelta(days=30)).isoformat()}).status_code==200
     assert c.get('/api/service/me').json()['modules']==['home','orders']
     assert s.get('/api/admin/service-plans').status_code==200
     assert s.get('/api/admin/customers').status_code==200
@@ -82,7 +82,8 @@ def test_service_validation(env):
     assert s.patch(url,json={'status':'active','ends_at':'2099-01-01T00:00:00'}).status_code == 422
     assert s.patch(url,json={'status':'cancelled','ends_at':end}).status_code == 422
     assert s.patch(url,json={'ends_at':end}).status_code == 422
-    assert s.patch(url,json={'status':'trial','ends_at':end}).json()['service']['trial_ends_at'] is not None
+    assert s.patch(url,json={'status':'trial','ends_at':end}).status_code == 422
+    assert s.patch(url,json={'status':'trial','ends_at':(now()+timedelta(days=5)).isoformat()}).json()['service']['trial_ends_at'] is not None
     before = a.get('/api/service/me').json()
     with DB(env.db) as d:
         start_trial(d,d.get(User,uid))
@@ -137,3 +138,54 @@ def test_active_module_catalog_preserves_legacy_data(env):
     vip=s.patch('/api/admin/customers/'+uid,json={'plan_id':'vip'}).json()['service']
     assert vip['status']=='vip' and set(vip['modules'])==set(ACTIVE_MODULES) and vip['overrides']=={}
     assert s.put('/api/admin/service-plans/pro',json={'name':'Pro','modules':['home','bogus']}).status_code==422
+
+def test_signup_trial_plan_selection(env):
+    s=admin()
+    for plan in ("starter","bisnis","pro"):
+        c=client()
+        email=plan+"@example.invalid"
+        r=c.post("/api/auth/signup",json={"full_name":"Test User","account_label":plan,"easyboss_email":email,"easyboss_password":PW,"plan_id":plan})
+        assert r.status_code==201
+        assert s.post("/api/admin/requests/"+r.json()["id"]+"/approve").status_code==200
+        assert login(c,email).status_code==200
+        own=c.get("/api/service/me").json()
+        assert own["plan_id"]==plan
+        if plan=="pro":
+            assert own["status"]=="expired" and own["trial_started_at"] is None and not own["modules"]
+            assert c.post("/api/billing/invoices",json={"plan_id":"pro","duration_months":1}).status_code==201
+        else:
+            assert own["status"]=="trial"
+            from datetime import datetime
+            assert datetime.fromisoformat(own["trial_ends_at"])-datetime.fromisoformat(own["trial_started_at"])==timedelta(days=7)
+    with DB(env.db) as d:
+        from seller.service import effective_status
+        u=d.scalar(select(User).where(User.email=="pro@example.invalid"))
+        u.service_status="trial"
+        assert effective_status(u)=="expired"
+
+
+def test_plan_trial_migration(env):
+    from importlib import import_module
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from seller.models import ServiceConfig, ServicePlan
+    migration=import_module("migrations.versions.0023_plan_trial_policy")
+    stamp=now()
+    with DB(env.db) as d:
+        for id,status,plan in (("trial-long","trial","bisnis"),("paid-long","active","pro"),("pro-long","trial","pro"),("short","trial","starter")):
+            days=3 if id=="short" else 14
+            d.add(User(id=id,email=id+"@example.invalid",role="account_admin",active=True,service_status=status,service_plan_id=plan,trial_started_at=stamp,trial_ends_at=stamp+timedelta(days=days),service_ends_at=stamp+timedelta(days=30 if status=="active" else days)))
+        d.get(ServiceConfig,1).trial_days=14
+        d.get(ServicePlan,"bisnis").modules=["home","reports","staff","collect_box","automation"]
+        d.commit()
+    with env.db.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            migration.upgrade()
+    with DB(env.db) as d:
+        assert d.get(ServiceConfig,1).trial_days==7
+        assert d.get(ServicePlan,"bisnis").modules==["home","automation"]
+        for id,trial_days,service_days in (("trial-long",7,7),("paid-long",7,30),("pro-long",7,7),("short",3,3)):
+            u=d.get(User,id)
+            assert u.trial_ends_at-u.trial_started_at==timedelta(days=trial_days)
+            assert u.service_ends_at-u.trial_started_at==timedelta(days=service_days)
+        assert d.get(User,"pro-long").service_status=="expired"

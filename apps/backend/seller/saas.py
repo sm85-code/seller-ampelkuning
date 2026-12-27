@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DB
 from seller.auth import Input, current, super_admin, db_dep, fail, audit, user_view
 from seller.models import User, ServicePlan, ServiceConfig, now
-from seller.service import MODULES, CORE, OPTIONAL, COMMERCIAL_PLANS, LEGACY_MODULES, visible_modules, service_view
+from seller.service import MODULES, CORE, OPTIONAL, COMMERCIAL_PLANS, LEGACY_MODULES, visible_modules, service_view, TRIAL_PLANS, plan_modules
 
 router = APIRouter(prefix='/api')
 
@@ -45,7 +45,7 @@ class CustomerPatch(Input):
 
 
 def plan_view(plan):
-    return {'id':plan.id,'name':plan.name,'modules':visible_modules(plan.modules),'active':plan.active,'staff_limit':plan.staff_limit}
+    return {'id':plan.id,'name':plan.name,'modules':visible_modules(plan_modules(plan.id,plan.modules)),'active':plan.active,'staff_limit':plan.staff_limit}
 
 
 @router.get('/admin/service-config')
@@ -75,6 +75,9 @@ def save_plan(id: str, payload: PlanInput, actor: User = Depends(super_admin), d
         fail(422,'ID paket tidak valid.')
     if id in ('standard','vip'):
         fail(409,'Paket lama diarsipkan dan paket VIP dikelola oleh sistem.')
+    payload.modules = plan_modules(id,payload.modules)
+    if id in TRIAL_PLANS:
+        payload.staff_limit = 0
     row = db.get(ServicePlan,id,with_for_update=True)
     if row is None:
         row = ServicePlan(id=id,**payload.model_dump())
@@ -112,6 +115,8 @@ def update_customer(id: str, payload: CustomerPatch, actor: User = Depends(super
     if payload.overrides is not None:
         u.module_overrides = {**{key: enabled for key, enabled in (u.module_overrides or {}).items()
                                  if key in LEGACY_MODULES}, **payload.overrides}
+    if (payload.status or u.service_status) == 'trial' and u.service_plan_id not in TRIAL_PLANS and u.service_plan_id != 'vip':
+        fail(422,'Uji coba hanya tersedia untuk Starter dan Bisnis.')
     if u.service_plan_id == 'vip' and payload.status not in ('suspended','cancelled'):
         if payload.status not in (None,'vip') or payload.ends_at is not None:
             fail(422,'VIP tidak memiliki tanggal akhir. Pilih paket publik untuk layanan berjangka.')
@@ -126,6 +131,8 @@ def update_customer(id: str, payload: CustomerPatch, actor: User = Depends(super
             fail(409,'Trial tidak dapat dimulai ulang.')
         if payload.ends_at is None or payload.ends_at <= now():
             fail(422,'Tanggal akhir layanan harus di masa depan.')
+        if payload.status == 'trial' and (not u.trial_started_at or payload.ends_at > u.trial_started_at.replace(tzinfo=timezone.utc) + timedelta(days=db.get(ServiceConfig,1).trial_days)):
+            fail(422,'Tanggal akhir trial melebihi durasi standar sejak mulai trial.')
         u.service_plan_id = u.service_plan_id or 'bisnis'
         u.service_status = payload.status
         u.service_started_at = u.service_started_at or now()

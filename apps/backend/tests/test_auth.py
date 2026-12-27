@@ -64,6 +64,12 @@ def approved(c, superuser, email="a@example.invalid"):
     assert login(c,email).status_code==200
     return r.json()["account_id"]
 
+def paid_pro(c, superuser):
+    from datetime import timedelta
+    from seller.models import now
+    uid=c.get("/api/auth/me").json()["id"]
+    assert superuser.patch("/api/admin/customers/"+uid,json={"plan_id":"pro","status":"active","ends_at":(now()+timedelta(days=30)).isoformat()}).status_code==200
+
 def test_auth_approval(env):
     c=client()
     assert c.get("/api/auth/me").status_code==401
@@ -121,6 +127,7 @@ def test_failure_reject(env):
 def test_accounts_and_staff(env):
     a,b,s=client(),client(),admin()
     aid=approved(a,s); bid=approved(b,s,"b@example.invalid")
+    paid_pro(a,s); paid_pro(b,s)
     payload={"account_label":"Second","easyboss_email":"a2@example.invalid","easyboss_password":PW}
     r=a.post("/api/accounts/requests",json=payload)
     assert r.status_code==201,r.text
@@ -248,6 +255,7 @@ def test_edge_cases(env, monkeypatch):
     from seller.auth import db_dep
     c,s,b=client(),admin(),client()
     aid=approved(c,s); bid=approved(b,s,"b@example.invalid")
+    paid_pro(c,s); paid_pro(b,s)
     assert s.get("/api/auth/me").status_code==200
     assert not password_matches(PW,"wrong$"+"0"*32+"$"+"0"*128)
     for k in ("SUPER_ADMIN_EMAIL","SUPER_ADMIN_PASSWORD","SUPER_ADMIN_PASSWORD_HASH"):

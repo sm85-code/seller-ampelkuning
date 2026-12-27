@@ -205,7 +205,7 @@ class ServicePlan(Base):
 class ServiceConfig(Base):
     __tablename__ = "service_config"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    trial_days: Mapped[int] = mapped_column(Integer, default=14)
+    trial_days: Mapped[int] = mapped_column(Integer, default=7)
     __table_args__ = (CheckConstraint("id = 1 AND trial_days BETWEEN 1 AND 365", name="valid_service_config"),)
 
 
