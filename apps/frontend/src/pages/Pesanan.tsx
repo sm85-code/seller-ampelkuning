@@ -5,6 +5,7 @@ import {Records,Detail,Metrics,display,Skeleton} from '../ui/Records'
 import {columns} from '../i18n'
 import {useOnline,notify,ConfirmDialog} from '../ui/Feedback'
 import {Sheet} from '../ui/Sheet'
+import {ReadyShipButton} from '../ui/ReadyShipButton'
 import {LabelPdf,labelTarget,canRequestLabel,type LabelReceipt} from '../ui/LabelPdf'
 export function ShippingActions({account,order,refresh,autoOpen=false,onPrinted}:{account:Account;order:Row;refresh:()=>void;autoOpen?:boolean;onPrinted?: (r:LabelReceipt)=>void}){
  const [preview,setPreview]=useState<Row|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('')
@@ -35,6 +36,7 @@ export function ShippingActions({account,order,refresh,autoOpen=false,onPrinted}
  useEffect(()=>{if(autoOpen){if(canRequestLabel(order))setLabelOpen(true);else void run('options')}},[])
  return <div className="shipping-actions"><Alert message={preview?'':error}/>{message&&<p role="status">{message}</p>}
  {!account.write_enabled?<p className="notice">Mode tulis belum diaktifkan Super Admin.</p>:!canWrite?<p className="notice">Anda tidak memiliki izin tulis pesanan.</p>:null}
+ <ReadyShipButton account={account} order={order} refresh={refresh}/>
  {canRequestLabel(order)&&<button className="primary" disabled={busy||!online} onClick={()=>setLabelOpen(true)}>Cetak Resi</button>}
  {!canRequestLabel(order)&&<button className="quiet" disabled={busy||!online} onClick={()=>void run('options')}>{canWrite&&(!order.order_status||order.order_status==='to_process'||order.order_status==='unknown')?'Proses & Atur Pengiriman':'Periksa pengiriman / resi'}</button>}
  {preview&&<Sheet title="Pratinjau Pengiriman" busy={busy} onClose={()=>setPreview(null)}>

@@ -24,6 +24,7 @@ from seller.sales_report import report_summary
 from seller.store_display import display_names, store_key
 from seller.shipping_contract import ShippingInputError, ShippingConflict, ShippingResultError
 from seller.order_actions import OrderTarget, LabelOrder, ArrangeOrder, execute
+from seller.lazada_ready_ship import ReadyShipOrder, execute_ready_ship
 from seller.order_label_history import PrintStatus, attach_prints
 from seller.product_actions import ProductTarget, PriceStock, TitleChange, AttributeChange, PhotoUpload, ProductDenied, execute_product
 
@@ -442,6 +443,8 @@ def mcp_status(user: User = Depends(super_admin), db: DB = Depends(db_dep)):
 # POST for typed request bodies; options and label do not mutate upstream.
 def order_action(request, user, db, action, payload):
     try:
+        if action == "ready_ship":
+            return execute_ready_ship(db, request.app.state.broker, user, payload)
         return execute(db, request.app.state.broker, user, action, payload)
     except ShippingConflict as exc:
         fail(409,str(exc))
@@ -461,6 +464,10 @@ def shipping_options(payload: OrderTarget, request: Request, user: User = Depend
 @router.post("/dashboard/order-actions/arrange")
 def arrange_shipment(payload: ArrangeOrder, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
     return order_action(request, user, db, "arrange", payload)
+
+@router.post("/dashboard/order-actions/ready-ship")
+def lazada_ready_ship(payload: ReadyShipOrder, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
+    return order_action(request, user, db, "ready_ship", payload)
 
 @router.post("/dashboard/order-actions/label")
 def shipping_label(payload: LabelOrder, request: Request, user: User = Depends(current), db: DB = Depends(db_dep)):
