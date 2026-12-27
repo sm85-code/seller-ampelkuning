@@ -33,7 +33,7 @@ describe('manual Lazada ready ship',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Batal'}))
   expect(fetcher).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'Siap Kirim'}))
-  fireEvent.click(screen.getByRole('button',{name:'Konfirmasi',exact:true}))
+  fireEvent.click(screen.getByRole('button',{name:'Konfirmasi'}))
   await waitFor(()=>expect(refresh).toHaveBeenCalledTimes(1))
   expect(fetcher).toHaveBeenCalledTimes(2)
   const target={account_id:'A',store_id:'A',order_id:'ORDER-A',package_id:'PKG-A'}
@@ -42,13 +42,23 @@ describe('manual Lazada ready ship',()=>{
    ['/api/dashboard/order-actions/ready-ship',{...target,dry_run:false,confirm:true,intent_token:'synthetic-preview'}]
   ])
  })
- it('never sends if preview fails and does not replay an uncertain send',async()=>{
+ it('does not send if the preview fails',async()=>{
+  const refresh=vi.fn(),fetcher=vi.fn(async()=>json({detail:'Izin ditolak'},403))
+  vi.stubGlobal('fetch',fetcher)
+  render(<ReadyShipButton account={account} order={packed} refresh={refresh}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Siap Kirim'}))
+  fireEvent.click(screen.getByRole('button',{name:'Konfirmasi'}))
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Siap Kirim'})).toBeEnabled())
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(refresh).not.toHaveBeenCalled()
+ })
+ it('does not replay an uncertain send',async()=>{
   const refresh=vi.fn()
   const fetcher=vi.fn(async(_:string,init?:RequestInit)=>json(JSON.parse(String(init?.body)).dry_run?{intent_token:'synthetic-preview'}:{detail:'unknown'},JSON.parse(String(init?.body)).dry_run?200:503))
   vi.stubGlobal('fetch',fetcher)
   render(<ReadyShipButton account={account} order={packed} refresh={refresh}/>)
   fireEvent.click(screen.getByRole('button',{name:'Siap Kirim'}))
-  fireEvent.click(screen.getByRole('button',{name:'Konfirmasi',exact:true}))
+  fireEvent.click(screen.getByRole('button',{name:'Konfirmasi'}))
   await waitFor(()=>expect(refresh).toHaveBeenCalledTimes(1))
   expect(fetcher).toHaveBeenCalledTimes(2)
  })

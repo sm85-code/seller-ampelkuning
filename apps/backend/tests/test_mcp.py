@@ -142,7 +142,7 @@ def mcp_env(db,monkeypatch):
                 assert mode["gate"].wait(15)
             orders=[{"opOrderPackageId":a,"shopId":a,"orderInfo":{"platformOrderSn":"ORDER-"+a,"orderAmount":123,"email":"private@example.invalid"},"cookie":"synthetic-"+a}]
             if "ready_state" in mode:
-                orders[0].update(isSplit=0,appPackageOperateStatus="wait_ship",platformPackageStatus=mode["ready_state"],isShipped="0",logisticsNo="TEST-TRACK",**{})
+                orders[0].update(isSplit=0,appPackageOperateStatus="wait_ship",platformPackageStatus=mode["ready_state"],isShipped="0",logisticsNo="TEST-TRACK")
                 orders[0]["orderInfo"].update(platform="lazada",shopId=a,platformOrderStatus=mode["ready_state"])
                 orders[0].update(mode.get("ready_row",{}))
                 orders[0]["orderInfo"].update(mode.get("ready_info",{}))
