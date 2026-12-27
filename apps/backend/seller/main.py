@@ -3,12 +3,24 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from seller.auth import configure, install
 from seller.dashboard import router as dashboard_router
+from seller.erp_read_service import create_app as erp_read_app, load_scope
 
 @asynccontextmanager
 async def lifespan(app):
     if os.getenv("DATABASE_URL") or os.getenv("SECRET_ENCRYPTION_KEY"):
         configure(app)
-    yield
+    scope_file = os.getenv("SELLER_ERP_READ_SCOPE_FILE")
+    mount = None
+    if scope_file:
+        if not hasattr(app.state, "engine") or not hasattr(app.state, "broker"):
+            raise RuntimeError("ERP read service requires configured Seller")
+        app.mount("/api/internal/erp", erp_read_app(app.state.engine, app.state.broker, load_scope(scope_file)))
+        mount = app.router.routes[-1]
+    try:
+        yield
+    finally:
+        if mount is not None:
+            app.router.routes.remove(mount)
 
 app = FastAPI(title="Seller Ampel Kuning", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 install(app)

@@ -85,3 +85,42 @@ def test_http_read_only_operations_and_internal_dispatch(monkeypatch):
         monkeypatch.setattr(ops,"read_capabilities" if path=="capabilities" else "read_tracking",call)
         assert mcp_read._read_verified(db,None,SimpleNamespace(id="A"),None,[],key,{
             "platform":"shopee","store_id":"S","marketplace_shop_id":"10","order_number":"O"})=={"writes_enabled":False}
+
+
+def test_explicit_read_service_mount(monkeypatch, tmp_path):
+    import json
+    from seller import main
+    from seller.erp_read_service import load_scope
+    from dataclasses import asdict
+    from fastapi import FastAPI
+    path = tmp_path / "scope.json"
+    path.write_text(json.dumps(asdict(scope())))
+    assert load_scope(path) == scope()
+    for invalid in ("[]", "{}", "x"*65537):
+        path.write_text(invalid)
+        with pytest.raises(RuntimeError, match="Invalid ERP read"):
+            load_scope(path)
+    with pytest.raises(RuntimeError, match="Invalid ERP read"):
+        load_scope(tmp_path/"missing")
+    path.write_text(json.dumps(asdict(scope())))
+    monkeypatch.setenv("SELLER_ERP_READ_SCOPE_FILE", str(path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("SECRET_ENCRYPTION_KEY", raising=False)
+    app=FastAPI(lifespan=main.lifespan)
+    with pytest.raises(RuntimeError,match="requires configured"):
+        with TestClient(app):
+            pass
+    app.state.engine=None
+    app.state.broker=None
+    db,sc,_,_=setup()
+    monkeypatch.setattr(service,"Session",lambda engine:db)
+    db.__enter__.return_value=db
+    with TestClient(app) as c:
+        assert c.get("/api/internal/erp/v1/snapshot").status_code==401
+        assert c.get("/api/internal/erp/v1/snapshot",headers=HEADER).status_code==200
+        assert c.post("/api/internal/erp/v1/order-detail",headers=HEADER).status_code==405
+    with TestClient(app) as c:
+        assert c.get("/api/internal/erp/v1/snapshot",headers=HEADER).status_code==200
+    monkeypatch.delenv("SELLER_ERP_READ_SCOPE_FILE")
+    with TestClient(app) as c:
+        assert c.get("/api/internal/erp/v1/snapshot",headers=HEADER).status_code==404

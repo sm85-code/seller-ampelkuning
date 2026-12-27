@@ -1,16 +1,34 @@
-"""Separate loopback-only service factory, not mounted on the Seller web app.
+"""Scoped read-only ERP service. Mounted only by explicit deployment configuration.
 
-Production cross-server transport, dedicated credentials and activation are
-separate deployment gates. No generic action, account selection or upstream URL.
+No generic action, account selection, cookie/SaaS auth or upstream URL.
 """
+import json
+from pathlib import Path
+
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from seller.easyboss import Denied, BrokerError, RateLimited
-from seller.erp_read_contract import account, export_snapshot
+from seller.erp_read_contract import Binding, Scope, account, export_snapshot
 from seller.models import VerifiedStoreDirectory
 from seller.mcp_read import run_account
+
+
+def load_scope(path):
+    # Trusted deployment file, not a client-supplied path. Reject oversized
+    # or malformed configuration rather than enabling a broad service.
+    try:
+        with Path(path).open(encoding="utf-8") as file:
+            raw = file.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("scope too large")
+        data = json.loads(raw)
+        if set(data) != {"account_id", "token_sha256", "shops"}:
+            raise ValueError("scope keys")
+        return Scope(data["account_id"], data["token_sha256"], tuple(Binding(**x) for x in data["shops"]))
+    except (OSError, ValueError, TypeError, KeyError, BrokerError):
+        raise RuntimeError("Invalid ERP read service configuration") from None
 
 
 def create_app(engine, broker, scope):
