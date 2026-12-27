@@ -54,6 +54,7 @@ class AccountInput(Input):
     _email = field_validator("easyboss_email")(email_normal)
 
 class Signup(AccountInput):
+    plan_id: Literal["starter","bisnis","pro"] = "bisnis"
     full_name: Name
     whatsapp: Annotated[str, Field(max_length=40)] | None = None
 
@@ -279,7 +280,7 @@ def add_request(db, box, user, payload, kind):
 def signup(payload: Signup, request: Request, db: DB = Depends(db_dep)):
     if db.scalar(select(User.id).where(User.email == payload.easyboss_email)):
         fail(409, "Email sudah terdaftar.")
-    u = User(email=payload.easyboss_email, role="account_admin", active=False, service_status="pending", full_name=payload.full_name, whatsapp=payload.whatsapp)
+    u = User(email=payload.easyboss_email, role="account_admin", active=False, service_status="pending", service_plan_id=payload.plan_id, full_name=payload.full_name, whatsapp=payload.whatsapp)
     db.add(u)
     db.flush()
     return add_request(db, request.app.state.box, u, payload, "signup")

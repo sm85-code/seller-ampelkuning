@@ -18,10 +18,22 @@ def visible_modules(modules):
 def visible_overrides(overrides):
     return {key: enabled for key, enabled in (overrides or {}).items() if key in ACTIVE_MODULES}
 COMMERCIAL_PLANS = ("starter","bisnis","pro")
+TRIAL_PLANS = ("starter","bisnis")
+REMOVED_MODULES = {
+    "starter": {"reports", "staff", "collect_box"},
+    "bisnis": {"reports", "staff", "collect_box"},
+    "pro": {"collect_box"},
+}
+
+
+def plan_modules(plan_id, modules):
+    return [key for key in modules if key not in REMOVED_MODULES.get(plan_id, ())]
 
 
 def effective_status(owner):
     status = owner.service_status
+    if status == 'trial' and owner.service_plan_id not in TRIAL_PLANS:
+        return 'expired'
     if status in ('trial','active','grace'):
         end = owner.service_ends_at
         if end is None or end.replace(tzinfo=timezone.utc) <= now():
@@ -44,7 +56,7 @@ def modules_for(db, owner):
             base.add(key)
         else:
             base.discard(key)
-    return base.intersection(MODULES)
+    return set(plan_modules(owner.service_plan_id, base)).intersection(MODULES)
 
 
 def staff_limit_for(db, owner):
@@ -85,8 +97,12 @@ def start_trial(db, owner):
     if owner.trial_started_at is not None or owner.service_status not in ('pending','legacy'):
         return
     stamp = now()
+    if owner.service_plan_id == 'pro':
+        # Approved and allowed to purchase, but never granted free Pro access.
+        owner.service_status = 'expired'
+        return
     config = db.get(ServiceConfig,1)
-    owner.service_plan_id = 'bisnis'
+    owner.service_plan_id = owner.service_plan_id if owner.service_plan_id in TRIAL_PLANS else 'bisnis'
     owner.service_status = 'trial'
     owner.trial_started_at = owner.service_started_at = stamp
     owner.trial_ends_at = owner.service_ends_at = stamp + timedelta(days=config.trial_days)
@@ -96,4 +112,4 @@ def service_view(db, owner):
     return {'status':effective_status(owner),'stored_status':owner.service_status,'plan_id':owner.service_plan_id,
             'started_at':owner.service_started_at,'ends_at':owner.service_ends_at,
             'trial_started_at':owner.trial_started_at,'trial_ends_at':owner.trial_ends_at,
-            'modules':visible_modules(sorted(modules_for(db,owner))), 'overrides':visible_overrides(owner.module_overrides)}
+            'modules':visible_modules(sorted(modules_for(db,owner))), 'overrides':visible_overrides({key: value for key, value in (owner.module_overrides or {}).items() if key in plan_modules(owner.service_plan_id, (key,))})}

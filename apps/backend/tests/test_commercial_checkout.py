@@ -16,11 +16,15 @@ def test_checkout(dashboard,monkeypatch):
         assert staff_limit_for(d,d.get(User,"admin")) is None
     root="/api/admin/billing"
     catalog=owner.get("/api/billing/catalog").json()
-    assert catalog["trial_days"]==14 and catalog["annual_free_months"]==2 and catalog["bank_name"]=="BCA"
+    assert catalog["trial_days"]==7 and catalog["annual_free_months"]==2 and catalog["bank_name"]=="BCA"
     plans={p["id"]:p for p in catalog["plans"]}
     assert plans["starter"]["totals"]=={"1":99000,"3":267300,"6":504900,"12":990000}
-    assert plans["bisnis"]["staff_limit"]==3 and plans["pro"]["staff_limit"] is None
+    assert plans["bisnis"]["staff_limit"]==0 and plans["pro"]["staff_limit"] is None
     assert "reports" not in plans["starter"]["modules"] and "automation" in plans["bisnis"]["modules"]
+    assert all("collect_box" not in p["modules"] for p in plans.values())
+    assert all(not ({"reports","staff"} & set(plans[k]["modules"])) for k in ("starter","bisnis"))
+    assert {"reports","staff"} <= set(plans["pro"]["modules"])
+    assert [p["trial_eligible"] for p in catalog["plans"]]==[True,True,False]
     assert "bank_account" not in catalog
     settings=sa.get(root+"/config").json()["commercial_settings"]
     assert settings["bank_account"]=="7895444375"
@@ -94,30 +98,51 @@ def test_staff_limits_and_trial(env):
     aid=approved(owner,sa)
     uid=owner.get("/api/auth/me").json()["id"]
     assert owner.get("/api/service/me").json()["plan_id"]=="bisnis"
+    path="/api/admin/customers/"+uid
+    args={"account_id":aid}
+    for plan in ("starter","bisnis"):
+        assert sa.patch(path,json={"plan_id":plan,"overrides":{"reports":True,"staff":True,"collect_box":True}}).status_code==200
+        me=owner.get("/api/auth/me").json()
+        assert not ({"reports","collect_box"} & set(me["accounts"][0]["permissions"]))
+        assert not me["can_manage_staff"]
+        assert owner.get("/api/staff").status_code==403
+        assert owner.get("/api/dashboard/collect-box",params=args).status_code==403
+        assert owner.get("/api/dashboard/reports",params={**args,"date_from":"2026-12-01","date_to":"2026-12-02"}).status_code==403
+    assert sa.patch(path,json={"plan_id":"pro"}).status_code==422
+    assert sa.patch(path,json={"plan_id":"pro","status":"active","ends_at":(now()+timedelta(days=30)).isoformat()}).status_code==200
+    assert owner.get("/api/staff").status_code==200
+    assert owner.get("/api/dashboard/collect-box",params=args).status_code==403
+    # Pro may still be configured with a finite staff limit by Super Admin.
+    with DB(env.db) as d:
+        d.get(ServicePlan,"pro").staff_limit=3
+        d.commit()
     ids=[]
     for i in range(4):
         p={"full_name":"Staff Uji","email":f"staff-commercial-{i}@example.invalid","password":PW,
            "easyboss_account_ids":[aid],"permissions":{"home":["read"]}}
         r=owner.post("/api/staff",json=p)
-        assert r.status_code==(201 if i<3 else 409)
-        if i<3:ids.append(r.json()["id"])
+        assert r.status_code==(201 if i<3 else 409),r.text
+        if i<3: ids.append(r.json()["id"])
     assert owner.patch("/api/staff/"+ids[0],json={"active":False}).status_code==200
-    p={"full_name":"Staff Uji","email":"staff-commercial-fourth@example.invalid","password":PW,
-       "easyboss_account_ids":[aid],"permissions":{"home":["read"]}}
     fourth=owner.post("/api/staff",json=p)
     assert fourth.status_code==201
+    ids.append(fourth.json()["id"])
     assert owner.patch("/api/staff/"+ids[0],json={"active":True}).status_code==409
-    assert sa.patch("/api/admin/customers/"+uid,json={"plan_id":"pro"}).status_code==200
+    with DB(env.db) as d:
+        from seller.service import allowed
+        assert sum(allowed(d,d.get(User,x),uid,"home") for x in ids)==3
+        d.get(ServicePlan,"pro").staff_limit=None
+        d.commit()
     assert owner.patch("/api/staff/"+ids[0],json={"active":True}).status_code==200
-    assert sa.patch("/api/admin/customers/"+uid,json={"plan_id":"starter"}).status_code==200
+    assert sa.patch(path,json={"plan_id":"bisnis"}).status_code==200
     assert owner.get("/api/staff").status_code==403
     with DB(env.db) as d:
         from seller.service import allowed
-        assert not allowed(d,d.get(User,ids[0]),uid,"home")
-    assert sa.patch("/api/admin/customers/"+uid,json={"plan_id":"bisnis"}).status_code==200
+        assert not any(allowed(d,d.get(User,x),uid,"home") for x in ids)
+    assert sa.patch(path,json={"plan_id":"pro"}).status_code==200
     with DB(env.db) as d:
         from seller.service import allowed
-        assert sum(allowed(d,d.get(User,x),uid,"home") for x in [*ids,fourth.json()["id"]])==3
+        assert all(allowed(d,d.get(User,x),uid,"home") for x in ids)
 
 
 def test_cancel_and_vip(dashboard):

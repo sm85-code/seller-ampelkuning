@@ -139,6 +139,8 @@ def test_staff_scope(dashboard):
 def test_admin_controls(env):
     s=admin(); c=client()
     aid=approved(c,s)
+    from test_auth import paid_pro
+    paid_pro(c,s)
     uid=c.get("/api/auth/me").json()["id"]
     assert c.get("/api/admin/mcp-status").status_code==403
     assert s.get("/api/admin/mcp-status").json()["active_clients"]==0
