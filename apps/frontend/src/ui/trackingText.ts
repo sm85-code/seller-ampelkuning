@@ -54,7 +54,7 @@ const phrases:[RegExp,string][]=[
 // Preserve native option values and carrier names; only translate display labels.
 export function courierText(value:unknown):string{
  if(value==null)return '—'
- return String(value).replace(/\b(?:pick[ -]?up)\s*:/gi,'Penjemputan:').replace(/\bdrop[ -]?off\s*:/gi,'Antar ke titik serah:').replace(/\bdelivery\s*:/gi,'Pengantaran:')
+ return String(value).replace(/\b(?:pick[ -]?up)\s*:/gi,'Penjemputan:').replace(/\bdrop[ -]?off\s*:/gi,'Drop-off:').replace(/\bdelivery\s*:/gi,'Pengantaran:')
 }
 export function trackingText(value:unknown):string{
  if(typeof value!=='string'||!value.trim())return '—'
