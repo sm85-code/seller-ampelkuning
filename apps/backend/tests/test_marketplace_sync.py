@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import timedelta, datetime, timezone
 from sqlalchemy.orm import Session as DB
 import pytest
 from seller import marketplace_pull as mp, product_stock_read as stocks, sync_engine as eng
@@ -266,7 +266,8 @@ def test_order_native_worker_state_machine(dashboard,monkeypatch,mode):
         state={'progress':100,'end':'2026-12-25 00:00:00','failed':0,'writes':0}
         def request(b,c,m,path,args):
             if path==mp.ORDER_SYNC:
-                assert args=={'rsyncDays':'1'}
+                assert args['rsyncDays']=='1' and set(args)=={'rsyncDays','gmtStartModified','gmtEndModified'}
+                assert datetime.fromisoformat(args['gmtEndModified'])-datetime.fromisoformat(args['gmtStartModified'])==timedelta(days=1)
                 state['writes']+=1
                 if mode=='uncertain':
                     raise BrokerError('uncertain')
@@ -435,3 +436,35 @@ def test_lazada_omitted_stock_requires_matching_batch_item(monkeypatch):
     assert verified[0]['stock']==13
     assert verified[1]['stock_source']=='unverified' and verified[1]['stock'] is None
     assert len(calls)==2
+
+
+def test_fixed_order_fields_jakarta(monkeypatch):
+    monkeypatch.setattr(mp,'now',lambda:datetime(2026,12,27,18,30,tzinfo=timezone.utc))
+    assert mp.fixed_order_fields()=={'rsyncDays':'1','gmtStartModified':'2026-12-27 01:30:00','gmtEndModified':'2026-12-28 01:30:00'}
+
+
+@pytest.mark.parametrize('response,outcome,detail',[
+    ({'result':'success'},'accepted',{}),
+    ({'result':'fail','message':'Sync too frequent','code':123},'rejected',{'reason_category':'frequency','provider_code':'123'}),
+    ({'result':'fail','message':'quota exhausted','code':'unsafe-value'},'rejected',{'reason_category':'quota'}),
+    ({'result':'fail','message':'authorization expired'},'rejected',{'reason_category':'authorization'}),
+    ({'result':'fail','message':'already running'},'rejected',{'reason_category':'busy'}),
+    ({'result':'fail','message':'invalid parameter'},'rejected',{'reason_category':'invalid_parameters'}),
+    ({'result':'fail','message':'unrecognized confidential text'},'rejected',{'reason_category':'unclassified'}),
+    (RateLimited(240),'rate_limited',{'retry_after':240}),
+    (SessionExpired('expired'),'session_expired',{}),
+    (BrokerError('private upstream details'),'unknown',{}),
+])
+def test_native_dispatch_diagnostics(monkeypatch,response,outcome,detail):
+    from unittest.mock import Mock
+    db=Mock()
+    audit=Mock()
+    monkeypatch.setattr(mp,'audit',audit)
+    def request(*args):
+        if isinstance(response,Exception):
+            raise response
+        return response
+    monkeypatch.setattr(mp,'request_json',request)
+    mp.dispatch_sync(db,None,[],'A','marketplace_product_sync',mp.PRODUCT_SYNC,{'shopIds':['S']},store_id='S')
+    audit.assert_called_once_with(db,None,'marketplace_product_sync_response',outcome,account='A',channel='system',store_id='S',detail=detail)
+    db.commit.assert_called_once()
