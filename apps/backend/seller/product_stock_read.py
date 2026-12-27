@@ -61,7 +61,7 @@ def reconcile(row, old, platform):
 
 
 def lazada_detail_stock(broker,cookies,row):
-    """Fallback only for an explicitly empty stock batch item, with exact shop/item/SKU identities."""
+    """Fallback for an identified batch item with null or omitted stock; require exact shop/item/SKU identities."""
     sid,pid=identity(row)
     method,path=product_action_binding('lazada','detail')
     pause('lazada')
@@ -109,7 +109,7 @@ def verify_stocks(broker,cookies,platform,rows):
             item=index.get(identity(row),{})
             old=item.get('oldValue')
             try:
-                if platform=='lazada' and 'oldValue' in item and old is None:
+                if platform=='lazada' and item and old is None:
                     verified.append(lazada_detail_stock(broker,cookies,row))
                     continue
                 if not isinstance(old,dict):
