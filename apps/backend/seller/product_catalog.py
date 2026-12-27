@@ -42,13 +42,14 @@ def search_snapshot(db,account_id,scope,platform,status,store_id,keyword,mode,pa
                     "source":"EasyBoss snapshot","synced_at":empty_stamp,"stale":False,
                     "error_code":None,"sync_status":"success","no_stores":True}
         fail(404,"Snapshot katalog belum tersedia. Sinkronkan produk terlebih dahulu.")
+    hidden=hidden_ids(db,account_id,platform)
     stamp=slot.synced_at.replace(tzinfo=timezone.utc)
     stale=bool(slot.error_code) or stamp+timedelta(minutes=(slot.interval_minutes or 60)+5)<=now()
     return {**filter_rows(filter_records(db,account_id,platform,slot.snapshot),scope,store_id,keyword,mode,page,page_size,native_status),
             "source":"EasyBoss snapshot","synced_at":slot.synced_at,"stale":stale,
             "error_code":slot.error_code,"sync_status":slot.status,
             "marketplace_synced_at":slot.marketplace_synced_at,"marketplace_error":slot.marketplace_error,
-            "marketplace_failed_stores":[sid for sid in (slot.marketplace_failed_stores or []) if scope is None or sid in scope]}
+            "marketplace_failed_stores":[sid for sid in (slot.marketplace_failed_stores or []) if str(sid) not in hidden and (scope is None or sid in scope)]}
 
 
 def filter_rows(records,scope,store_id,keyword,mode,page,page_size,native_status):

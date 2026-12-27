@@ -5,9 +5,9 @@ from seller.easyboss import Denied, BrokerError
 from seller.mcp_catalog import resolve
 from seller.order_period import native_bounds
 from seller.order_totals import snapshot_data, filter_rows, amount
-from seller.sync_engine import PLATFORMS
-from seller.store_visibility import filter_records
-from seller.models import VerifiedStoreDirectory
+from seller.sync_engine import PLATFORMS, fresh_slot
+from seller.store_visibility import filter_records, inactive, overrides
+from seller.store_directory import store_ids
 
 FINANCE_FIELDS=("exchangedEscrowAmount","exchangedOrderAlreadySettledAmountTotal",
                 "exchangedOrderUnSettledAmountTotal","exchangedCostAmount","exchangedRefundAmount")
@@ -25,9 +25,10 @@ def report_queries(arguments):
     return queries
 
 
-def native_finance(broker,cookies,arguments):
+def native_finance(db,aid,broker,cookies,arguments):
     # One verified account session, at most one aggregate per marketplace.
-    # No live order-list pagination and no changes to the native MCP report.
+    # The native profit-detail UI sends shopIds to getOrderTotalBillStat.
+    # Live partition comparisons verified that the parameter filters totals.
     from seller.mcp_read import xhr
     # The upstream serializes concurrent requests on the same session.
     # Measured sequential calls are faster than parallel calls in production.
@@ -35,11 +36,30 @@ def native_finance(broker,cookies,arguments):
     for q in report_queries(arguments):
         platform=q["platform"]
         stores=xhr(broker,cookies,"stores",{"platform":platform})
-        if not stores["complete"]:
+        rows=stores["stores"]
+        if not stores["complete"] or stores["total"]!=len(rows):
             raise BrokerError("Daftar toko laporan belum lengkap")
-        # EasyBoss rejects a report when the marketplace has no connected shops.
-        # Use an explicit, verified empty store directory, never a failed query.
-        result[platform]={"no_stores":True} if stores["total"]==0 and stores["stores"]==[] else xhr(broker,cookies,"reports",q)
+        store_ids(rows,platform)
+        if not rows:
+            result[platform]={"no_stores":True}
+            continue
+        settings=overrides(db,aid,platform)
+        rows=[r for r in rows if not inactive(r) and not settings.get(str(r["shopId"]),False)]
+        # TikTok may report status=normal for an inactive seller. Reuse recent
+        # operational evidence, otherwise use the existing read-only probe.
+        if platform=="tiktok" and rows:
+            slot=fresh_slot(db,aid,"stores:tiktok")
+            states={str(r["shopId"]):r.get("operational_status") for r in slot.snapshot or []} if slot else {}
+            if all(states.get(str(r["shopId"])) in ("active","inactive") for r in rows):
+                rows=[{**r,"operational_status":states[str(r["shopId"])]} for r in rows]
+            else:
+                from seller.store_operations import enrich_tiktok_stores
+                rows=enrich_tiktok_stores(broker,cookies,{**stores,"stores":rows})["stores"]
+            if any(r.get("operational_status") not in ("active","inactive") for r in rows):
+                raise BrokerError("Status toko TikTok laporan belum terverifikasi")
+        ids=sorted(str(r["shopId"]) for r in rows if not inactive(r))
+        # An empty shopIds array serializes to no filter; never send it.
+        result[platform]=xhr(broker,cookies,"reports",q,ids) if ids else {"orderCount":0}
     return result
 
 
@@ -97,7 +117,6 @@ def report_summary(db,aid,native,bounds,basis):
     pending=False
     missing=[]
     empty_marketplaces=[]
-    finance_unverified=[]
     for platform,finance in native.items():
         if finance.get("no_stores") is True:
             empty_marketplaces.append(platform)
@@ -116,10 +135,6 @@ def report_summary(db,aid,native,bounds,basis):
         empty=finance.get("orderCount") in (0,"0")
         amounts={key:amount([{"orderAmount":finance[key]}])["total_order_amount"]
                  if finance.get(key) is not None else ("0" if empty else None) for key in FINANCE_FIELDS}
-        directory=db.get(VerifiedStoreDirectory,(aid,platform))
-        if directory and directory.removed_ids:
-            amounts=dict.fromkeys(FINANCE_FIELDS)
-            finance_unverified.append(platform)
         parts.append({**sales,**amounts})
     result={}
     for key in COUNT_FIELDS:
@@ -127,4 +142,4 @@ def report_summary(db,aid,native,bounds,basis):
     for key in AMOUNT_FIELDS:
         result[key]=format(sum((Decimal(p[key]) for p in parts),Decimal(0)),"f") if all(p[key] is not None for p in parts) else None
     return {**result,"source":"snapshot_and_easyboss","synced_at":min(stamps) if stamps else None,
-            "stale":stale or bool(missing),"refresh_pending":pending,"missing_platforms":missing,"empty_marketplaces":empty_marketplaces,"finance_unverified_platforms":finance_unverified}
+            "stale":stale or bool(missing),"refresh_pending":pending,"missing_platforms":missing,"empty_marketplaces":empty_marketplaces}

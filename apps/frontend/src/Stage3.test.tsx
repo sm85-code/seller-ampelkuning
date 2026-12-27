@@ -68,6 +68,7 @@ describe('Tahap 3',()=>{
   await screen.findByText('Rp8.546.297')
   expect(screen.queryByText('Profit Menurut EasyBoss')).not.toBeInTheDocument()
   expect(screen.getByText('Estimasi Dana Cair')).toBeInTheDocument()
+  expect(screen.getByText(/Laporan EasyBoss untuk Toko Aktif yang Tidak Disembunyikan/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button',{name:'Semua'}))
   await waitFor(()=>expect(fetcher).toHaveBeenLastCalledWith(expect.stringContaining('platform='),expect.anything()))
   expect(await screen.findByText(/Ringkasan tetap mencakup marketplace lainnya/)).toBeInTheDocument()
