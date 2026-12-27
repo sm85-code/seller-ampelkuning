@@ -406,7 +406,7 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
         return live_catalog(broker,cookies,arguments)
     if key == "_dashboard_sales_report":
         from seller.sales_report import native_finance
-        return native_finance(broker,cookies,arguments)
+        return native_finance(db,a.id,broker,cookies,arguments)
     if key == "_dashboard_order_number":
         from seller.order_period import read_number
         return read_number(broker,cookies,arguments)

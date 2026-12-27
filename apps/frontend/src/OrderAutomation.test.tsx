@@ -12,6 +12,7 @@ it('resolves saved rules per marketplace on Semua, retains missing-store fallbac
   const url=new URL(input,'https://seller.example.invalid')
   expect(init?.method).toBe('GET')
   expect(url.searchParams.get('account_id')).toBe('A')
+  if(url.pathname.endsWith('/stores'))expect(url.searchParams.get('prefer_snapshot')).toBe('true')
   const data=url.pathname.endsWith('/order-automation')?{rules}:{stores:stores[url.searchParams.get('platform')||'']??[]}
   return new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}})
  })

@@ -141,7 +141,7 @@ def test_finance_and_deleted_detail_guards(dashboard):
         reconcile(d,"A","shopee",[{"shopId":"A","platform":"shopee"}])
         d.commit()
         result=report_summary(d,"A",{"shopee":{"orderCount":3,"exchangedEscrowAmount":400}},(date(2026,12,1),date(2026,12,25)),"start")
-        assert result["exchangedEscrowAmount"] is None and result["finance_unverified_platforms"]==["shopee"]
+        assert result["exchangedEscrowAmount"]=="400" and "finance_unverified_platforms" not in result
         with pytest.raises(Denied):
             check_access(d,"admin",OrderTarget(account_id="A",store_id="gone",order_id="O"),False)
         with pytest.raises(ProductDenied):

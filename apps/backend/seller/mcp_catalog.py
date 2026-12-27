@@ -309,7 +309,7 @@ def payload(key,a,shop_ids=()):
         return {"platform":a.platform,"currency":"IDR","orderGmtType":a.basis,"dataDimension":"order",
                 "gmtStartFrom":a.date_from+" 01:00:00",
                 "gmtStartTo":(date.fromisoformat(a.date_to)+timedelta(days=1)).isoformat()+" 01:00:00",
-                "page":1,"pageSize":20}
+                "page":1,"pageSize":20,**({"shopIds":list(shop_ids)} if shop_ids else {})}
     return None
 
 def check_binding(key, method, path, arguments, shop_ids=()):

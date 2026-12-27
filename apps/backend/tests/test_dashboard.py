@@ -224,7 +224,7 @@ def test_home_snapshot_summary(dashboard,monkeypatch):
 
 
 def test_sales_report_excludes_cancelled_and_keeps_financial_source(dashboard):
-    from seller.models import SyncDataset
+    from seller.models import SyncDataset, VerifiedStoreDirectory
     from seller.sales_report import period_rows, sales_values
     from datetime import date
     env,session=dashboard
@@ -253,14 +253,20 @@ def test_sales_report_excludes_cancelled_and_keeps_financial_source(dashboard):
             "lazada":[]}.items():
             d.add(SyncDataset(account_id="A",dataset="orders:"+platform,status="success",snapshot=rows,
                               row_count=len(rows),synced_at=now(),interval_minutes=30))
+        d.add(VerifiedStoreDirectory(account_id="A",platform="shopee",store_ids=["A"],removed_ids=["deleted-shop"],verified_at=now()))
         d.commit()
     r=get(c,"reports",platform="shopee",**dates).json()
     assert r["orderCount"]==2 and r["cancelledCount"]==1 and r["exchangedOrderAmount"]=="3500"
     assert r["exchangedEscrowAmount"]=="6000" and r["exchangedOrderUnSettledAmountTotal"]=="5000"
+    assert r["exchangedOrderAlreadySettledAmountTotal"]=="1000" and r["exchangedCostAmount"]=="20" and r["exchangedRefundAmount"]=="10"
+    from seller.mcp_catalog import CATALOG
+    calls=[fields for aid,method,path,fields in env.seen if path==CATALOG["reports"].path]
+    assert calls[-1]["shopIds[0]"]==["A"] and "deleted-shop" not in str(calls[-1])
     assert "exchangedOrderProfit" not in r
     r=get(c,"reports",platform="",**dates).json()
     assert r["orderCount"]==3 and r["cancelledCount"]==1 and r["exchangedOrderAmount"]=="4000"
     assert r["exchangedEscrowAmount"]=="6500" and r["exchangedCostAmount"] is None
+    assert r["exchangedOrderAlreadySettledAmountTotal"]=="1000" and r["exchangedOrderUnSettledAmountTotal"]=="5500" and r["exchangedRefundAmount"]=="10"
     r=get(c,"reports",platform="lazada",**dates).json()
     assert r["orderCount"]==0 and all(r[k]=="0" for k in ("exchangedOrderAmount","exchangedEscrowAmount","exchangedOrderAlreadySettledAmountTotal","exchangedOrderUnSettledAmountTotal","exchangedCostAmount","exchangedRefundAmount"))
     r=get(c,"reports",platform="shopee",basis="settlement",**dates).json()

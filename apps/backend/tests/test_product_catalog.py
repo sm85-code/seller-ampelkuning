@@ -174,3 +174,27 @@ def test_product_snapshot_invalidation(dashboard):
         slot=d.get(SyncDataset,(aid,ds));slot.error_code="upstream_unavailable";slot.status="failed";d.commit()
         eng.enqueue(d,aid,ds)
         assert d.get(SyncDataset,(aid,ds)).error_code=="upstream_unavailable"
+
+
+def test_catalog_failed_stores_respect_visibility(dashboard):
+    from seller.models import StoreVisibility
+    env,session=dashboard
+    with DB(env.db) as d:
+        d.add(SyncDataset(account_id="A",dataset="stores:tiktok",status="success",snapshot=[
+            {"shopId":"A","status":"normal","operational_status":"active"},
+            {"shopId":"B","status":"normal","operational_status":"inactive"},
+            {"shopId":"C","status":"normal","operational_status":"active"},
+            {"shopId":"D","status":"normal","operational_status":"inactive"},
+        ],row_count=4,synced_at=now()))
+        d.add(SyncDataset(account_id="A",dataset="products:tiktok:onsale",status="success",
+            snapshot=[{"shopId":"A","itemId":"P","status":"onsale"}],row_count=1,synced_at=now(),
+            marketplace_failed_stores=["A","B","C","D"]))
+        d.add_all([StoreVisibility(account_id="A",platform="tiktok",store_id="C",hidden=True),
+                   StoreVisibility(account_id="A",platform="tiktok",store_id="D",hidden=False)])
+        d.commit()
+    url="/api/dashboard/product-catalog"
+    params={"account_id":"A","platform":"tiktok"}
+    assert session("admin").get(url,params=params).json()["marketplace_failed_stores"]==["A","D"]
+    assert session("staff").get(url,params=params).json()["marketplace_failed_stores"]==["A"]
+    with DB(env.db) as d:
+        assert d.get(SyncDataset,("A","products:tiktok:onsale")).marketplace_failed_stores==["A","B","C","D"]

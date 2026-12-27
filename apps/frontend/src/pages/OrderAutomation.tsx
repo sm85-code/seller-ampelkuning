@@ -29,7 +29,7 @@ export function OrderAutomation({account}:{account:Account}){
    for(const p of platform?[platform]:marketplaceIds){
     if(c.signal.aborted)return
     try{
-     const r=await api<Row>('/dashboard/stores'+query({account_id:account.id,platform:p,for_menu:'orders'}),'GET',undefined,c.signal)
+     const r=await api<Row>('/dashboard/stores'+query({account_id:account.id,platform:p,for_menu:'orders',prefer_snapshot:'true'}),'GET',undefined,c.signal)
      if(!c.signal.aborted)setStoreResult(v=>({scope:storeScope,byPlatform:{...v.byPlatform,[p]:Array.isArray(r.stores)?r.stores as Row[]:[]}}))
     }catch(e){if(!c.signal.aborted)setError(err(e))}
    }
