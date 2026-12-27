@@ -94,6 +94,17 @@ def mcp_env(db,monkeypatch):
         if path=="/api/order/package/saveOpOrderPackagesDeliveryOption" and mode.get("auto_ready"):
             assert parse_qs(req.content.decode())=={f"opOrderPackageIdAndDeliveryOptionMap[{a}]":["dropOff"],"isSetDeliverToAllWaitProcess":["0"]}
             return httpx.Response(200,json={"errorMap":{}})
+        if path=="/api/order/package/shipPackages":
+            assert mode.get("ready_state")=="packed"
+            assert parse_qs(req.content.decode())=={"opOrderPackageIds[0]":[a],"isVirtualShipment":["0"]}
+            failure=mode.get("ready_failure")
+            if failure=="transport_error":
+                return httpx.Response(503)
+            if failure=="native_error":
+                return httpx.Response(200,json={"result":"success","successCount":0,"failedCount":1,"errorMap":{a:"synthetic"}})
+            if failure!="no_readback":
+                mode["ready_state"]="ready_to_ship"
+            return httpx.Response(200,json={"result":"success","successCount":1,"failedCount":0,"errorMap":{}})
         if path=="/api/order/package/arrangeOpOrderPackages":
             assert parse_qs(req.content.decode(),keep_blank_values=True)=={"opOrderPackageIds[0]":[a],"opOrderPackageIdAndExtInfoMap":[""]}
             if mode.get("write_gate"):
@@ -130,6 +141,11 @@ def mcp_env(db,monkeypatch):
                 mode["entered"].set()
                 assert mode["gate"].wait(15)
             orders=[{"opOrderPackageId":a,"shopId":a,"orderInfo":{"platformOrderSn":"ORDER-"+a,"orderAmount":123,"email":"private@example.invalid"},"cookie":"synthetic-"+a}]
+            if "ready_state" in mode:
+                orders[0].update(isSplit=0,appPackageOperateStatus="wait_ship",platformPackageStatus=mode["ready_state"],isShipped="0",logisticsNo="TEST-TRACK")
+                orders[0]["orderInfo"].update(platform="lazada",shopId=a,platformOrderStatus=mode["ready_state"])
+                orders[0].update(mode.get("ready_row",{}))
+                orders[0]["orderInfo"].update(mode.get("ready_info",{}))
             if mode.get("stage2a"):
                 orders[0].update(isSplit=0, logisticsName="JNE", packageCollectionMethod="dropoff", deliveryOption="dropOff", logisticsNo="TEST-TRACK")
                 orders[0]["orderInfo"].update(platform="tiktok",shopId=a,platformOrderStatus="AWAITING_COLLECTION")

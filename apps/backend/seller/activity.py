@@ -13,6 +13,8 @@ router = APIRouter(prefix="/api/activity")
 WIB = timezone(timedelta(hours=7))
 OPERATIONS = {
     "order_arrange": ("Proses & atur pengiriman pesanan", "tulis"),
+    "order_ready_ship": ("Konfirmasi Siap Kirim Lazada", "tulis"),
+    "order_ready_ship_dry_run": ("Pratinjau Siap Kirim Lazada", "pratinjau"),
     "order_arrange_reconciled": ("Verifikasi pengiriman yang sudah diproses", "tulis"),
     "order_arrange_retry_released": ("Lepas pengunci pengiriman setelah verifikasi", "tulis"),
     "product_notes": ("Ubah deskripsi produk", "tulis"),

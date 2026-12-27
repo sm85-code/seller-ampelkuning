@@ -1,6 +1,6 @@
 """Stage 2A: account-bound, single-order, fail-closed shipping operations.
 
-Verified shipping contracts only. Dispatch (shipPackages) is not exposed.
+Verified shipping contracts only. The separate Lazada manual confirmation uses a fixed dispatch binding; it is not part of arrange, label, MCP or automation.
 No generic caller-controlled URL or payload.
 """
 import base64
@@ -96,6 +96,8 @@ def binding(key, order_id, package_id=None, tab="all", params=None):
     if package_id and re.fullmatch(ID_PATTERN, package_id):
         if key == "arrange":
             return ARRANGE, {"opOrderPackageIds[0]": package_id, "opOrderPackageIdAndExtInfoMap": "", **(params or {})}
+        if key == "ready_ship":
+            return "/api/order/package/shipPackages", {"opOrderPackageIds[0]": package_id, "isVirtualShipment": "0"}
         if key == "options":
             return OPTIONS, {"opOrderPackageIds[0]": package_id}
         if key == "save":

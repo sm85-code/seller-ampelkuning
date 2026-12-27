@@ -1,0 +1,8 @@
+# Manual Lazada Siap Kirim
+
+Scope: dashboard action only, no change to filters, auto-order worker, label download or other platforms.
+Evidence: legacy source-only adapter `eb_kirim_barang` binds `POST /api/order/package/shipPackages` with a single `opOrderPackageIds[0]` and `isVirtualShipment=0`. Historical audit 2026-11-06 21:28 WIB shows a successful Lazada wait_ship request, successCount=1 and failedCount=0. Read-only live inspection on 2026-12-27 confirmed a Lazada package with platformOrderStatus=packed, platformPackageStatus=packed, appPackageOperateStatus=wait_ship, isShipped=0, tracking present, and native UI action Pengiriman barang on Menunggu Dicetak. The historical audit does not establish current post-write state. This implementation therefore checks the exact native package before dispatch and requires fresh ready_to_ship readback to report success. No real order is changed for development/testing.
+
+The new dashboard route uses the existing account/store write scope, exact unsplit order/package identity, a short-lived actor/session/plan-bound confirmation, and a deterministic per-package NativeDispatch reservation. The reservation is deleted only when no upstream write was sent. Unknown/accepted requests are never replayed, including with a fresh token; the user must verify in EasyBoss if the response cannot be confirmed. Generic native/MCP endpoints and automation are not granted this binding. Existing complete snapshots retain totals and data; only a verified exact package phase is patched, with the Lazada baseline refresh queued and old lease fenced.
+
+Status change is manual only. User confirmation explicitly asserts physical packing and readiness. No actual live mutation is included in automated tests.
