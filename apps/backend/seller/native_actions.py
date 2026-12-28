@@ -1084,19 +1084,6 @@ def plan(broker,cookies,action,args):
 
 
 def execute_native(db,broker,user,name,args):
-    from seller.erp_provider_fence import fenced_call
-    store_id = getattr(args, "store_id", None)
-    # Account-wide range sync and product/number sync are reads from marketplace.
-    # Keep their existing schedules, even when operational writers differ.
-    if name in ACTIONS and ACTIONS[name][0] not in ("orders", "order_numbers", "products") and not args.dry_run and store_id:
-        return fenced_call(args.account_id, store_id, "native_store_action",
-                           lambda: access(db, user.id, args.account_id, True),
-                           lambda: _execute_native_once(db, broker, user, name, args),
-                           lambda result: result.get("completion_verified") is True)
-    return _execute_native_once(db, broker, user, name, args)
-
-
-def _execute_native_once(db,broker,user,name,args):
     actor_id=user.id
     is_write=name in ACTIONS
     if is_write and not args.dry_run and not args.confirm:
@@ -1216,63 +1203,71 @@ def _execute_native_once(db,broker,user,name,args):
         try:
             if access(db,actor_id,args.account_id,True)!=(context,cipher):
                 raise Denied("Sesi berubah")
-            result_status="unknown"
-            extra={}
-            if action in offline_orders.ACTIONS:
-                response,extra=offline_orders.dispatch(broker,cookies,action,path,fields)
-            elif action=="purchase_import":
-                response,extra=price_move.purchase_import_dispatch(broker,cookies,args,path,fields)
-            elif action in price_move.ACTIONS:
-                response,extra=price_move.dispatch(broker,cookies,action,args,path,fields)
-            else:
-                response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
-            ensure_success(response)
-            if action==logistics_rules.ACTION:
-                extra.update(logistics_rules.verify(broker,cookies,args,target))
-            if action==logistics_rules.SORT_ACTION:
-                extra.update(logistics_rules.sort_verify(broker,cookies,target))
-            if action in retail_shelf.ACTIONS:
-                extra.update(retail_shelf.verify(broker,cookies,action,args,fields,target,response))
-            if action in scan_returns.ACTIONS:
-                scan_returns.check_response(response)
-            if action in transactions.DRAFT_ACTIONS:
-                transactions.check_draft_response(action,response)
-            if action==voucher_actions.EDIT:
-                extra.update(voucher_actions.verify_edit(broker,cookies,args,fields,target,context.upstream_id,response))
-            elif action in voucher_actions.ACTIONS:
-                voucher_actions.check_response(response)
-            if action in shelf_retail_followup.ACTIONS:
-                extra.update(shelf_retail_followup.check_response(action,response))
-            if action in aftersales_operations.ACTIONS:
-                aftersales_operations.verify(broker,cookies,action,args)
-            if action in top_picks_actions.ACTIONS:
-                extra.update(top_picks_actions.verify(broker,cookies,action,args))
-            if action in marketing_operations.ACTIONS:
-                marketing_operations.check_response(response)
-            if action in other_draft_editor.ACTIONS:
-                extra.update(other_draft_editor.check_response(action,response))
-                if action=="other_draft_edit":extra.update(other_draft_editor.verify_edit(broker,cookies,args,fields))
-            if action in draft_editor.ACTIONS:
-                extra.update(draft_editor.check_response(action,response))
-            if action in operations.ACTIONS:
-                operations.check_response(action,response)
-            if action=="po_edit_draft":
-                operations.verify_draft_edit(broker,cookies,args,fields)
-            if action in ("po_reject","po_delete","po_cancel","po_note"):
-                extra["completion_verified"]=operations.verify_purchase_change(broker,cookies,action,args,fields,target)
-            if action in promo_details.ACTIONS:
-                promo_details.verify(broker,cookies,action,args)
-            if action==lifecycle.ACTION:
-                lifecycle.check_response(response,fields)
-            if action in followup.ACTIONS:
-                followup.check_response(action,response)
-                if action=="stocktake_count":
-                    followup.verify_count(broker,cookies,args)
-            if action=="collect_claim":
-                collect.check_claim_response(response)
-            result_status="accepted"
-            return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":action in ("po_edit_draft","stocktake_count","other_draft_edit") or action in promo_details.ACTIONS or action in aftersales_operations.ACTIONS,
-                    "parameters":parameters,"upstream_dispatched":True,**extra}
+            from seller.erp_provider_fence import lease
+            # Sync requests refresh a provider cache, not marketplace state.
+            # Cross-platform copy writes to the destination, not the source.
+            sid = None if action in ("orders","order_numbers","products","tracking","tracking_reactivate") else (
+                getattr(args,"target_store_id",None) if action==lifecycle.COPY_ACTION else getattr(args,"store_id",None))
+            with lease(args.account_id,sid,"native_store_action") as shared:
+                result_status="unknown"
+                extra={}
+                if action in offline_orders.ACTIONS:
+                    response,extra=offline_orders.dispatch(broker,cookies,action,path,fields)
+                elif action=="purchase_import":
+                    response,extra=price_move.purchase_import_dispatch(broker,cookies,args,path,fields)
+                elif action in price_move.ACTIONS:
+                    response,extra=price_move.dispatch(broker,cookies,action,args,path,fields)
+                else:
+                    response=request_json(broker,cookies,"POST",path,{**fields,**token["date_fields"]})
+                ensure_success(response)
+                if action==logistics_rules.ACTION:
+                    extra.update(logistics_rules.verify(broker,cookies,args,target))
+                if action==logistics_rules.SORT_ACTION:
+                    extra.update(logistics_rules.sort_verify(broker,cookies,target))
+                if action in retail_shelf.ACTIONS:
+                    extra.update(retail_shelf.verify(broker,cookies,action,args,fields,target,response))
+                if action in scan_returns.ACTIONS:
+                    scan_returns.check_response(response)
+                if action in transactions.DRAFT_ACTIONS:
+                    transactions.check_draft_response(action,response)
+                if action==voucher_actions.EDIT:
+                    extra.update(voucher_actions.verify_edit(broker,cookies,args,fields,target,context.upstream_id,response))
+                elif action in voucher_actions.ACTIONS:
+                    voucher_actions.check_response(response)
+                if action in shelf_retail_followup.ACTIONS:
+                    extra.update(shelf_retail_followup.check_response(action,response))
+                if action in aftersales_operations.ACTIONS:
+                    aftersales_operations.verify(broker,cookies,action,args)
+                if action in top_picks_actions.ACTIONS:
+                    extra.update(top_picks_actions.verify(broker,cookies,action,args))
+                if action in marketing_operations.ACTIONS:
+                    marketing_operations.check_response(response)
+                if action in other_draft_editor.ACTIONS:
+                    extra.update(other_draft_editor.check_response(action,response))
+                    if action=="other_draft_edit":extra.update(other_draft_editor.verify_edit(broker,cookies,args,fields))
+                if action in draft_editor.ACTIONS:
+                    extra.update(draft_editor.check_response(action,response))
+                if action in operations.ACTIONS:
+                    operations.check_response(action,response)
+                if action=="po_edit_draft":
+                    operations.verify_draft_edit(broker,cookies,args,fields)
+                if action in ("po_reject","po_delete","po_cancel","po_note"):
+                    extra["completion_verified"]=operations.verify_purchase_change(broker,cookies,action,args,fields,target)
+                if action in promo_details.ACTIONS:
+                    promo_details.verify(broker,cookies,action,args)
+                if action==lifecycle.ACTION:
+                    lifecycle.check_response(response,fields)
+                if action in followup.ACTIONS:
+                    followup.check_response(action,response)
+                    if action=="stocktake_count":
+                        followup.verify_count(broker,cookies,args)
+                if action=="collect_claim":
+                    collect.check_claim_response(response)
+                result_status="accepted"
+                if shared is not None:
+                    shared["verified"] = action==lifecycle.ACTION or action in promo_details.ACTIONS or action in aftersales_operations.ACTIONS or extra.get("completion_verified") is True
+                return {"dry_run":False,"native_action":action,"dispatch_status":"accepted","completion_verified":action in ("po_edit_draft","stocktake_count","other_draft_edit") or action in promo_details.ACTIONS or action in aftersales_operations.ACTIONS,
+                        "parameters":parameters,"upstream_dispatched":True,**extra}
         finally:
             db.get(NativeDispatch,key).status=result_status
             if result_status in ("accepted","unknown") and (action==lifecycle.ACTION or action in ("shopee_draft_publish","other_draft_publish","product_drafts_publish_batch")):

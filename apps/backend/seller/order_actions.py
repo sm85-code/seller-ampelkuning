@@ -236,11 +236,7 @@ def pdf_label(result, package_id):
 def execute(db, broker, user, action: Action, target, *, channel="dashboard", auto_generation=None):
     if action == "arrange" and not target.dry_run:
         # Confirmed mutations and uncertain sends must never be replayed.
-        from seller.erp_provider_fence import fenced_call
-        return fenced_call(target.account_id, target.store_id, "arrange",
-                           lambda: check_access(db, user.id, target, True),
-                           lambda: _execute_once(db, broker, user, action, target, channel=channel, auto_generation=auto_generation),
-                           lambda result: result.get("arranged") is True)
+        return _execute_once(db, broker, user, action, target, channel=channel, auto_generation=auto_generation)
     recovery = {}
     try:
         return _execute_once(db, broker, user, action, target, channel=channel, recovery=recovery, auto_generation=auto_generation)
@@ -364,29 +360,35 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                     require_tiktok_active(broker,cookies,info.get("platform"),target.store_id)
                     if auto_generation is not None:
                         guard(db,target,actor_id,auto_generation,row,info)
-                    if save is not None:
+                    from seller.erp_provider_fence import lease
+                    with lease(target.account_id, target.store_id, "arrange") as shared:
+                        if save is not None:
+                            require_owned_claim(db,claim_key,stamp,pid)
+                            xhr(broker, cookies, "save", target.order_id, pid, params=save)
+                            if check_access(db, actor_id, target, True) != (context, ciphertext):
+                                raise Denied("Sesi berubah setelah penyimpanan metode")
+                            if auto_generation is not None:
+                                guard(db,target,actor_id,auto_generation,row,info)
                         require_owned_claim(db,claim_key,stamp,pid)
-                        xhr(broker, cookies, "save", target.order_id, pid, params=save)
-                        if check_access(db, actor_id, target, True) != (context, ciphertext):
-                            raise Denied("Sesi berubah setelah penyimpanan metode")
-                        if auto_generation is not None:
-                            guard(db,target,actor_id,auto_generation,row,info)
-                    require_owned_claim(db,claim_key,stamp,pid)
-                    outcome = "unknown"
-                    sent = True
-                    try:
-                        result = xhr(broker, cookies, "arrange", target.order_id, pid, params=arrange)
-                        validate_arranged(result, pid)
-                    except RateLimited:
-                        raise
-                    except BrokerError as exc:
-                        if arranged(row,info) or not confirm_readback(broker,cookies,target,pid,info.get("platform")):
-                            if isinstance(exc,ShippingPendingError):
-                                pending_tracking=True
-                                raise
-                            raise ShippingResultError("Hasil proses EasyBoss belum terverifikasi. Tunggu pemeriksaan status sebelum mencoba ulang.") from None
-                    outcome = "ok"
-                    details["arranged"] = True
+                        outcome = "unknown"
+                        sent = True
+                        try:
+                            result = xhr(broker, cookies, "arrange", target.order_id, pid, params=arrange)
+                            validate_arranged(result, pid)
+                        except RateLimited:
+                            raise
+                        except BrokerError as exc:
+                            if arranged(row,info) or not confirm_readback(broker,cookies,target,pid,info.get("platform")):
+                                if isinstance(exc,ShippingPendingError):
+                                    pending_tracking=True
+                                    raise
+                                raise ShippingResultError("Hasil proses EasyBoss belum terverifikasi. Tunggu pemeriksaan status sebelum mencoba ulang.") from None
+                        if shared is not None:
+                            if not confirm_readback(broker,cookies,target,pid,info.get("platform")):
+                                raise ShippingResultError("Hasil EasyBoss belum terverifikasi; jangan ulangi.")
+                            shared["verified"] = True
+                        outcome = "ok"
+                        details["arranged"] = True
                 else:
                     details.update(dry_run=True, arranged=False,
                                    save_delivery_option=save is not None,
