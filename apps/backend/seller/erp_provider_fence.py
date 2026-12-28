@@ -47,6 +47,17 @@ def managed(account_id, store_id):
     return c if c and c["account_id"] == account_id and str(store_id) in c["stores"] else None
 
 
+def active_source(account_id, store_id):
+    cfg = managed(account_id, store_id)
+    if cfg is None:
+        return "easyboss"
+    body = {"account_id":account_id,"store_id":str(store_id),"operation":"status"}
+    value=call(cfg,"status",body)
+    if value.get("state")!="active" or value.get("source") not in ("easyboss","shopee_open_api"):
+        raise Denied("Sumber Operasional Tidak Aktif")
+    return value["source"]
+
+
 def call(cfg, path, body):
     try:
         with httpx.Client(timeout=12, follow_redirects=False, trust_env=False) as client:
