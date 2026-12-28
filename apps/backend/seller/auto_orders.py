@@ -75,10 +75,16 @@ class CycleReads:
     def clear(self):
         self.entries.clear()
 
+def require_local_executor(rule):
+    # ERP owns the automatic policy of its managed Shopee stores. Other Seller
+    # customers and the TikTok/Lazada workers remain independent.
+    from seller.erp_provider_fence import managed
+    if rule.platform=="shopee" and managed(rule.account_id,rule.store_id) is not None:
+        raise Denied("Proses Otomatis Toko Ini Dikelola ERP")
+
+
 def verify_store(db,broker,rule,cache=None):
-    from seller.erp_provider_fence import active_source
-    if rule.platform=="shopee" and active_source(rule.account_id,rule.store_id)!="easyboss":
-        raise Denied("Sumber Operasional Shopee Open API")
+    require_local_executor(rule)
     if is_hidden(db,rule.account_id,rule.platform,rule.store_id):
         raise Denied("Toko disembunyikan")
     load=lambda:run_account(db,broker,rule.account_id,"stores",{"platform":rule.platform})
@@ -141,6 +147,7 @@ def guard(db,target,actor_id,generation,row,info):
     rule=db.get(AutoOrderRule,(target.account_id,target.store_id),populate_existing=True)
     if not rule or not rule.enabled or rule.generation!=generation or rule.actor_id!=actor_id or not within_hours(rule):
         raise Denied("Aturan otomasi berubah atau di luar jam operasi")
+    require_local_executor(rule)
     managing_actor(db,rule)
     if is_hidden(db,rule.account_id,rule.platform,rule.store_id):
         raise Denied("Toko disembunyikan")

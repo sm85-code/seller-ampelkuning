@@ -7,6 +7,8 @@ No arbitrary account, upstream request, or generic execution method.
 from fastapi import HTTPException, Header
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from typing import Literal
+from types import SimpleNamespace
+from seller.auto_orders import native_conflict
 from sqlalchemy.orm import Session
 from seller.easyboss import BrokerError, Denied, RateLimited
 from seller.erp_read_contract import account
@@ -35,6 +37,7 @@ class Label(Order):
 
 class Arrange(Order):
     method: Literal["platform_default", "dropOff", "pickUp"]
+    automatic: bool = False
     branch_id: str | None = Field(None, min_length=1, max_length=100)
     address_id: str | None = Field(None, min_length=1, max_length=100)
     pickup_time_id: str | None = Field(None, min_length=1, max_length=100)
@@ -149,6 +152,18 @@ def install(app, engine, broker, scope):
                 binding,actor=access(db,body,authorization)
                 identity={"platform":binding.platform,"store_id":binding.easyboss_id,"marketplace_shop_id":binding.marketplace_id,
                           "order_number":body.order_number}
+                # ERP is the sole automatic scheduler of its managed Shopee
+                # shops. A fresh upstream rule check prevents a second external
+                # EasyBoss auto-pack executor; the existing intent and shared
+                # fence still authorize the confirmed marketplace mutation.
+                if body.automatic:
+                    if (body.platform != "shopee" or body.method != "dropOff"
+                            or body.address_id is not None or body.pickup_time_id is not None
+                            or body.tracking_no is not None or active_source(scope.account_id,binding.easyboss_id)!="easyboss"):
+                        raise Denied("erp_automatic_scope_invalid")
+                    rule=SimpleNamespace(account_id=scope.account_id,store_id=binding.easyboss_id)
+                    if native_conflict(db,broker,rule):
+                        raise Denied("erp_external_automation_conflict")
                 # Verify exact marketplace identity before allowing the existing
                 # Seller action planner to resolve its package and intent.
                 plan=run_account(db,broker,scope.account_id,"_erp_order_capabilities",identity)
