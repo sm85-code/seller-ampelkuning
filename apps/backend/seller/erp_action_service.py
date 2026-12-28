@@ -12,7 +12,10 @@ from seller.auto_orders import native_conflict
 from sqlalchemy.orm import Session
 from seller.easyboss import BrokerError, Denied, RateLimited
 from seller.erp_read_contract import account
-from seller.models import User, VerifiedStoreDirectory
+from seller.models import User, VerifiedStoreDirectory, AutoOrderRule
+from seller import auto_order_api
+from seller.auto_orders import view as rule_view
+from seller.store_visibility import is_hidden
 from seller.order_actions import ArrangeOrder, LabelOrder, ERPLabelOrder, OrderTarget, execute
 from seller.product_actions import PriceStock, TitleChange, ProductTarget, AttributeChange, PhotoUpload, digest, execute_product
 from seller.erp_product_read import product_target
@@ -25,6 +28,16 @@ class Target(BaseModel):
     platform: Literal["shopee", "tiktok", "lazada"] = "shopee"
     store_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
     marketplace_shop_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+
+
+class Automation(Target):
+    platform: Literal["tiktok", "lazada"] = Field(...)
+    operation: Literal["read", "preview", "save"]
+    enabled: bool = False
+    confirm: bool = False
+    start_hour: int = Field(0, ge=0, le=23)
+    end_hour: int = Field(24, ge=1, le=24)
+    courier: str = Field("", max_length=100)
 
 
 class Order(Target):
@@ -99,6 +112,33 @@ def install(app, engine, broker, scope):
         if isinstance(exc,RateLimited):
             raise HTTPException(429,"upstream_rate_limited",headers={"Retry-After":str(exc.retry_after)}) from None
         raise HTTPException(409 if isinstance(exc,Denied) else 503,"action_not_verified") from None
+
+    @app.post("/v1/automation-rule")
+    def automation_rule(body:Automation,authorization:str|None=Header(None)):
+        # Only the existing pinned account and exact marketplace identity are allowed.
+        # ERP owns Shopee automation; TikTok/Lazada reuse the Seller rule and worker.
+        with Session(engine) as db:
+            try:
+                binding,actor=access(db,body,authorization)
+                auto_order_api.access(db,actor,scope.account_id)
+                if is_hidden(db,scope.account_id,binding.platform,binding.easyboss_id):
+                    raise Denied("automation_store_hidden")
+                payload=auto_order_api.RuleInput(account_id=scope.account_id,store_id=binding.easyboss_id,
+                    platform=binding.platform,enabled=body.enabled,confirm=body.confirm,
+                    start_hour=body.start_hour,end_hour=body.end_hour,courier=body.courier)
+                if body.operation=="read":
+                    row=db.get(AutoOrderRule,(scope.account_id,binding.easyboss_id))
+                    if row is not None and row.platform!=binding.platform:
+                        raise Denied("automation_platform_mismatch")
+                    result=rule_view(row) if row is not None else None
+                elif body.operation=="preview":
+                    result=auto_order_api.preview_rule(payload,broker,actor,db)
+                else:
+                    result=auto_order_api.save_rule(payload,broker,actor,db)
+                return {"contract":"seller-erp-automation-v1","shop_id":binding.easyboss_id,
+                        "marketplace_shop_id":binding.marketplace_id,"platform":binding.platform,"result":result}
+            except BrokerError as exc:
+                fail(exc)
 
     @app.post("/v1/source-readiness")
     def readiness(body:Target,authorization:str|None=Header(None)):

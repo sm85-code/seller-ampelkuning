@@ -44,9 +44,11 @@ def validate(payload):
 
 @router.post("/preview")
 def preview(payload:RuleInput,request:Request,user:User=Depends(current),db:DB=Depends(db_dep)):
+    return preview_rule(payload,request.app.state.broker,user,db)
+
+def preview_rule(payload,broker,user,db):
     access(db,user,payload.account_id)
     validate(payload)
-    broker=request.app.state.broker
     try:
         verify_store(db,broker,payload)
         if native_conflict(db,broker,payload):
@@ -58,6 +60,9 @@ def preview(payload:RuleInput,request:Request,user:User=Depends(current),db:DB=D
 
 @router.post("")
 def save(payload:RuleInput,request:Request,user:User=Depends(current),db:DB=Depends(db_dep)):
+    return save_rule(payload,request.app.state.broker,user,db)
+
+def save_rule(payload,broker,user,db):
     access(db,user,payload.account_id,payload.enabled)
     validate(payload)
     if payload.enabled and not payload.confirm:
@@ -66,8 +71,8 @@ def save(payload:RuleInput,request:Request,user:User=Depends(current),db:DB=Depe
     old=db.get(AutoOrderRule,key)
     if payload.enabled or old is None:
         try:
-            verify_store(db,request.app.state.broker,payload)
-            if payload.enabled and native_conflict(db,request.app.state.broker,payload):
+            verify_store(db,broker,payload)
+            if payload.enabled and native_conflict(db,broker,payload):
                 fail(409,"Aturan EasyBoss aktif mencakup toko ini. Hindari otomasi ganda.")
         except (Denied,BrokerError):
             fail(409,"Toko atau aturan EasyBoss belum dapat diverifikasi.")

@@ -62,3 +62,46 @@ def test_erp_automatic_dispatch_blocks_external_rule_and_wrong_source(monkeypatc
         conflict.return_value=False
         assert c.post("/v1/execute-arrange",json=body,headers=HEADER).json()["arranged"] is True
         assert execute.call_count==2
+
+def test_erp_scoped_automation_reuses_existing_rule_and_worker(monkeypatch):
+    from seller.models import AutoOrderRule
+    from seller.easyboss import Denied
+    db,scope,_,objects=setup()
+    objects[EasyBossAccount,"A"].owner_id="U"
+    objects[EasyBossAccount,"A"].write_enabled=True
+    objects[User,"U"]=SimpleNamespace(id="U",role="account_admin",active=True)
+    monkeypatch.setattr(api,"Session",lambda engine:db)
+    db.__enter__.return_value=db
+    monkeypatch.setattr(api.auto_order_api,"access",Mock())
+    hidden=Mock(return_value=False)
+    monkeypatch.setattr(api,"is_hidden",hidden)
+    read=Mock(return_value={"enabled":True})
+    preview=Mock(return_value={"eligible":2,"writes":0})
+    save=Mock(return_value={"enabled":True})
+    monkeypatch.setattr(api,"rule_view",read)
+    monkeypatch.setattr(api.auto_order_api,"preview_rule",preview)
+    monkeypatch.setattr(api.auto_order_api,"save_rule",save)
+    app=FastAPI()
+    api.install(app,None,MagicMock(),scope)
+    url="/v1/automation-rule"
+    body={"platform":"tiktok","store_id":"T","marketplace_shop_id":"20","operation":"read"}
+    with TestClient(app) as c:
+        assert c.post(url,json=body).status_code==401
+        for changes in ({"store_id":"X"},{"marketplace_shop_id":"21"}):
+            assert c.post(url,json={**body,**changes},headers=HEADER).status_code==409
+        assert c.post(url,json={**body,"platform":"shopee"},headers=HEADER).status_code==422
+        hidden.return_value=True
+        assert c.post(url,json=body,headers=HEADER).status_code==409
+        hidden.return_value=False
+        assert c.post(url,json=body,headers=HEADER).json()["result"] is None
+        row=SimpleNamespace(platform="lazada")
+        objects[AutoOrderRule,("A","T")]=row
+        assert c.post(url,json=body,headers=HEADER).status_code==409
+        row.platform="tiktok"
+        assert c.post(url,json=body,headers=HEADER).json()["result"]=={"enabled":True}
+        assert c.post(url,json={**body,"operation":"preview"},headers=HEADER).json()["result"]["writes"]==0
+        assert c.post(url,json={**body,"operation":"save","enabled":True,"confirm":True},headers=HEADER).status_code==200
+        payload=save.call_args.args[0]
+        assert (payload.account_id,payload.store_id,payload.platform,payload.confirm)==("A","T","tiktok",True)
+        save.side_effect=Denied("test")
+        assert c.post(url,json={**body,"operation":"save"},headers=HEADER).status_code==409
