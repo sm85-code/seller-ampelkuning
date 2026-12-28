@@ -7,10 +7,15 @@ No arbitrary account, upstream request, or generic execution method.
 from fastapi import HTTPException, Header
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from typing import Literal
+from types import SimpleNamespace
+from seller.auto_orders import native_conflict
 from sqlalchemy.orm import Session
 from seller.easyboss import BrokerError, Denied, RateLimited
 from seller.erp_read_contract import account
-from seller.models import User, VerifiedStoreDirectory
+from seller.models import User, VerifiedStoreDirectory, AutoOrderRule
+from seller import auto_order_api
+from seller.auto_orders import view as rule_view
+from seller.store_visibility import is_hidden
 from seller.order_actions import ArrangeOrder, LabelOrder, ERPLabelOrder, OrderTarget, execute
 from seller.product_actions import PriceStock, TitleChange, ProductTarget, AttributeChange, PhotoUpload, digest, execute_product
 from seller.erp_product_read import product_target
@@ -25,6 +30,16 @@ class Target(BaseModel):
     marketplace_shop_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
 
 
+class Automation(Target):
+    platform: Literal["tiktok", "lazada"] = Field(...)
+    operation: Literal["read", "preview", "save"]
+    enabled: bool = False
+    confirm: bool = False
+    start_hour: int = Field(0, ge=0, le=23)
+    end_hour: int = Field(24, ge=1, le=24)
+    courier: str = Field("", max_length=100)
+
+
 class Order(Target):
     order_number: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
 
@@ -35,6 +50,7 @@ class Label(Order):
 
 class Arrange(Order):
     method: Literal["platform_default", "dropOff", "pickUp"]
+    automatic: bool = False
     branch_id: str | None = Field(None, min_length=1, max_length=100)
     address_id: str | None = Field(None, min_length=1, max_length=100)
     pickup_time_id: str | None = Field(None, min_length=1, max_length=100)
@@ -97,6 +113,33 @@ def install(app, engine, broker, scope):
             raise HTTPException(429,"upstream_rate_limited",headers={"Retry-After":str(exc.retry_after)}) from None
         raise HTTPException(409 if isinstance(exc,Denied) else 503,"action_not_verified") from None
 
+    @app.post("/v1/automation-rule")
+    def automation_rule(body:Automation,authorization:str|None=Header(None)):
+        # Only the existing pinned account and exact marketplace identity are allowed.
+        # ERP owns Shopee automation; TikTok/Lazada reuse the Seller rule and worker.
+        with Session(engine) as db:
+            try:
+                binding,actor=access(db,body,authorization)
+                auto_order_api.access(db,actor,scope.account_id)
+                if is_hidden(db,scope.account_id,binding.platform,binding.easyboss_id):
+                    raise Denied("automation_store_hidden")
+                payload=auto_order_api.RuleInput(account_id=scope.account_id,store_id=binding.easyboss_id,
+                    platform=binding.platform,enabled=body.enabled,confirm=body.confirm,
+                    start_hour=body.start_hour,end_hour=body.end_hour,courier=body.courier)
+                if body.operation=="read":
+                    row=db.get(AutoOrderRule,(scope.account_id,binding.easyboss_id))
+                    if row is not None and row.platform!=binding.platform:
+                        raise Denied("automation_platform_mismatch")
+                    result=rule_view(row) if row is not None else None
+                elif body.operation=="preview":
+                    result=auto_order_api.preview_rule(payload,broker,actor,db)
+                else:
+                    result=auto_order_api.save_rule(payload,broker,actor,db)
+                return {"contract":"seller-erp-automation-v1","shop_id":binding.easyboss_id,
+                        "marketplace_shop_id":binding.marketplace_id,"platform":binding.platform,"result":result}
+            except BrokerError as exc:
+                fail(exc)
+
     @app.post("/v1/source-readiness")
     def readiness(body:Target,authorization:str|None=Header(None)):
         from sqlalchemy import select
@@ -149,6 +192,18 @@ def install(app, engine, broker, scope):
                 binding,actor=access(db,body,authorization)
                 identity={"platform":binding.platform,"store_id":binding.easyboss_id,"marketplace_shop_id":binding.marketplace_id,
                           "order_number":body.order_number}
+                # ERP is the sole automatic scheduler of its managed Shopee
+                # shops. A fresh upstream rule check prevents a second external
+                # EasyBoss auto-pack executor; the existing intent and shared
+                # fence still authorize the confirmed marketplace mutation.
+                if body.automatic:
+                    if (body.platform != "shopee" or body.method != "dropOff"
+                            or body.address_id is not None or body.pickup_time_id is not None
+                            or body.tracking_no is not None or active_source(scope.account_id,binding.easyboss_id)!="easyboss"):
+                        raise Denied("erp_automatic_scope_invalid")
+                    rule=SimpleNamespace(account_id=scope.account_id,store_id=binding.easyboss_id)
+                    if native_conflict(db,broker,rule):
+                        raise Denied("erp_external_automation_conflict")
                 # Verify exact marketplace identity before allowing the existing
                 # Seller action planner to resolve its package and intent.
                 plan=run_account(db,broker,scope.account_id,"_erp_order_capabilities",identity)
