@@ -9,3 +9,5 @@ psycopg[binary]==3.2.9
 playwright==1.52.0
 
 pywebpush==2.0.3
+
+pypdf==6.19.0

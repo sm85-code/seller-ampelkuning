@@ -4,6 +4,8 @@ from seller import lazada_ready_ship
 from seller.product_actions import ProductTarget
 from test_erp_stage4_coverage import bridge, BODY, ORDER, EDIT
 from test_erp_read_service import HEADER
+from test_mcp import mcp_env
+from test_foundation import db
 
 
 def test_tiktok_and_lazada_exact_scope(bridge, monkeypatch):
@@ -84,3 +86,65 @@ def test_label_holds_provider_lease(bridge,monkeypatch):
     monkeypatch.setattr(api,'execute',Mock(return_value={'pdf_base64':'synthetic'}))
     assert c.post('/v1/execute-label',json=ORDER,headers=HEADER).status_code==200
     assert state['verified'] is True
+    assert c.post('/v1/execute-label',json={**ORDER,'reprint':False},headers=HEADER).status_code==200
+    assert api.execute.call_args.args[4].reprint is False
+
+
+def test_monitor_scope_projection_and_limits(monkeypatch):
+    from fastapi.testclient import TestClient
+    from seller import erp_read_service, erp_read_contract, tracking_monitor
+    from test_erp_read_service import setup
+    db,scope,_,_=setup()
+    monkeypatch.setattr(erp_read_service,'Session',lambda _:db)
+    db.__enter__.return_value=db
+    row={'platform':'tiktok','shopId':'T','platformOrderSn':'O','opOrderPackageLogisticsTraceId':'trace','logisticsStatus':'inTransit','logisticsNo':'RESI','logisticsCompany':'Courier','status':'normal','gmtLastTrace':'2026-12-28 12:00:00','private':'SECRET'}
+    data={'items':[row],'total':1,'datasets':[{'dataset':'tracking:normal','status':'success','synced_at':None,'stale':True}],'partial':True,'stale':True}
+    mock=Mock(return_value=data)
+    monkeypatch.setattr(tracking_monitor,'snapshot_view',mock)
+    c=TestClient(erp_read_service.create_app(None,None,scope))
+    path='/v1/tracking-monitor'
+    assert c.get(path).status_code==401
+    result=c.get(path,headers=HEADER)
+    assert result.status_code==200 and result.json()['items'][0]['marketplace_shop_id']=='20'
+    assert 'SECRET' not in result.text and result.json()['partial']
+    data['total']=2
+    assert c.get(path,headers=HEADER).status_code==503
+    data['total']=1
+    row['shopId']='foreign'
+    assert c.get(path,headers=HEADER).status_code==403
+    row['shopId']='T'
+    monkeypatch.setattr(erp_read_contract,'MAX_EXPORT',1)
+    assert c.get(path,headers=HEADER).status_code==503
+
+
+def test_erp_label_validation_and_history(mcp_env, monkeypatch):
+    from base64 import b64encode
+    from io import BytesIO
+    import pytest
+    from pypdf import PdfWriter
+    from sqlalchemy.orm import Session as DB
+    from seller import erp_label, order_actions
+    from seller.easyboss import Denied, BrokerError
+    from seller.models import User
+    def pdf(w=100,h=150, pages=1, crop=False, encrypted=False):
+        out=BytesIO(); writer=PdfWriter()
+        for _ in range(pages):
+            page=writer.add_blank_page(width=w*72/25.4,height=h*72/25.4)
+            if crop: page.cropbox.upper_right=(10,10)
+        if encrypted: writer.encrypt('synthetic-only')
+        writer.write(out)
+        return b64encode(out.getvalue()).decode()
+    for bad in ('bad',b64encode(b'no pdf').decode(),pdf(210,297),pdf(pages=2),pdf(crop=True),pdf(encrypted=True)):
+        with pytest.raises(BrokerError): erp_label.validate_thermal(bad)
+    erp_label.validate_thermal(pdf())
+    target=order_actions.ERPLabelOrder(account_id='A',store_id='A',order_id='ORDER-A',reprint=False)
+    fake=Mock();fake.scalar.return_value=None
+    with pytest.raises(Denied):erp_label.ensure_printable(fake,target,{'gmtPrintWaybill':'2026-12-28 01:00:00'},'P')
+    mcp_env.mode['stage2a']=True
+    monkeypatch.setattr(order_actions,'pdf_label',lambda *a:{'pdf_base64':pdf()})
+    with DB(mcp_env.db) as db:
+        actor=db.get(User,'admin')
+        result=order_actions.execute(db,mcp_env.broker,actor,'label',target,channel='erp')
+        assert result['seller_printed_at']
+        with pytest.raises(Denied):order_actions.execute(db,mcp_env.broker,actor,'label',target,channel='erp')
+        assert order_actions.execute(db,mcp_env.broker,actor,'label',target.model_copy(update={'reprint':True}),channel='erp')['seller_printed_at']

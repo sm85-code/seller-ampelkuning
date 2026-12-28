@@ -58,6 +58,11 @@ class OrderTarget(Args):
 class LabelOrder(OrderTarget):
     package_id: str | None = Field(None,min_length=1,max_length=100,pattern=ID_PATTERN)
 
+class ERPLabelOrder(LabelOrder):
+    """Internal ERP label request; explicit permission to retrieve a printed label again."""
+    reprint: bool
+
+
 class ArrangeOrder(OrderTarget, ShippingSelection):
     dry_run: bool = True
     confirm: bool = False
@@ -398,10 +403,16 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                     raise Denied("Resi belum tersedia")
                 if check_access(db, actor_id, target, False) != (context, ciphertext):
                     raise Denied("Sesi berubah")
+                if isinstance(target, ERPLabelOrder):
+                    from seller.erp_label import ensure_printable
+                    ensure_printable(db, target, row, pid)
                 details.update(pdf_label(xhr(broker, cookies, "label", target.order_id, pid), pid))
+                if isinstance(target, ERPLabelOrder):
+                    from seller.erp_label import validate_thermal
+                    validate_thermal(details["pdf_base64"])
             if check_access(db, actor_id, target, action == "arrange") != (context, ciphertext):
                 raise Denied("Sesi berubah")
-            if action=="label" and channel=="dashboard":
+            if action=="label" and (channel=="dashboard" or isinstance(target, ERPLabelOrder)):
                 from seller.order_label_history import record_print
                 details["seller_printed_at"]=record_print(db,target,pid)
             outcome = "ok"

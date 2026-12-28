@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from seller.easyboss import BrokerError, Denied, RateLimited
 from seller.erp_read_contract import account
 from seller.models import User, VerifiedStoreDirectory
-from seller.order_actions import ArrangeOrder, LabelOrder, execute
+from seller.order_actions import ArrangeOrder, LabelOrder, ERPLabelOrder, execute
 from seller.product_actions import PriceStock, TitleChange, execute_product
 from seller.erp_product_read import product_target
 from seller.erp_provider_fence import managed, active_source, lease
@@ -27,6 +27,10 @@ class Target(BaseModel):
 
 class Order(Target):
     order_number: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+
+
+class Label(Order):
+    reprint: bool | None = None
 
 
 class Arrange(Order):
@@ -162,7 +166,7 @@ def install(app, engine, broker, scope):
                 fail(exc)
 
     @app.post("/v1/execute-label")
-    def label(body:Order,authorization:str|None=Header(None)):
+    def label(body:Label,authorization:str|None=Header(None)):
         with Session(engine) as db:
             try:
                 binding,actor=access(db,body,authorization)
@@ -174,8 +178,11 @@ def install(app, engine, broker, scope):
                         or active_source(scope.account_id,binding.easyboss_id) != "easyboss"):
                     raise Denied("label_unavailable")
                 with lease(scope.account_id,binding.easyboss_id,"shipping_label") as held:
-                    result=execute(db,broker,actor,"label",LabelOrder(account_id=scope.account_id,store_id=binding.easyboss_id,
-                        order_id=body.order_number,package_id=plan["package_id"]),channel="erp")
+                    target=LabelOrder(account_id=scope.account_id,store_id=binding.easyboss_id,
+                        order_id=body.order_number,package_id=plan["package_id"])
+                    if body.reprint is not None:
+                        target=ERPLabelOrder(**target.model_dump(),reprint=body.reprint)
+                    result=execute(db,broker,actor,"label",target,channel="erp")
                     if held is not None:
                         held["verified"]=True
                 return {"contract":"seller-erp-label-v1","shop_id":binding.easyboss_id,"marketplace_shop_id":binding.marketplace_id,

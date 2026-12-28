@@ -60,6 +60,46 @@ def create_app(engine, broker, scope):
             finally:
                 db.rollback()
 
+    @app.get("/v1/tracking-monitor")
+    def tracking_monitor(authorization: str | None = Header(default=None)):
+        from seller.erp_read_contract import ContractError, identity, scalar, MAX_ROWS, MAX_EXPORT
+        from seller.tracking_monitor import snapshot_view
+        authenticate(authorization)
+        with Session(engine) as db:
+            try:
+                account(db, scope)
+                view = snapshot_view(db, scope.account_id, {s.easyboss_id for s in scope.shops},
+                                     "", "", "", "", "", 1, MAX_ROWS)
+                if view["total"] > MAX_ROWS or len(view["items"]) != view["total"]:
+                    raise ContractError("tracking_monitor_limit")
+                items = []
+                for row in view["items"]:
+                    binding = scope.binding(row["platform"], identity(row["shopId"]))
+                    items.append({
+                        "platform": binding.platform, "shop_id": binding.easyboss_id,
+                        "marketplace_shop_id": binding.marketplace_id,
+                        "order_number": identity(row["platformOrderSn"]),
+                        "trace_id": identity(row["opOrderPackageLogisticsTraceId"]),
+                        "tracking_status": scalar(row, "logisticsStatus"),
+                        "tracking_state": scalar(row, "status"),
+                        "tracking_number": scalar(row, "logisticsNo"),
+                        "courier": scalar(row, "logisticsCompany"),
+                        "last_trace_at": scalar(row, "gmtLastTrace"),
+                    })
+                result = {"contract": "seller-erp-monitor-v1", "account_id": scope.account_id,
+                          "items": items, "datasets": [{k:d[k] for k in ("dataset","status","synced_at","stale")}
+                                                     for d in view["datasets"]],
+                          "partial": view["partial"], "stale": view["stale"], "writes_enabled": False}
+                from fastapi.encoders import jsonable_encoder
+                data = jsonable_encoder(result)
+                if len(json.dumps(data).encode()) > MAX_EXPORT:
+                    raise ContractError("tracking_monitor_limit")
+                return JSONResponse(data, headers={"Cache-Control":"no-store"})
+            except BrokerError as exc:
+                fail(exc)
+            finally:
+                db.rollback()
+
     def scoped_order_read(key, platform, store_id, order_number, authorization):
         authenticate(authorization)
         with Session(engine) as db:
