@@ -509,3 +509,77 @@ def test_order_sync_extended_once_while_upstream_active(dashboard,monkeypatch):
         state['progress']=100
         assert mp.step(d,env.broker,aid,key,token,eng.AUTOMATIC,req)[0]=='pending'
         assert state['writes']==2
+
+def test_product_sync_active_queue_grace_is_bounded_and_reset_per_store(dashboard,monkeypatch):
+    env,_=dashboard
+    ds='products:shopee:onsale'
+    state={'busy':False,'end':'2026-12-25 00:00:00','writes':0}
+    monkeypatch.setattr(mp,'xhr',lambda *a:{'complete':True,'total':2,'stores':[{'shopId':'S'},{'shopId':'T'}]})
+    monkeypatch.setattr(mp,'store_check',lambda *a:None)
+    def request(b,c,m,path,args):
+        if path==mp.PRODUCT_SYNC:
+            state['writes']+=1
+            state['busy']=True
+            return {'result':'success'}
+        sid=args['shopIds'][0]
+        return {'result':'success','shopFullItemRsycingInfoMap':{sid:{'shopId':sid,'isExistsRsyncQueue':state['busy'],'gmtRsyncItemEnd':state['end']}}}
+    monkeypatch.setattr(mp,'request_json',request)
+    with DB(env.db) as d:
+        eng.enqueue(d,'A',ds)
+        aid,key,token=eng.claim(d)
+        req=d.get(SyncDataset,(aid,key)).requested_at
+        def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
+        assert run()[0]=='pending'
+        assert run()[0]=='pending'
+        pull=d.get(MarketplacePull,(aid,'products:shopee'))
+        original=pull.state['deadline']
+        monkeypatch.setattr(mp,'deadline',lambda state:True)
+        assert run()[0]=='pending'
+        pull=d.get(MarketplacePull,(aid,'products:shopee'))
+        assert pull.state['active_grace'] is True
+        assert pull.state['deadline']==original+mp.PRODUCT_ACTIVE_GRACE.total_seconds()
+        assert state['writes']==1
+        # One store completes late, next store has its own bounded grace.
+        state.update(busy=False,end='2026-12-26 00:00:00')
+        assert run()[0]=='pending'
+        assert run()[0]=='pending'
+        pull=d.get(MarketplacePull,(aid,'products:shopee'))
+        assert pull.state['active_grace'] is False
+        assert run()[0]=='pending'
+        assert run()[0]=='failed'
+        assert state['writes']==2
+        assert d.get(MarketplacePull,(aid,'products:shopee')).state['failed']==['T']
+
+
+@pytest.mark.parametrize('initial_progress',[44,100])
+def test_order_sync_same_range_requires_observed_active_transition(dashboard,monkeypatch,initial_progress):
+    env,_=dashboard
+    ds='orders:shopee'
+    state={'progress':initial_progress,'writes':0}
+    end='2026-12-26 00:00:00'
+    def request(b,c,m,path,args):
+        if path==mp.ORDER_SYNC:
+            state['writes']+=1
+            return {'result':'success'}
+        return {'result':'success','rsyncOpOrderPercentage':state['progress'],
+                'shopIdAndRsyncOpOrderResultMap':{'S':{'result':'success','percentage':100,'failCount':0,'gmtOpEnd':end}}}
+    monkeypatch.setattr(mp,'request_json',request)
+    with DB(env.db) as d:
+        eng.enqueue(d,'A',ds)
+        aid,key,token=eng.claim(d)
+        req=d.get(SyncDataset,(aid,key)).requested_at
+        def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
+        assert run()[0]=='pending'
+        if initial_progress==100:
+            assert run()[0]=='pending'  # idle stale 100 never proves new completion
+            state['progress']=44
+            assert run()[0]=='pending'
+        state['progress']=100
+        assert run()[0]=='success'
+        assert state['writes']==int(initial_progress==100)
+    good={'result':'success','percentage':100,'failCount':0,'gmtOpEnd':end}
+    assert mp.order_finished({'S':end},100,{'S':good})==(False,[])
+    assert mp.order_finished({'S':end},100,{'S':good},active_observed=True)==(True,[])
+    assert mp.order_finished({'S':end},100,{'S':{**good,'gmtOpEnd':'2026-12-25 00:00:00'}},active_observed=True)==(False,[])
+    assert mp.order_finished({'S':'bad'},100,{'S':{**good,'gmtOpEnd':'bad'}},active_observed=True)==(False,[])
+    assert mp.order_finished({'S':end},100,{'S':{**good,'failCount':1}},active_observed=True)==(True,['S'])
