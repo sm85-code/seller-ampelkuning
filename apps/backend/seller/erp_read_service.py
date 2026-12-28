@@ -96,4 +96,25 @@ def create_app(engine, broker, scope):
                  authorization: str | None = Header(default=None)):
         return scoped_order_read("_erp_order_tracking", platform, store_id, order_number, authorization)
 
+    @app.get("/v1/product-capabilities")
+    def product_capabilities(platform: str, store_id: str = Query(min_length=1, max_length=128),
+                             item_id: str = Query(pattern=r"^[A-Za-z0-9_-]{1,128}$"),
+                             authorization: str | None = Header(default=None)):
+        authenticate(authorization)
+        with Session(engine) as db:
+            try:
+                binding=scope.binding(platform,store_id)
+                account(db,scope)
+                directory=db.get(VerifiedStoreDirectory,(scope.account_id,platform),populate_existing=True)
+                if not directory or store_id not in directory.store_ids:
+                    raise Denied("store_not_verified")
+                data=run_account(db,broker,scope.account_id,"_erp_product_capabilities",{
+                    "platform":binding.platform,"store_id":binding.easyboss_id,
+                    "marketplace_shop_id":binding.marketplace_id,"item_id":item_id})
+                return JSONResponse(data,headers={"Cache-Control":"no-store"})
+            except BrokerError as exc:
+                fail(exc)
+            finally:
+                db.rollback()
+
     return app
