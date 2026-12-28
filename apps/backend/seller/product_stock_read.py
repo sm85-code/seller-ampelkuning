@@ -4,6 +4,7 @@ The listing can be stale even after rsyncFullItem completes. Never copy the
 listing stock into a verified snapshot when the independent batch is missing.
 """
 from copy import deepcopy
+from time import sleep
 from seller.easyboss import BrokerError, RateLimited, SessionExpired
 from seller.mcp_read import request_json
 from seller.mcp_catalog import product_action_binding
@@ -94,14 +95,24 @@ def verify_stocks(broker,cookies,platform,rows):
         if len(set(targets))!=len(targets) or any(not valid_id(r.get('shopId')) or not valid_id(r.get('platformItemId')) for r in batch):
             verified.extend(unavailable(r) for r in batch)
             continue
+        fields={'batchType':'stock','itemList':[{'shopId':s,'platformItemId':p} for s,p in targets]}
         try:
-            response=request_json(broker,cookies,method,path,{'batchType':'stock','itemList':[{'shopId':s,'platformItemId':p} for s,p in targets]})
+            try:
+                response=request_json(broker,cookies,method,path,fields)
+            except (RateLimited, SessionExpired):
+                raise
+            except BrokerError:
+                # Read-only, exact same batch: retry transient transport once.
+                sleep(1)
+                response=request_json(broker,cookies,method,path,fields)
             if response.get('result')!='success':
                 raise BrokerError('stock batch rejected')
             items=object_rows(response.get('itemList'))
             if len({identity(r) for r in items})!=len(items) or any(identity(r) not in targets for r in items):
                 raise BrokerError('stock batch identity mismatch')
             index={identity(r):r for r in items}
+        except (RateLimited, SessionExpired):
+            raise
         except BrokerError:
             verified.extend(unavailable(r) for r in batch)
             continue

@@ -8,12 +8,12 @@ from datetime import timedelta, timezone
 import json
 import time
 from pathlib import Path
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 from seller.models import EasyBossAccount, User, SyncDataset, now, uid
 from seller.service import modules_for
 from seller.mcp_read import run_account
 from seller.mcp_catalog import native_product_status
-from seller.easyboss import BrokerError, Denied, SessionExpired
+from seller.easyboss import BrokerError, Denied, SessionExpired, RateLimited
 from seller.web_push import config as push_config, queue_orders
 
 PLATFORMS = ("shopee", "tiktok", "lazada")
@@ -293,7 +293,7 @@ def refresh_one(db, broker, marketplace=False):
         renew(db, account_id, dataset, token)
         try:
             result = run_account(db, broker, account_id, key, args)
-        except (Denied, SessionExpired):
+        except (Denied, SessionExpired, RateLimited):
             raise
         except BrokerError:
             # Some native endpoints reject a marketplace with no shops.
@@ -386,17 +386,31 @@ def refresh_one(db, broker, marketplace=False):
         db.commit()
     except (SyncError, BrokerError, Denied) as exc:
         db.rollback()
+        limited = isinstance(exc, RateLimited)
+        if limited:
+            # Match enqueue/publication lock order before deferring this account.
+            db.get(EasyBossAccount, account_id, with_for_update=True)
         try:
             slot = owned_slot(db, account_id, dataset, token)
         except SyncError:
+            db.rollback()
             return True  # Another worker owns the slot; do not overwrite its state.
-        reason = str(exc) if isinstance(exc, SyncError) else "upstream_unavailable"
+        reason = "rate_limited" if limited else str(exc) if isinstance(exc, SyncError) else "upstream_unavailable"
         slot.error_code = reason
         slot.updated_at = now()
         slot.status = "queued" if slot.attempts < MAX_ATTEMPTS and reason != "access_disabled" else "failed"
         if slot.status == "failed":
             slot.priority = AUTOMATIC
         slot.due_at = slot.updated_at + timedelta(minutes=(slot.interval_minutes or 0) if slot.status=="failed" else 2 ** slot.attempts)
+        if limited:
+            # No other scheduled dataset for this account may bypass Retry-After.
+            retry_at = slot.updated_at + timedelta(seconds=max(0, min(exc.retry_after, 86400)))
+            slot.due_at = max(slot.due_at, retry_at)
+            db.execute(update(SyncDataset).where(
+                SyncDataset.account_id == account_id, SyncDataset.dataset != dataset,
+                SyncDataset.status != "running", SyncDataset.due_at < retry_at,
+                or_(SyncDataset.status == "queued", SyncDataset.interval_minutes.is_not(None)),
+            ).values(due_at=retry_at).execution_options(synchronize_session=False))
         slot.lease_token = slot.lease_until = None
         db.commit()
     return True
