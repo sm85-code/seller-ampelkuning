@@ -1,0 +1,140 @@
+"""Narrow authenticated ERP action bridge. Uses existing Seller intents.
+
+Separate deployment credential, pinned account and exact shop identities. The
+existing Seller actor authorization, fresh preview and shared fence still apply.
+No arbitrary account, upstream request, or generic execution method.
+"""
+from fastapi import HTTPException, Header
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
+from sqlalchemy.orm import Session
+from seller.easyboss import BrokerError, Denied, RateLimited
+from seller.erp_read_contract import account
+from seller.models import User, VerifiedStoreDirectory
+from seller.order_actions import ArrangeOrder, LabelOrder, execute
+from seller.product_actions import PriceStock, TitleChange, execute_product
+from seller.erp_product_read import product_target
+from seller.erp_provider_fence import managed
+from seller.mcp_read import run_account
+
+
+class Target(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    store_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+    marketplace_shop_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+
+
+class Order(Target):
+    order_number: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+
+
+class Arrange(Order):
+    method: Literal["platform_default", "dropOff", "pickUp"]
+    branch_id: str | None = Field(None, min_length=1, max_length=100)
+    address_id: str | None = Field(None, min_length=1, max_length=100)
+    pickup_time_id: str | None = Field(None, min_length=1, max_length=100)
+    slug: str | None = Field(None, min_length=1, max_length=100)
+
+
+class Edit(Target):
+    item_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+    kind: Literal["price", "stock", "title"]
+    value: str = Field(min_length=1, max_length=255)
+    model_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,100}$")
+
+
+def install(app, engine, broker, scope):
+    def access(db, body, authorization):
+        try:
+            scope.authenticate(authorization)
+        except Denied:
+            raise HTTPException(401,"action_service_unauthorized") from None
+        binding=scope.binding("shopee",body.store_id)
+        if binding.marketplace_id!=body.marketplace_shop_id:
+            raise Denied("action_scope_mismatch")
+        a=account(db,scope)
+        directory=db.get(VerifiedStoreDirectory,(scope.account_id,"shopee"),populate_existing=True)
+        if not directory or binding.easyboss_id not in directory.store_ids or not a.write_enabled:
+            raise Denied("action_store_unavailable")
+        actor=db.get(User,a.owner_id,populate_existing=True)
+        if not actor or not actor.active or actor.role not in ("account_admin","super_admin"):
+            raise Denied("action_actor_unavailable")
+        if managed(scope.account_id,binding.easyboss_id) is None:
+            raise Denied("action_fence_not_configured")
+        return binding,actor
+
+    def fail(exc):
+        if isinstance(exc,RateLimited):
+            raise HTTPException(429,"upstream_rate_limited",headers={"Retry-After":str(exc.retry_after)}) from None
+        raise HTTPException(409 if isinstance(exc,Denied) else 503,"action_not_verified") from None
+
+    @app.post("/v1/execute-arrange")
+    def arrange(body:Arrange,authorization:str|None=Header(None)):
+        with Session(engine) as db:
+            try:
+                binding,actor=access(db,body,authorization)
+                identity={"platform":"shopee","store_id":binding.easyboss_id,"marketplace_shop_id":binding.marketplace_id,
+                          "order_number":body.order_number}
+                # Verify exact marketplace identity before allowing the existing
+                # Seller action planner to resolve its package and intent.
+                plan=run_account(db,broker,scope.account_id,"_erp_order_capabilities",identity)
+                if plan.get("order_number")!=body.order_number or plan.get("marketplace_shop_id")!=binding.marketplace_id:
+                    raise Denied("action_order_identity_mismatch")
+                target=ArrangeOrder(account_id=scope.account_id,store_id=binding.easyboss_id,order_id=body.order_number,
+                    method=body.method,branch_id=body.branch_id,address_id=body.address_id,pickup_time_id=body.pickup_time_id,slug=body.slug)
+                dry=execute(db,broker,actor,"arrange",target,channel="erp")
+                confirmed=target.model_copy(update={"dry_run":False,"confirm":True,"intent_token":dry["intent_token"]})
+                result=execute(db,broker,actor,"arrange",confirmed,channel="erp")
+                if result.get("arranged") is not True or result.get("package_id")!=plan.get("package_id"):
+                    raise BrokerError("action_arrange_not_verified")
+                return {"contract":"seller-erp-arrange-v1","shop_id":binding.easyboss_id,"marketplace_shop_id":binding.marketplace_id,
+                        "order_number":body.order_number,"arranged":True,"method":result["method"]}
+            except BrokerError as exc:
+                fail(exc)
+
+    @app.post("/v1/execute-product")
+    def edit(body:Edit,authorization:str|None=Header(None)):
+        with Session(engine) as db:
+            try:
+                binding,actor=access(db,body,authorization)
+                base=product_target(db,scope.account_id,binding,body.item_id)
+                if body.kind=="title":
+                    if body.model_id is not None:
+                        raise Denied("invalid_title_target")
+                    target=TitleChange(**base.model_dump(),new_title=body.value)
+                else:
+                    if not body.value.isascii() or not body.value.isdigit() or len(body.value)>13 or not body.model_id:
+                        raise Denied("invalid_numeric_target")
+                    value=int(body.value)
+                    if not (0<=value<=10**9 if body.kind=="stock" else 1<=value<=10**12):
+                        raise Denied("invalid_numeric_value")
+                    target=PriceStock(**base.model_dump(),platform_sku_id=body.model_id,**{body.kind:value})
+                dry=execute_product(db,broker,actor,target,True,channel="erp")
+                if str(dry.get("product",{}).get("platformItemId"))!=body.item_id:
+                    raise Denied("action_product_identity_mismatch")
+                confirmed=target.model_copy(update={"dry_run":False,"confirm":True,"intent_token":dry["intent_token"]})
+                result=execute_product(db,broker,actor,confirmed,True,channel="erp")
+                outcomes=result.get("outcomes") or []
+                if len(outcomes)!=1 or outcomes[0].get("kind")!=body.kind or outcomes[0].get("status") not in ("applied","unchanged"):
+                    raise BrokerError("action_product_not_verified")
+                return {"contract":"seller-erp-product-write-v1","shop_id":binding.easyboss_id,"marketplace_shop_id":binding.marketplace_id,
+                        "item_id":body.item_id,"kind":body.kind,"model_id":body.model_id,"value":body.value,"verified":True}
+            except BrokerError as exc:
+                fail(exc)
+
+    @app.post("/v1/execute-label")
+    def label(body:Order,authorization:str|None=Header(None)):
+        with Session(engine) as db:
+            try:
+                binding,actor=access(db,body,authorization)
+                plan=run_account(db,broker,scope.account_id,"_erp_order_capabilities",{
+                    "platform":"shopee","store_id":binding.easyboss_id,"marketplace_shop_id":binding.marketplace_id,
+                    "order_number":body.order_number})
+                if plan.get("label_available") is not True:
+                    raise Denied("label_unavailable")
+                result=execute(db,broker,actor,"label",LabelOrder(account_id=scope.account_id,store_id=binding.easyboss_id,
+                    order_id=body.order_number,package_id=plan["package_id"]),channel="erp")
+                return {"contract":"seller-erp-label-v1","shop_id":binding.easyboss_id,"marketplace_shop_id":binding.marketplace_id,
+                        "order_number":body.order_number,"package_id":plan["package_id"],"pdf_base64":result["pdf_base64"]}
+            except BrokerError as exc:
+                fail(exc)

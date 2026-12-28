@@ -14,7 +14,16 @@ async def lifespan(app):
     if scope_file:
         if not hasattr(app.state, "engine") or not hasattr(app.state, "broker"):
             raise RuntimeError("ERP read service requires configured Seller")
-        app.mount("/api/internal/erp", erp_read_app(app.state.engine, app.state.broker, load_scope(scope_file)))
+        read_scope = load_scope(scope_file)
+        internal_app = erp_read_app(app.state.engine, app.state.broker, read_scope)
+        action_file = os.getenv("SELLER_ERP_ACTION_SCOPE_FILE")
+        if action_file:
+            from seller.erp_action_service import install as install_actions
+            action_scope = load_scope(action_file)
+            if action_scope.account_id != read_scope.account_id or action_scope.token_sha256 == read_scope.token_sha256 or not set(action_scope.shops) <= set(read_scope.shops):
+                raise RuntimeError("Invalid ERP action scope")
+            install_actions(internal_app, app.state.engine, app.state.broker, action_scope)
+        app.mount("/api/internal/erp", internal_app)
         mount = app.router.routes[-1]
     try:
         yield
