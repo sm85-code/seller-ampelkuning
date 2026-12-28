@@ -68,6 +68,30 @@ def install(app, engine, broker, scope):
             raise HTTPException(429,"upstream_rate_limited",headers={"Retry-After":str(exc.retry_after)}) from None
         raise HTTPException(409 if isinstance(exc,Denied) else 503,"action_not_verified") from None
 
+    @app.post("/v1/source-readiness")
+    def readiness(body:Target,authorization:str|None=Header(None)):
+        from sqlalchemy import select
+        from seller.models import OrderWriteIntent, ProductWriteIntent
+        from seller.order_recovery import intent_state
+        with Session(engine) as db:
+            try:
+                binding,_=access(db,body,authorization)
+                unresolved=sum(intent_state(db,i)!="processed" for i in db.scalars(
+                    select(OrderWriteIntent).where(OrderWriteIntent.account_id==scope.account_id,OrderWriteIntent.store_id==binding.easyboss_id)))
+                unresolved+=sum(1 for _ in db.scalars(select(ProductWriteIntent).where(
+                    ProductWriteIntent.account_id==scope.account_id,ProductWriteIntent.store_id==binding.easyboss_id,
+                    ProductWriteIntent.status.in_(("pending","unknown")))))
+                rules=run_account(db,broker,scope.account_id,"order_auto_pack_rules",{})
+                conflict=not rules.get("complete") or any(
+                    r.get("isEnabled") not in (False,0,"0") and (
+                        r.get("isApplyAllShop") not in (False,0,"0") or not isinstance(r.get("shopIds"),list)
+                        or binding.easyboss_id in map(str,r["shopIds"])) for r in rules.get("rows",[]))
+                return {"contract":"seller-erp-source-readiness-v1","shop_id":binding.easyboss_id,
+                        "marketplace_shop_id":binding.marketplace_id,"unresolved":unresolved,
+                        "external_automation":bool(conflict)}
+            except BrokerError as exc:
+                fail(exc)
+
     @app.post("/v1/execute-arrange")
     def arrange(body:Arrange,authorization:str|None=Header(None)):
         with Session(engine) as db:
