@@ -271,6 +271,26 @@ def detail_view(result, platform, pid, cookies):
     from seller.display_data import product_detail_fields
     return product_detail_fields(d,[c["value"] for c in cookies])
 
+def read_product_core(broker, cookies, target, *, expected_native_id=None):
+    """Shared exact product lookup after caller-specific account authorization.
+    No SaaS checks or product writes; both callers retain their own access guard.
+    """
+    pause(target.platform)
+    stores=xhr(broker,cookies,"stores",{"platform":target.platform})
+    if not stores["complete"] or sum(valid_id(s.get("shopId")) and str(s["shopId"])==target.store_id for s in stores["stores"])!=1:
+        raise ProductDenied("shopId tidak ditemukan atau ambigu pada platform/akun ini.")
+    try:
+        brand_choices=require_tiktok_active(broker,cookies,target.platform,target.store_id)
+    except StoreInactive as exc:
+        raise ProductDenied(str(exc)) from None
+    row=search(broker,cookies,target,target.title or target.keyword)
+    pid=str(row["platformItemId"])
+    if expected_native_id is not None and pid != expected_native_id:
+        raise ProductDenied(HINT)
+    detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
+    return row,pid,detail,brand_choices
+
+
 def title_plan(broker,cookies,target,pid,detail):
     from seller.mcp_read import safe_value
     secrets=[c["value"] for c in cookies]
@@ -818,18 +838,8 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
                 recovery["ciphertext"] = ciphertext
             cookies=broker._box.open(ciphertext,purpose="cookie",account_id=target.account_id)
             broker._identity(context,cookies,"cookie")
-            pause(target.platform)
-            stores=xhr(broker,cookies,"stores",{"platform":target.platform})
-            if not stores["complete"] or sum(valid_id(s.get("shopId")) and str(s["shopId"])==target.store_id for s in stores["stores"])!=1:
-                raise ProductDenied("shopId tidak ditemukan atau ambigu pada platform/akun ini.")
-            try:
-                brand_choices=require_tiktok_active(broker,cookies,target.platform,target.store_id)
-            except StoreInactive as exc:
-                raise ProductDenied(str(exc)) from None
-            row=search(broker,cookies,target,target.title or target.keyword)
-            pid=str(row["platformItemId"])
+            row,pid,detail,brand_choices=read_product_core(broker,cookies,target)
             keyword=str(row.get("itemTitle") or row.get("title") or target.title or target.keyword)
-            detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
             if photo_upload:
                 from seller.product_media import upload
                 if access(db,actor,target,True)!=(context,ciphertext):
