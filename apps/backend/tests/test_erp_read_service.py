@@ -224,3 +224,25 @@ def test_internal_read_dispatch(monkeypatch):
     with pytest.raises(Denied):mcp_read._read_verified(db,None,SimpleNamespace(id="A"),None,[],"_erp_order_detail",target)
     with pytest.raises(Denied):mcp_read.run_account(db,None,"A","_erp_order_detail",{})
     with pytest.raises(AttributeError):mcp_read.run_account(db,None,"A","_erp_order_detail",target)
+
+
+def test_submit_platform_queue_and_verified_income_projection():
+    db, sc, slots, objects = setup()
+    row = slots["orders:shopee"].snapshot[0]
+    row.update(shopeeNetIncome="25000", shopeeIncomeSettled=False)
+    key = (SyncDataset, ("A", "orders:shopee:submitPlatform"))
+    objects[key] = cache([row])
+    data = contract.export_snapshot(db, sc, Mock())
+    assert data["seller_orders"][0]["shopeeNetIncome"] == "25000"
+    assert data["seller_orders"][0]["shopeeIncomeSettled"] is False
+    assert data["submit_platform_queues"]["shopee"][0]["platformOrderSn"] == "OS"
+    assert data["submit_platform_queues"]["tiktok"] is None
+    for changes in ({"status":"failed"}, {"error_code":"rate_limited"}, {"marketplace_error":"unverified"}):
+        objects[key] = cache([row])
+        for name, value in changes.items():
+            setattr(objects[key], name, value)
+        assert contract.export_snapshot(db, sc, Mock())["submit_platform_queues"]["shopee"] is None
+    objects[key] = cache([row, row])
+    assert contract.export_snapshot(db, sc, Mock())["submit_platform_queues"]["shopee"] is None
+    objects[key] = cache([])
+    assert contract.export_snapshot(db, sc, Mock())["submit_platform_queues"]["shopee"] == []

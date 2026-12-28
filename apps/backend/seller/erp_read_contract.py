@@ -24,7 +24,7 @@ ORDER_FIELDS = ("platformOrderSn", "opOrderPackageId", "platformOrderStatus", "o
                 "orderAmount", "payAmount", "productAmount", "currency", "gmtOrderStart", "gmtLastDelivery",
                 "gmtDelivery", "gmtOrderModified", "platformPackageStatus", "appPackageOperateStatus",
                 "labelAvailable", "isCod", "isPendingStatus", "cancelOrder", "returnOrder", "logisticsCompany",
-                "logisticsNo", "gmtPay", "gmtPrintWaybill", "itemQuantity")
+                "logisticsNo", "gmtPay", "gmtPrintWaybill", "itemQuantity", "shopeeNetIncome", "shopeeIncomeSettled")
 PRODUCT_FIELDS = ("platformItemId", "itemId", "title", "itemTitle", "status", "platformStatus", "stock",
                   "stock_source", "skuCount", "salePrice", "originalPrice", "maxSkuSalePrice",
                   "maxSkuOriginalPrice", "currency", "price")
@@ -247,7 +247,24 @@ def export_snapshot(db, scope, read_stores):
                 products.append(item)
     from seller.order_label_history import attach_prints
     orders = attach_prints(db, scope.account_id, {"orders":orders})["orders"]
+    # submitPlatform is a separate EasyBoss queue, not a lifecycle status.
+    # Reuse its already-scheduled snapshots; absence/failure must not become zero.
+    submit_queues = {}
+    for p in PLATFORMS:
+        slot = db.get(SyncDataset, (scope.account_id, f"orders:{p}:submitPlatform"), populate_existing=True)
+        if slot is None or slot.status != "success" or slot.error_code or slot.marketplace_error:
+            submit_queues[p] = None
+            continue
+        try:
+            queue = [project_list(row, p, scope) for row in slot_rows(slot)]
+            keys = [(row["shopId"], row["opOrderPackageId"]) for row in queue]
+            if len(keys) != len(set(keys)):
+                raise ContractError("duplicate_submit_package")
+            submit_queues[p] = queue
+        except ContractError:
+            submit_queues[p] = None
     data = {"contract": "seller-erp-snapshot-v1", "account_id": scope.account_id,
+            "submit_platform_queues": submit_queues,
             "complete_platforms": list(PLATFORMS), "easyboss_shops": shops,
             "datasets": {k: slot_metadata(v) for k, v in slots.items()},
             "seller_orders": orders, "seller_products": products, "writes_enabled": False}
