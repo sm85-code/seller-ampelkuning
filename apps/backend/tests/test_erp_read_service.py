@@ -95,6 +95,15 @@ def test_export_no_raw_payloads_and_retains_freshness():
     assert r["datasets"]["orders:lazada"]["marketplace_verified"] is False
     assert r["datasets"]["orders:shopee"]["marketplace_verified"] is True
     assert "private" not in str(r)
+    assert r["seller_orders"][0]["paymentMethod"] is None
+    row = slots["orders:shopee"].snapshot[0]
+    row.update(paymentMethod="Bank Transfer", city="Bandung", fullAddress="private", phone="private")
+    projected = contract.project_list(row, "shopee", sc)
+    assert projected["paymentMethod"] == "Bank Transfer" and projected["city"] == "Bandung"
+    assert "private" not in str(projected)
+    row.update(paymentMethod="x"*129, city={"address": "private"})
+    projected = contract.project_list(row, "shopee", sc)
+    assert projected["paymentMethod"] is None and projected["city"] is None
     assert r["seller_products"][0]["stock"] is None and r["seller_products"][0]["skus"][0]["stock"] is None
     assert [x["active"] for x in r["easyboss_shops"]]==[True,False,True]
     assert contract.iso(None) is None

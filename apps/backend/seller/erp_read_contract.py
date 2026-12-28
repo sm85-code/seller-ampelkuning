@@ -213,6 +213,11 @@ def project_list(row, platform, scope, *, product=False):
         for k in ("platformOrderSn", "opOrderPackageId"):
             result[k] = identity(row.get(k))
         result["items"] = card_lines(row, platform)
+        # Already allowlisted Seller display fields. No recipient object, name,
+        # phone, district, street address or payment credentials cross this boundary.
+        for key in ("paymentMethod", "city"):
+            value = scalar(row, key, limit=128)
+            result[key] = value.strip() if isinstance(value, str) and value.strip() and not any(ord(c) < 32 for c in value) else None
     return result
 
 
