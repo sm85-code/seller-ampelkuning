@@ -19,6 +19,9 @@ from seller.store_visibility import visible_rows, is_hidden
 
 PRODUCT_INTERVAL = timedelta(hours=3)
 ORDER_INTERVAL = timedelta(minutes=5)
+ORDER_FAILURE_INTERVAL = timedelta(minutes=30)
+ORDER_IDLE_TIMEOUT = timedelta(minutes=15)
+ORDER_ACTIVE_GRACE = timedelta(minutes=30)
 
 
 def utc(stamp):
@@ -129,7 +132,10 @@ def step(db, broker, aid, dataset, token, priority, requested):
         return 'failed', None, [], 'marketplace_access_disabled'
     pull = db.get(MarketplacePull, (aid,scope), populate_existing=True)
     if pull and pull.status != 'running':
-        reusable = utc(pull.started_at) >= utc(requested) if manual else utc(pull.finished_at) + interval > now()
+        # Native requests are account-wide; do not rapidly resubmit an
+        # unverified/failed order pull on each local snapshot schedule.
+        reuse_interval = ORDER_FAILURE_INTERVAL if domain == 'orders' and pull.status == 'failed' else interval
+        reusable = utc(pull.started_at) >= utc(requested) if manual else utc(pull.finished_at) + reuse_interval > now()
         if reusable:
             result = (pull.status, pull.finished_at if pull.status=='success' else None, pull.state.get('failed',[]), pull.state.get('error'))
             db.commit()
@@ -246,7 +252,7 @@ def step(db, broker, aid, dataset, token, priority, requested):
             progress, shops=order_state(broker,cookies)
             if state['phase']=='init':
                 state.update(phase='poll', baseline={sid:r.get('gmtOpEnd') for sid,r in shops.items()},
-                             deadline=(now()+timedelta(minutes=15)).timestamp())
+                             deadline=(now()+ORDER_IDLE_TIMEOUT).timestamp())
                 save(state)
                 if progress in (0,100):
                     if not still_authorized():
@@ -260,6 +266,13 @@ def step(db, broker, aid, dataset, token, priority, requested):
                 state['failed']=failed
                 return finish()
             if deadline(state):
+                # Real native runs can still be progressing at the normal
+                # deadline (observed 44%). Reconcile the same reservation;
+                # do not dispatch again. Bound the total wait even if stuck.
+                if 0 < progress < 100 and not state.get('active_grace'):
+                    state['active_grace']=True
+                    state['deadline'] += ORDER_ACTIVE_GRACE.total_seconds()
+                    return save(state)
                 audit(db,None,'marketplace_order_sync_verification','timeout',account=aid,channel='system',
                       detail={'progress':progress,'shops':len(shops),
                               'completion_advanced':sum(stamp_changed(state['baseline'].get(sid),r.get('gmtOpEnd')) for sid,r in shops.items())})

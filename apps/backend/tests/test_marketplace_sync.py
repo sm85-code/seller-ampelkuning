@@ -468,3 +468,44 @@ def test_native_dispatch_diagnostics(monkeypatch,response,outcome,detail):
     mp.dispatch_sync(db,None,[],'A','marketplace_product_sync',mp.PRODUCT_SYNC,{'shopIds':['S']},store_id='S')
     audit.assert_called_once_with(db,None,'marketplace_product_sync_response',outcome,account='A',channel='system',store_id='S',detail=detail)
     db.commit.assert_called_once()
+
+def test_order_sync_extended_once_while_upstream_active(dashboard,monkeypatch):
+    env,_=dashboard
+    ds='orders:shopee'
+    state={'progress':100,'end':'2026-12-25 00:00:00','writes':0}
+    def request(b,c,m,path,args):
+        if path==mp.ORDER_SYNC:
+            state['writes']+=1
+            return {'result':'success'}
+        return {'result':'success','rsyncOpOrderPercentage':state['progress'],
+                'shopIdAndRsyncOpOrderResultMap':{'S':{'result':'success','percentage':100,'failCount':0,'gmtOpEnd':state['end']}}}
+    monkeypatch.setattr(mp,'request_json',request)
+    with DB(env.db) as d:
+        eng.enqueue(d,'A',ds)
+        aid,key,token=eng.claim(d)
+        req=d.get(SyncDataset,(aid,key)).requested_at
+        def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
+        assert run()[0]=='pending'
+        pull=d.get(MarketplacePull,(aid,'orders'))
+        initial_deadline=pull.state['deadline']
+        state['progress']=44
+        monkeypatch.setattr(mp,'deadline',lambda state:True)
+        assert run()[0]=='pending'
+        pull=d.get(MarketplacePull,(aid,'orders'))
+        assert pull.state['active_grace'] is True
+        assert pull.state['deadline']==initial_deadline+mp.ORDER_ACTIVE_GRACE.total_seconds()
+        assert state['writes']==1
+        assert run()[3]=='marketplace_unverified'
+        assert state['writes']==1
+        # A different automatic slot must reuse the failed result rather
+        # than trigger another account-wide dispatch after only 5 minutes.
+        pull=d.get(MarketplacePull,(aid,'orders'))
+        pull.finished_at=now()-timedelta(minutes=6)
+        d.commit()
+        assert mp.step(d,env.broker,aid,key,token,eng.AUTOMATIC,req)[0]=='failed'
+        assert state['writes']==1
+        pull.finished_at=now()-timedelta(minutes=31)
+        d.commit()
+        state['progress']=100
+        assert mp.step(d,env.broker,aid,key,token,eng.AUTOMATIC,req)[0]=='pending'
+        assert state['writes']==2
