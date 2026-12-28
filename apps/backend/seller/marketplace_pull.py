@@ -18,6 +18,8 @@ from seller.crypto import SecretError
 from seller.store_visibility import visible_rows, is_hidden
 
 PRODUCT_INTERVAL = timedelta(hours=3)
+PRODUCT_IDLE_TIMEOUT = timedelta(minutes=5)
+PRODUCT_ACTIVE_GRACE = timedelta(minutes=15)
 ORDER_INTERVAL = timedelta(minutes=5)
 ORDER_FAILURE_INTERVAL = timedelta(minutes=30)
 ORDER_IDLE_TIMEOUT = timedelta(minutes=15)
@@ -61,10 +63,18 @@ def order_state(broker, cookies):
     return progress, shops
 
 
-def order_finished(before, progress, shops):
+def order_finished(before, progress, shops, *, active_observed=False):
     if progress != 100 or not shops or not set(before).issubset(shops):
         return False, []
-    if any(not stamp_changed(before.get(sid), row.get('gmtOpEnd')) for sid,row in shops.items()):
+    for sid, row in shops.items():
+        end = row.get('gmtOpEnd')
+        if stamp_changed(before.get(sid), end):
+            continue
+        # An already-running native job can publish its range before it
+        # finishes. A directly observed active-to-100 transition proves
+        # completion without requiring that range to change a second time.
+        if active_observed and end == before.get(sid) and stamp_changed(None, end):
+            continue
         return False, []
     failures = [str(sid) for sid,row in shops.items() if row.get('result') != 'success' or str(row.get('percentage')) != '100' or str(row.get('failCount')) != '0']
     return True, failures
@@ -229,7 +239,7 @@ def step(db, broker, aid, dataset, token, priority, requested):
                         busy, old=product_state(broker,cookies,sid)
                     except BrokerError:
                         return advance(True)
-                    state.update(phase='poll',baseline=old,deadline=(now()+timedelta(minutes=5)).timestamp())
+                    state.update(phase='poll',baseline=old,active_grace=False,deadline=(now()+PRODUCT_IDLE_TIMEOUT).timestamp())
                     save(state)  # reservation survives timeout or worker crash
                     if not busy:
                         if not still_authorized():
@@ -243,6 +253,12 @@ def step(db, broker, aid, dataset, token, priority, requested):
                     audit(db,None,'marketplace_product_sync','ok',account=aid,channel='system',store_id=sid)
                     return advance()
                 if deadline(state):
+                    # The provider can still be working after five minutes.
+                    # Keep the same reservation and never send a second request.
+                    if busy and not state.get('active_grace'):
+                        state['active_grace']=True
+                        state['deadline'] += PRODUCT_ACTIVE_GRACE.total_seconds()
+                        return save(state)
                     audit(db,None,'marketplace_product_sync_verification','timeout',account=aid,channel='system',store_id=sid,
                           detail={'queue_active':busy,'completion_advanced':stamp_changed(state.get('baseline'),end)})
                     return advance(True)
@@ -252,7 +268,7 @@ def step(db, broker, aid, dataset, token, priority, requested):
             progress, shops=order_state(broker,cookies)
             if state['phase']=='init':
                 state.update(phase='poll', baseline={sid:r.get('gmtOpEnd') for sid,r in shops.items()},
-                             deadline=(now()+ORDER_IDLE_TIMEOUT).timestamp())
+                             active_observed=0 < progress < 100, deadline=(now()+ORDER_IDLE_TIMEOUT).timestamp())
                 save(state)
                 if progress in (0,100):
                     if not still_authorized():
@@ -261,7 +277,9 @@ def step(db, broker, aid, dataset, token, priority, requested):
                     audit(db,None,'marketplace_order_sync','started',account=aid,channel='system');db.commit()
                     dispatch_sync(db,broker,cookies,aid,'marketplace_order_sync',ORDER_SYNC,fields)
                 return 'pending',None,[],None
-            done, failed=order_finished(state['baseline'],progress,shops)
+            if 0 < progress < 100:
+                state['active_observed']=True
+            done, failed=order_finished(state['baseline'],progress,shops,active_observed=state.get('active_observed',False))
             if done:
                 state['failed']=failed
                 return finish()
