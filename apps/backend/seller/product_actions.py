@@ -639,6 +639,26 @@ def batch_values(result, target, pid, kind, sku, snapshot, value):
         set_value(new,"itemOriginalPrice",value)
     return old,new
 
+def build_edit_plans(broker,cookies,target,pid,detail,snapshot):
+    """Shared preparation for Seller execution and ERP preview; no save call."""
+    if isinstance(target,AttributeChange):
+        return "attribute",[attribute_plan(broker,cookies,target,pid,detail)]
+    if isinstance(target,TitleChange):
+        return "title",[title_plan(broker,cookies,target,pid,detail)]
+    sku=selected_sku(target,snapshot)
+    plans=[]
+    for kind in ("price","stock"):
+        value=getattr(target,kind)
+        if value is None:
+            continue
+        old,new=batch_values(product_xhr(broker,cookies,target,"build",pid,kind),
+                             target,pid,kind,sku,snapshot,value)
+        before=values(snapshot,kind)
+        after={**before,sku:value}
+        plans.append({"kind":kind,"before":before,"after":after,"old":old,"new":new})
+    return sku,plans
+
+
 def strict_success(result):
     return (result.get("result") == "success" and type(result.get("successNum")) is int
             and result["successNum"] == 1 and type(result.get("failNum")) is int
@@ -864,24 +884,7 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
                 detail["logisticsOptions"]=options(broker,cookies,target,detail)
             result={"product":row,"detail":detail,"detail_level":"platform_detail","sku_available":bool(snapshot)}
             if write:
-                if attribute_edit:
-                    sku="attribute"
-                    plans=[attribute_plan(broker,cookies,target,pid,detail)]
-                elif title_edit:
-                    sku="title"
-                    plans=[title_plan(broker,cookies,target,pid,detail)]
-                else:
-                    sku=selected_sku(target,snapshot)
-                    plans=[]
-                    for kind in ("price","stock"):
-                        value=getattr(target,kind)
-                        if value is None:
-                            continue
-                        old,new=batch_values(product_xhr(broker,cookies,target,"build",pid,kind),
-                                             target,pid,kind,sku,snapshot,value)
-                        before=values(snapshot,kind)
-                        after={**before,sku:value}
-                        plans.append({"kind":kind,"before":before,"after":after,"old":old,"new":new})
+                sku,plans=build_edit_plans(broker,cookies,target,pid,detail,snapshot)
                 if access(db,actor,target,True)!=(context,ciphertext):
                     raise ProductDenied("Sesi berubah; ulangi pembacaan.")
                 token=confirm_intent(broker,actor,target,pid,sku,plans,ciphertext)

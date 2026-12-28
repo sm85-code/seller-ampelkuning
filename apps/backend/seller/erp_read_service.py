@@ -117,4 +117,29 @@ def create_app(engine, broker, scope):
             finally:
                 db.rollback()
 
+    @app.get("/v1/product-edit-plan")
+    def product_edit_plan(platform: str, store_id: str = Query(min_length=1,max_length=128),
+                          item_id: str = Query(pattern=r"^[A-Za-z0-9_-]{1,128}$"),
+                          kind: str = Query(pattern="^(price|stock|title)$"),
+                          value: str = Query(min_length=1,max_length=255),
+                          model_id: str | None = Query(None,pattern=r"^[A-Za-z0-9_-]{1,100}$"),
+                          authorization: str | None = Header(default=None)):
+        authenticate(authorization)
+        with Session(engine) as db:
+            try:
+                binding=scope.binding(platform,store_id)
+                account(db,scope)
+                directory=db.get(VerifiedStoreDirectory,(scope.account_id,platform),populate_existing=True)
+                if not directory or store_id not in directory.store_ids:
+                    raise Denied("store_not_verified")
+                data=run_account(db,broker,scope.account_id,"_erp_product_edit_plan",{
+                    "platform":binding.platform,"store_id":binding.easyboss_id,
+                    "marketplace_shop_id":binding.marketplace_id,"item_id":item_id,
+                    "kind":kind,"value":value,"model_id":model_id})
+                return JSONResponse(data,headers={"Cache-Control":"no-store"})
+            except BrokerError as exc:
+                fail(exc)
+            finally:
+                db.rollback()
+
     return app

@@ -17,15 +17,17 @@ from seller.models import EasyBossAccount, SyncDataset, VerifiedStoreDirectory
 from seller.order_actions import exact_order, xhr
 from seller.store_visibility import visible_rows
 from seller.product_stock_read import VERIFIED_STOCK_SOURCES
+from seller.erp_card_fields import photo, card_lines
 
 PLATFORMS = ("shopee", "tiktok", "lazada")
 ORDER_FIELDS = ("platformOrderSn", "opOrderPackageId", "platformOrderStatus", "order_status", "order_phase",
                 "orderAmount", "payAmount", "productAmount", "currency", "gmtOrderStart", "gmtLastDelivery",
                 "gmtDelivery", "gmtOrderModified", "platformPackageStatus", "appPackageOperateStatus",
-                "labelAvailable", "isCod", "isPendingStatus", "cancelOrder", "returnOrder", "logisticsCompany")
+                "labelAvailable", "isCod", "isPendingStatus", "cancelOrder", "returnOrder", "logisticsCompany",
+                "logisticsNo", "gmtPay", "gmtPrintWaybill", "itemQuantity")
 PRODUCT_FIELDS = ("platformItemId", "itemId", "title", "itemTitle", "status", "platformStatus", "stock",
                   "stock_source", "skuCount", "salePrice", "originalPrice", "maxSkuSalePrice",
-                  "maxSkuOriginalPrice", "currency")
+                  "maxSkuOriginalPrice", "currency", "price")
 SKU_FIELDS = ("platformSkuId", "itemSkuId", "skuSubName", "outerSkuId", "salePrice", "originalPrice", "stock")
 DATASETS = tuple(k for p in PLATFORMS for k in
                  (f"stores:{p}", f"orders:{p}", f"products:{p}:onsale", f"products:{p}:offline"))
@@ -194,12 +196,15 @@ def project_list(row, platform, scope, *, product=False):
     result.update(platform=platform, shopId=sid)
     if product:
         result["platformItemId"] = identity(row.get("platformItemId"))
+        result["picUrl"] = photo(row.get("picUrl"), platform)
         if result["status"] not in ("onsale", "forsale"):
             raise ContractError("invalid_product_status")
         skus = row.get("skus")
         if not isinstance(skus, list) or len(skus) > 1000 or any(not isinstance(x, dict) for x in skus):
             raise ContractError("invalid_product_skus")
         result["skus"] = [{k: scalar(s, k) for k in SKU_FIELDS} for s in skus]
+        for projected, original in zip(result["skus"], skus):
+            projected["picUrl"] = photo(original.get("picUrl"), platform)
         if result["stock_source"] not in VERIFIED_STOCK_SOURCES:
             result["stock"] = None
             for s in result["skus"]:
@@ -207,6 +212,7 @@ def project_list(row, platform, scope, *, product=False):
     else:
         for k in ("platformOrderSn", "opOrderPackageId"):
             result[k] = identity(row.get(k))
+        result["items"] = card_lines(row, platform)
     return result
 
 
@@ -276,7 +282,8 @@ def detail_projection(result, binding, order_number, secrets=()):
                       "model_id": identity(line.get("platformSkuId")) if line.get("platformSkuId") not in (None, "") else None,
                       "title": title, "variant": scalar(line, "skuSubName", secrets),
                       "sku": scalar(line, "platformOuterSkuId", secrets),
-                      "quantity": count, "discounted_unit_price": unit, "discounted_line_amount": total})
+                      "quantity": count, "discounted_unit_price": unit, "discounted_line_amount": total,
+                      "image_url": photo(line.get("picUrl") or line.get("picUrlThumb"), binding.platform, secrets)})
     if sum(x["quantity"] for x in items) != qty(row.get("itemQuantity")) or qty(info.get("itemQuantity")) != qty(row.get("itemQuantity")):
         raise ContractError("incomplete_order_quantity")
     cod = info.get("isCod")
