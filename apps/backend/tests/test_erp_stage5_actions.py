@@ -148,3 +148,24 @@ def test_erp_label_validation_and_history(mcp_env, monkeypatch):
         assert result['seller_printed_at']
         with pytest.raises(Denied):order_actions.execute(db,mcp_env.broker,actor,'label',target,channel='erp')
         assert order_actions.execute(db,mcp_env.broker,actor,'label',target.model_copy(update={'reprint':True}),channel='erp')['seller_printed_at']
+
+
+def test_options_scoped_and_read_only(bridge,monkeypatch):
+    c,_,_=bridge
+    monkeypatch.setattr(api,'active_source',lambda *a:'easyboss')
+    plan=Mock(return_value={'order_number':'O','marketplace_shop_id':'10','package_id':'P'})
+    monkeypatch.setattr(api,'run_account',plan)
+    result={'package_id':'P','platform':'shopee','supported_methods':['pickUp','dropOff'],'pickup_slots':[],'default_method':'dropOff','private':'secret'}
+    execute=Mock(return_value=result)
+    monkeypatch.setattr(api,'execute',execute)
+    url='/v1/order-options'
+    response=c.post(url,json=ORDER,headers=HEADER)
+    assert response.status_code==200 and response.json()['options']['supported_methods']==['pickUp','dropOff']
+    assert 'private' not in response.text
+    assert execute.call_args.args[3]=='options'
+    result['package_id']='wrong'
+    assert c.post(url,json=ORDER,headers=HEADER).status_code==409
+    monkeypatch.setattr(api,'active_source',lambda *a:'shopee_open_api')
+    execute.reset_mock()
+    assert c.post(url,json=ORDER,headers=HEADER).status_code==409
+    execute.assert_not_called()

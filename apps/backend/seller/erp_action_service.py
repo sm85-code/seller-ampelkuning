@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from seller.easyboss import BrokerError, Denied, RateLimited
 from seller.erp_read_contract import account
 from seller.models import User, VerifiedStoreDirectory
-from seller.order_actions import ArrangeOrder, LabelOrder, ERPLabelOrder, execute
+from seller.order_actions import ArrangeOrder, LabelOrder, ERPLabelOrder, OrderTarget, execute
 from seller.product_actions import PriceStock, TitleChange, execute_product
 from seller.erp_product_read import product_target
 from seller.erp_provider_fence import managed, active_source, lease
@@ -39,6 +39,7 @@ class Arrange(Order):
     address_id: str | None = Field(None, min_length=1, max_length=100)
     pickup_time_id: str | None = Field(None, min_length=1, max_length=100)
     slug: str | None = Field(None, min_length=1, max_length=100)
+    tracking_no: str | None = Field(None, min_length=1, max_length=100)
 
 
 class Edit(Target):
@@ -98,6 +99,27 @@ def install(app, engine, broker, scope):
             except BrokerError as exc:
                 fail(exc)
 
+    @app.post("/v1/order-options")
+    def options(body:Order,authorization:str|None=Header(None)):
+        with Session(engine) as db:
+            try:
+                binding,actor=access(db,body,authorization)
+                if active_source(scope.account_id,binding.easyboss_id)!="easyboss":
+                    raise Denied("action_source_changed")
+                identity={"platform":binding.platform,"store_id":binding.easyboss_id,"marketplace_shop_id":binding.marketplace_id,
+                          "order_number":body.order_number}
+                plan=run_account(db,broker,scope.account_id,"_erp_order_capabilities",identity)
+                target=OrderTarget(account_id=scope.account_id,store_id=binding.easyboss_id,order_id=body.order_number)
+                data=execute(db,broker,actor,"options",target,channel="erp")
+                if (plan.get("order_number")!=body.order_number or plan.get("marketplace_shop_id")!=binding.marketplace_id
+                        or data.get("package_id")!=plan.get("package_id") or data.get("platform")!=binding.platform):
+                    raise Denied("action_order_identity_mismatch")
+                return {"contract":"seller-erp-options-v1","shop_id":binding.easyboss_id,"marketplace_shop_id":binding.marketplace_id,
+                        "order_number":body.order_number,"options":{key:data[key] for key in (
+                            "supported_methods","default_method","pickup_slots","dropoff_slugs","dropoff_branch_ids") if key in data}}
+            except BrokerError as exc:
+                fail(exc)
+
     @app.post("/v1/execute-arrange")
     def arrange(body:Arrange,authorization:str|None=Header(None)):
         with Session(engine) as db:
@@ -111,7 +133,7 @@ def install(app, engine, broker, scope):
                 if plan.get("order_number")!=body.order_number or plan.get("marketplace_shop_id")!=binding.marketplace_id:
                     raise Denied("action_order_identity_mismatch")
                 target=ArrangeOrder(account_id=scope.account_id,store_id=binding.easyboss_id,order_id=body.order_number,
-                    method=body.method,branch_id=body.branch_id,address_id=body.address_id,pickup_time_id=body.pickup_time_id,slug=body.slug)
+                    method=body.method,branch_id=body.branch_id,address_id=body.address_id,pickup_time_id=body.pickup_time_id,slug=body.slug,tracking_no=body.tracking_no)
                 dry=execute(db,broker,actor,"arrange",target,channel="erp")
                 confirmed=target.model_copy(update={"dry_run":False,"confirm":True,"intent_token":dry["intent_token"]})
                 result=execute(db,broker,actor,"arrange",confirmed,channel="erp")
