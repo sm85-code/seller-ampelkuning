@@ -1100,6 +1100,11 @@ def execute_native(db,broker,user,name,args):
                 return promotion.status(broker,cookies,args,context.upstream_id)
             return status(broker,cookies,name,args)
         action=ACTIONS[name][0]
+        from seller.erp_source_exclusions import require_store, require_account_order_pull
+        if action == "orders":
+            require_account_order_pull(args.account_id)
+        if getattr(args, "store_id", None):
+            require_store(args.account_id, args.store_id)
         if action in ("po_review","pack_change"):
             action=("po_" if action=="po_review" else "pack_")+args.operation
         target=None
@@ -1203,6 +1208,10 @@ def execute_native(db,broker,user,name,args):
         try:
             if access(db,actor_id,args.account_id,True)!=(context,cipher):
                 raise Denied("Sesi berubah")
+            if action == "orders":
+                require_account_order_pull(args.account_id)
+            if getattr(args, "store_id", None):
+                require_store(args.account_id, args.store_id)
             result_status="unknown"
             extra={}
             if action in offline_orders.ACTIONS:

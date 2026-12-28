@@ -1,0 +1,5 @@
+# Stage 4 source exclusions (rehearsal only)
+
+Optional trusted deployment file named by SELLER_ERP_OPERATIONAL_EXCLUSIONS_FILE maps exact Seller account IDs to excluded EasyBoss shop IDs. No default exclusions. Do not enable in production until all writers (including native EasyBoss rules, ERP legacy adapters and external workers) are drained and the shared authority is wired. This file is not a distributed lease.
+
+Product refresh skips excluded shops; scoped Shopee order lists use the existing shopIds field and reject rows outside the requested scope. For mixed accounts the proven account-wide range sync is denied, including direct native action. The provider has a verified single-store order-number sync, but that cannot discover new unknown orders. A verified scoped discovery/range replacement is still required; do not mark marketplace freshness successful on the cached read alone. The service retains historical snapshots, not new marketplace writes. No account is automatically switched, detached or reconfigured by this code.

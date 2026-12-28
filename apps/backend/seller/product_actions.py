@@ -123,6 +123,8 @@ def access(db, actor, target, write):
     if not u or not a or not a.upstream_id:
         raise ProductDenied("account_id tidak tersedia; gunakan id dari easyboss_list_accounts.")
     from seller.store_directory import policy
+    from seller.erp_source_exclusions import require_store
+    require_store(a.id, target.store_id)
     if policy(db,a.id).missing(target.store_id,target.platform):
         raise ProductDenied("Toko sudah tidak terdaftar di EasyBoss.")
     if not service_allowed(db, u, a.owner_id, "products"):

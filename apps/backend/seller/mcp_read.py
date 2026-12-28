@@ -401,6 +401,20 @@ def _overview_data(broker, cookies):
         return dict(zip(jobs, pool.map(probe, jobs)))
 
 def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=False):
+    from seller.erp_source_exclusions import excluded, allowed_shopee_ids, scoped_order_page, require_store
+    stopped = excluded(a.id)
+    if stopped:
+        if key in ("orders", "_automation_orders") and arguments.get("platform") == "shopee":
+            return scoped_order_page(broker, cookies, arguments, allowed_shopee_ids(db, a.id), key=key)
+        if key in ("_erp_product_capabilities", "_erp_product_edit_plan", "_erp_order_detail",
+                   "_erp_order_capabilities", "_erp_order_tracking"):
+            require_store(a.id, arguments["store_id"])
+        if key == "_dashboard_product_catalog" and arguments["query"]["platform"] == "shopee":
+            allowed = set(allowed_shopee_ids(db, a.id))
+            requested = arguments.get("shop_ids")
+            if requested is not None:
+                allowed.intersection_update(requested)
+            arguments = {**arguments, "shop_ids": sorted(allowed)}
     if key in ("_erp_product_capabilities","_erp_product_edit_plan"):
         from seller.erp_read_contract import Binding
         from seller.erp_product_read import read_capabilities, read_edit_plan
@@ -500,7 +514,7 @@ def _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail=F
         shop_data = xhr(broker, cookies, "stores", {"platform": args.platform})
         if not shop_data["complete"] or any(row.get("shopId") is None for row in shop_data["stores"]):
             raise BrokerError("Daftar toko belum lengkap")
-        ids = [str(row["shopId"]) for row in shop_data["stores"]]
+        ids = [str(row["shopId"]) for row in shop_data["stores"] if str(row["shopId"]) not in stopped]
         if not ids:
             return {"products": [], "total": 0, **page_info(0, args)}
         return xhr(broker, cookies, key, arguments, ids)

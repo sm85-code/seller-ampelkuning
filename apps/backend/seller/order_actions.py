@@ -69,6 +69,8 @@ def check_access(db, actor_id, target, write):
     if not user or not a or not a.upstream_id:
         raise Denied("Akun tidak tersedia")
     from seller.store_directory import policy
+    from seller.erp_source_exclusions import require_store
+    require_store(a.id, target.store_id)
     if policy(db,a.id).missing(target.store_id):
         raise Denied("Toko sudah tidak terdaftar di EasyBoss")
     if not service_allowed(db, user, a.owner_id, "orders"):
