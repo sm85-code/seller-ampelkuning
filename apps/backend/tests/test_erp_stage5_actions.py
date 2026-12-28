@@ -169,3 +169,64 @@ def test_options_scoped_and_read_only(bridge,monkeypatch):
     execute.reset_mock()
     assert c.post(url,json=ORDER,headers=HEADER).status_code==409
     execute.assert_not_called()
+
+
+def test_advanced_product_editor_exact_identity(bridge,monkeypatch):
+    c,_,_=bridge
+    monkeypatch.setattr(api,'active_source',lambda *a:'easyboss')
+    monkeypatch.setattr(api,'product_target',lambda *a:ProductTarget(account_id='A',store_id='S',product_id='LOCAL',platform='shopee'))
+    target={k:v for k,v in EDIT.items() if k in ('store_id','marketplace_shop_id','item_id')}
+    exe=Mock(return_value={'product':{'platformItemId':'I'},'detail':{'description':'abc'}})
+    monkeypatch.setattr(api,'execute_product',exe)
+    result=c.post('/v1/product-editor',json={**target,'include_categories':True},headers=HEADER)
+    assert result.status_code==200 and result.json()['detail']['description']=='abc'
+    assert exe.call_args.args[3].include_categories is True
+    exe.return_value['product']['platformItemId']='foreign'
+    assert c.post('/v1/product-editor',json=target,headers=HEADER).status_code==409
+    monkeypatch.setattr(api,'active_source',lambda *a:'shopee_open_api')
+    assert c.post('/v1/product-editor',json=target,headers=HEADER).status_code==409
+
+
+def test_advanced_attribute_preview_and_confirmation(bridge,monkeypatch):
+    c,_,_=bridge
+    monkeypatch.setattr(api,'active_source',lambda *a:'easyboss')
+    monkeypatch.setattr(api,'product_target',lambda *a:ProductTarget(account_id='A',store_id='S',product_id='LOCAL',platform='shopee'))
+    target={k:v for k,v in EDIT.items() if k in ('store_id','marketplace_shop_id','item_id')}
+    dry={'product':{'platformItemId':'I'},'intent_token':'T','changes':[{'kind':'notes','before':{'attribute':'A'},'after':{'attribute':'B'}}]}
+    exe=Mock(return_value=dry)
+    monkeypatch.setattr(api,'execute_product',exe)
+    url='/v1/product-attribute'
+    body={**target,'change':{'attribute':'notes','text':'B'}}
+    assert c.post(url,json={**body,'change':{**body['change'],'account_id':'OTHER'}},headers=HEADER).status_code==409
+    assert c.post(url,json={**body,'change':{'attribute':'wrong'}},headers=HEADER).status_code==409
+    preview=c.post(url,json=body,headers=HEADER).json()
+    assert not preview['applied'] and 'intent_token' not in preview
+    assert c.post(url,json={**body,'confirm':True,'expected_preview':'0'*64},headers=HEADER).status_code==409
+    dry['changes']=[]
+    assert c.post(url,json=body,headers=HEADER).status_code==409
+    dry['changes']=[{'kind':'notes','before':{'attribute':'A'},'after':{'attribute':'B'}}]
+    exe.side_effect=[dry,{'outcomes':[{'kind':'notes','status':'unknown'}]}]
+    assert c.post(url,json={**body,'confirm':True,'expected_preview':preview['preview']},headers=HEADER).status_code==503
+    exe.side_effect=[dry,{'outcomes':[{'kind':'notes','status':'applied'}]}]
+    assert c.post(url,json={**body,'confirm':True,'expected_preview':preview['preview']},headers=HEADER).json()['applied']
+    assert exe.call_args.args[3].confirm
+    monkeypatch.setattr(api,'active_source',lambda *a:'shopee_open_api')
+    assert c.post(url,json=body,headers=HEADER).status_code==409
+
+
+def test_product_photo_confirmation_and_scope(bridge,monkeypatch):
+    c,_,_=bridge
+    monkeypatch.setattr(api,'active_source',lambda *a:'easyboss')
+    monkeypatch.setattr(api,'product_target',lambda *a:ProductTarget(account_id='A',store_id='S',product_id='LOCAL',platform='shopee'))
+    target={k:v for k,v in EDIT.items() if k in ('store_id','marketplace_shop_id','item_id')}
+    body={**target,'mime_type':'image/png','image_base64':'a'*12,'confirm':True}
+    exe=Mock(return_value={'image_url':'https://example.invalid/photo.png','product_changed':False})
+    monkeypatch.setattr(api,'execute_product',exe)
+    url='/v1/product-photo'
+    assert c.post(url,json={**body,'confirm':False},headers=HEADER).status_code==422
+    exe.assert_not_called()
+    assert c.post(url,json=body,headers=HEADER).json()['product_changed'] is False
+    exe.return_value['product_changed']=True
+    assert c.post(url,json=body,headers=HEADER).status_code==503
+    monkeypatch.setattr(api,'active_source',lambda *a:'shopee_open_api')
+    assert c.post(url,json=body,headers=HEADER).status_code==409
