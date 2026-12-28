@@ -821,7 +821,13 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
 
 def execute_product(db, broker, user, target, write=False, *, channel="dashboard"):
     if write and not target.dry_run:
-        return _execute_product_once(db, broker, user, target, write, channel=channel)
+        from seller.erp_provider_fence import fenced_call
+        return fenced_call(target.account_id, target.store_id, "product_write",
+                           lambda: access(db, user.id, target, True),
+                           lambda: _execute_product_once(db, broker, user, target, write, channel=channel),
+                           lambda result: result.get("product_changed") is False or (
+                               bool(result.get("outcomes")) and all(x.get("status") in ("applied", "unchanged")
+                               for x in result["outcomes"])))
     recovery = {}
     try:
         return _execute_product_once(db, broker, user, target, write, channel=channel, recovery=recovery)

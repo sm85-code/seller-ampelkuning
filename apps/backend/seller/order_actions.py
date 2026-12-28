@@ -238,7 +238,11 @@ def pdf_label(result, package_id):
 def execute(db, broker, user, action: Action, target, *, channel="dashboard", auto_generation=None):
     if action == "arrange" and not target.dry_run:
         # Confirmed mutations and uncertain sends must never be replayed.
-        return _execute_once(db, broker, user, action, target, channel=channel, auto_generation=auto_generation)
+        from seller.erp_provider_fence import fenced_call
+        return fenced_call(target.account_id, target.store_id, "arrange",
+                           lambda: check_access(db, user.id, target, True),
+                           lambda: _execute_once(db, broker, user, action, target, channel=channel, auto_generation=auto_generation),
+                           lambda result: result.get("arranged") is True)
     recovery = {}
     try:
         return _execute_once(db, broker, user, action, target, channel=channel, recovery=recovery, auto_generation=auto_generation)

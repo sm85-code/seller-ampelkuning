@@ -1084,6 +1084,17 @@ def plan(broker,cookies,action,args):
 
 
 def execute_native(db,broker,user,name,args):
+    from seller.erp_provider_fence import fenced_call
+    store_id = getattr(args, "store_id", None)
+    if name in ACTIONS and not args.dry_run and store_id:
+        return fenced_call(args.account_id, store_id, "native_store_action",
+                           lambda: access(db, user.id, args.account_id, True),
+                           lambda: _execute_native_once(db, broker, user, name, args),
+                           lambda result: result.get("upstream_dispatched") is True and result.get("status") == "ok")
+    return _execute_native_once(db, broker, user, name, args)
+
+
+def _execute_native_once(db,broker,user,name,args):
     actor_id=user.id
     is_write=name in ACTIONS
     if is_write and not args.dry_run and not args.confirm:
