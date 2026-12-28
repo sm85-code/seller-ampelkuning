@@ -76,6 +76,9 @@ class CycleReads:
         self.entries.clear()
 
 def verify_store(db,broker,rule,cache=None):
+    from seller.erp_provider_fence import active_source
+    if rule.platform=="shopee" and active_source(rule.account_id,rule.store_id)!="easyboss":
+        raise Denied("Sumber Operasional Shopee Open API")
     if is_hidden(db,rule.account_id,rule.platform,rule.store_id):
         raise Denied("Toko disembunyikan")
     load=lambda:run_account(db,broker,rule.account_id,"stores",{"platform":rule.platform})

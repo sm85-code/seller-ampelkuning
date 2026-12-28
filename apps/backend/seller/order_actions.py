@@ -360,29 +360,35 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                     require_tiktok_active(broker,cookies,info.get("platform"),target.store_id)
                     if auto_generation is not None:
                         guard(db,target,actor_id,auto_generation,row,info)
-                    if save is not None:
+                    from seller.erp_provider_fence import lease
+                    with lease(target.account_id, target.store_id, "arrange") as shared:
+                        if save is not None:
+                            require_owned_claim(db,claim_key,stamp,pid)
+                            xhr(broker, cookies, "save", target.order_id, pid, params=save)
+                            if check_access(db, actor_id, target, True) != (context, ciphertext):
+                                raise Denied("Sesi berubah setelah penyimpanan metode")
+                            if auto_generation is not None:
+                                guard(db,target,actor_id,auto_generation,row,info)
                         require_owned_claim(db,claim_key,stamp,pid)
-                        xhr(broker, cookies, "save", target.order_id, pid, params=save)
-                        if check_access(db, actor_id, target, True) != (context, ciphertext):
-                            raise Denied("Sesi berubah setelah penyimpanan metode")
-                        if auto_generation is not None:
-                            guard(db,target,actor_id,auto_generation,row,info)
-                    require_owned_claim(db,claim_key,stamp,pid)
-                    outcome = "unknown"
-                    sent = True
-                    try:
-                        result = xhr(broker, cookies, "arrange", target.order_id, pid, params=arrange)
-                        validate_arranged(result, pid)
-                    except RateLimited:
-                        raise
-                    except BrokerError as exc:
-                        if arranged(row,info) or not confirm_readback(broker,cookies,target,pid,info.get("platform")):
-                            if isinstance(exc,ShippingPendingError):
-                                pending_tracking=True
-                                raise
-                            raise ShippingResultError("Hasil proses EasyBoss belum terverifikasi. Tunggu pemeriksaan status sebelum mencoba ulang.") from None
-                    outcome = "ok"
-                    details["arranged"] = True
+                        outcome = "unknown"
+                        sent = True
+                        try:
+                            result = xhr(broker, cookies, "arrange", target.order_id, pid, params=arrange)
+                            validate_arranged(result, pid)
+                        except RateLimited:
+                            raise
+                        except BrokerError as exc:
+                            if arranged(row,info) or not confirm_readback(broker,cookies,target,pid,info.get("platform")):
+                                if isinstance(exc,ShippingPendingError):
+                                    pending_tracking=True
+                                    raise
+                                raise ShippingResultError("Hasil proses EasyBoss belum terverifikasi. Tunggu pemeriksaan status sebelum mencoba ulang.") from None
+                        if shared is not None:
+                            if not confirm_readback(broker,cookies,target,pid,info.get("platform")):
+                                raise ShippingResultError("Hasil EasyBoss belum terverifikasi; jangan ulangi.")
+                            shared["verified"] = True
+                        outcome = "ok"
+                        details["arranged"] = True
                 else:
                     details.update(dry_run=True, arranged=False,
                                    save_delivery_option=save is not None,

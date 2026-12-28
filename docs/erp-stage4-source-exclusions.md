@@ -1,0 +1,3 @@
+# Stage 4: account-wide reads and single operational writer
+
+Owner decision 28 Dec 2026: retain the existing EasyBoss account-level order synchronization and per-store product synchronization. EasyBoss cache reads and refreshes remain enabled even for shops assigned to Shopee Open API. The active source is the only operational writer; the shared ERP provider fence is the authority. No automatic source change. EasyBoss quota savings per shop are not guaranteed and are not an activation criterion. No production mutations are performed to prove parity; read-only action planning compares exact provider IDs and data. Product non-variant model 0 is accepted only when live detail and listing identities agree.

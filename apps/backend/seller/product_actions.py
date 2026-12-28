@@ -208,6 +208,20 @@ def verified_snapshot(row, platform, detail):
     regular price and current stock. The independently read batch must still
     agree before writing; this does not bypass a mismatch or warehouse guard.
     """
+    # Real Shopee non-variant listings contain zero SKU rows while the exact
+    # live detail contains one model 0. Do not invent an internal SKU ID.
+    if platform == "shopee" and number(row.get("skuCount")) == 0 and row.get("skus") in (None, []):
+        models = object_rows(detail.get("modelList"))
+        if (detail.get("hasModel") is not False or len(models) != 1 or str(models[0].get("modelId")) != "0"
+                or str(detail.get("platformItemId")) != str(row.get("platformItemId"))
+                or str(detail.get("shopId")) != str(row.get("shopId"))
+                or not valid_id(row.get("platformItemId")) or not valid_id(row.get("shopId"))):
+            raise ProductDenied(INCOMPLETE)
+        price, stock = models[0].get("priceInfo"), models[0].get("stockInfo")
+        if not isinstance(price, dict) or not isinstance(stock, dict):
+            raise ProductDenied(INCOMPLETE)
+        return {"0": {"item_sku_id": None, "price": number(price.get("originalPrice")),
+                      "stock": number(stock.get("currentStock"))}}
     snapshot=sku_snapshot(row)
     if platform!="shopee" or "modelList" not in detail:
         return snapshot
@@ -791,31 +805,44 @@ def save_plan(db,broker,actor,target,context,ciphertext,cookies,pid,sku,keyword,
         db.delete(db.get(ProductWriteIntent,key))
         db.commit()
         raise
-    # Claim committed before any mutation. No database lock across HTTP.
-    message="Respons tulis tidak pasti; rekonsiliasi tanpa retry."
-    rejected=success=False
-    try:
-        response=product_xhr(broker,cookies,target,"save",pid,kind,old,new,**({"metadata":plan["metadata"]} if "metadata" in plan else {}))
-        success=(response.get("result")=="success" and not response.get("failDataModules")) if kind=="variants" else strict_success(response)
-        rejected=explicit_rejection(response)
-        if success or rejected:
-            message="Respons tulis sukses." if success else upstream_error(response)
-    except BrokerError:
-        pass  # no retry; always reconcile before any subsequent decision
-    status=observed(broker,cookies,target,keyword,pid,kind,before,after)
-    if rejected and status == "applied":
-        status="unknown"
-    if success and status != "applied":
-        message="Respons sukses tetapi nilai SKU belum terverifikasi; jangan ulangi."
-    db.get(ProductWriteIntent,key).status=status
-    from seller.sync_engine import invalidate_product_snapshot
-    verified=(target.store_id,target.product_id,pid,kind,after) if status=="applied" else None
-    invalidate_product_snapshot(db,target.account_id,target.platform,verified=verified)
-    audit(db,actor,"product_"+kind,status,account=target.account_id,channel=channel,
-          store_id=target.store_id,target_id=pid,detail={"kind":kind,"sku":sku,"before":before.get(sku),"after":after.get(sku)})
-    db.commit()
-    return {"kind":kind,"status":status,"message":message,"upstream_confirmed":success,
-            "reconciled":not success}
+    from seller.erp_provider_fence import lease
+    from contextlib import ExitStack
+    # Acquire only after the local exact-target plan is validated. If denied,
+    # the local intent was never dispatched and can be safely removed.
+    with ExitStack() as stack:
+        try:
+            shared = stack.enter_context(lease(target.account_id, target.store_id, "product_" + kind))
+        except BrokerError:
+            db.delete(db.get(ProductWriteIntent,key))
+            db.commit()
+            raise
+        # Claim committed before any mutation. No database lock across HTTP.
+        message="Respons tulis tidak pasti; rekonsiliasi tanpa retry."
+        rejected=success=False
+        try:
+            response=product_xhr(broker,cookies,target,"save",pid,kind,old,new,**({"metadata":plan["metadata"]} if "metadata" in plan else {}))
+            success=(response.get("result")=="success" and not response.get("failDataModules")) if kind=="variants" else strict_success(response)
+            rejected=explicit_rejection(response)
+            if success or rejected:
+                message="Respons tulis sukses." if success else upstream_error(response)
+        except BrokerError:
+            pass  # no retry; always reconcile before any subsequent decision
+        status=observed(broker,cookies,target,keyword,pid,kind,before,after)
+        if rejected and status == "applied":
+            status="unknown"
+        if success and status != "applied":
+            message="Respons sukses tetapi nilai SKU belum terverifikasi; jangan ulangi."
+        db.get(ProductWriteIntent,key).status=status
+        from seller.sync_engine import invalidate_product_snapshot
+        verified=(target.store_id,target.product_id,pid,kind,after) if status=="applied" else None
+        invalidate_product_snapshot(db,target.account_id,target.platform,verified=verified)
+        audit(db,actor,"product_"+kind,status,account=target.account_id,channel=channel,
+              store_id=target.store_id,target_id=pid,detail={"kind":kind,"sku":sku,"before":before.get(sku),"after":after.get(sku)})
+        db.commit()
+        if shared is not None:
+            shared["verified"] = status in ("applied", "not_applied") and (status == "applied" or rejected)
+        return {"kind":kind,"status":status,"message":message,"upstream_confirmed":success,
+                "reconciled":not success}
 
 def execute_product(db, broker, user, target, write=False, *, channel="dashboard"):
     if write and not target.dry_run:
@@ -864,13 +891,17 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
                 from seller.product_media import upload
                 if access(db,actor,target,True)!=(context,ciphertext):
                     raise ProductDenied("Sesi berubah; tidak ada unggahan.")
-                image=upload(broker,cookies,target)
+                from seller.erp_provider_fence import lease
+                with lease(target.account_id, target.store_id, "product_photo_upload") as shared:
+                    image=upload(broker,cookies,target)
+                    if shared is not None:
+                        shared["verified"] = True
                 outcome="ok"
                 return {"image_url":image,"product_changed":False}
             snapshot={} if general_edit else current_snapshot(broker,cookies,target,row,pid,detail)
             if snapshot and target.platform=="shopee" and "modelList" in detail:
                 row["stock"]=sum(v["stock"] for v in snapshot.values())
-                for sku_row in row["skus"]:
+                for sku_row in row.get("skus") or []:
                     value=snapshot[str(sku_row["platformSkuId"])]
                     sku_row["originalPrice"]=value["price"]
                     sku_row["stock"]=value["stock"]
