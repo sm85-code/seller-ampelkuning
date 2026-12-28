@@ -1086,11 +1086,13 @@ def plan(broker,cookies,action,args):
 def execute_native(db,broker,user,name,args):
     from seller.erp_provider_fence import fenced_call
     store_id = getattr(args, "store_id", None)
-    if name in ACTIONS and not args.dry_run and store_id:
+    # Account-wide range sync and product/number sync are reads from marketplace.
+    # Keep their existing schedules, even when operational writers differ.
+    if name in ACTIONS and ACTIONS[name][0] not in ("orders", "order_numbers", "products") and not args.dry_run and store_id:
         return fenced_call(args.account_id, store_id, "native_store_action",
                            lambda: access(db, user.id, args.account_id, True),
                            lambda: _execute_native_once(db, broker, user, name, args),
-                           lambda result: result.get("upstream_dispatched") is True and result.get("status") == "ok")
+                           lambda result: result.get("completion_verified") is True)
     return _execute_native_once(db, broker, user, name, args)
 
 
@@ -1111,11 +1113,6 @@ def _execute_native_once(db,broker,user,name,args):
                 return promotion.status(broker,cookies,args,context.upstream_id)
             return status(broker,cookies,name,args)
         action=ACTIONS[name][0]
-        from seller.erp_source_exclusions import require_store, require_account_order_pull
-        if action == "orders":
-            require_account_order_pull(args.account_id)
-        if getattr(args, "store_id", None):
-            require_store(args.account_id, args.store_id)
         if action in ("po_review","pack_change"):
             action=("po_" if action=="po_review" else "pack_")+args.operation
         target=None
@@ -1219,10 +1216,6 @@ def _execute_native_once(db,broker,user,name,args):
         try:
             if access(db,actor_id,args.account_id,True)!=(context,cipher):
                 raise Denied("Sesi berubah")
-            if action == "orders":
-                require_account_order_pull(args.account_id)
-            if getattr(args, "store_id", None):
-                require_store(args.account_id, args.store_id)
             result_status="unknown"
             extra={}
             if action in offline_orders.ACTIONS:

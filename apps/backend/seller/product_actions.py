@@ -123,8 +123,6 @@ def access(db, actor, target, write):
     if not u or not a or not a.upstream_id:
         raise ProductDenied("account_id tidak tersedia; gunakan id dari easyboss_list_accounts.")
     from seller.store_directory import policy
-    from seller.erp_source_exclusions import require_store
-    require_store(a.id, target.store_id)
     if policy(db,a.id).missing(target.store_id,target.platform):
         raise ProductDenied("Toko sudah tidak terdaftar di EasyBoss.")
     if not service_allowed(db, u, a.owner_id, "products"):
@@ -210,6 +208,20 @@ def verified_snapshot(row, platform, detail):
     regular price and current stock. The independently read batch must still
     agree before writing; this does not bypass a mismatch or warehouse guard.
     """
+    # Real Shopee non-variant listings contain zero SKU rows while the exact
+    # live detail contains one model 0. Do not invent an internal SKU ID.
+    if platform == "shopee" and number(row.get("skuCount")) == 0 and row.get("skus") in (None, []):
+        models = object_rows(detail.get("modelList"))
+        if (detail.get("hasModel") is not False or len(models) != 1 or str(models[0].get("modelId")) != "0"
+                or str(detail.get("platformItemId")) != str(row.get("platformItemId"))
+                or str(detail.get("shopId")) != str(row.get("shopId"))
+                or not valid_id(row.get("platformItemId")) or not valid_id(row.get("shopId"))):
+            raise ProductDenied(INCOMPLETE)
+        price, stock = models[0].get("priceInfo"), models[0].get("stockInfo")
+        if not isinstance(price, dict) or not isinstance(stock, dict):
+            raise ProductDenied(INCOMPLETE)
+        return {"0": {"item_sku_id": None, "price": number(price.get("originalPrice")),
+                      "stock": number(stock.get("currentStock"))}}
     snapshot=sku_snapshot(row)
     if platform!="shopee" or "modelList" not in detail:
         return snapshot
@@ -878,7 +890,7 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
             snapshot={} if general_edit else current_snapshot(broker,cookies,target,row,pid,detail)
             if snapshot and target.platform=="shopee" and "modelList" in detail:
                 row["stock"]=sum(v["stock"] for v in snapshot.values())
-                for sku_row in row["skus"]:
+                for sku_row in row.get("skus") or []:
                     value=snapshot[str(sku_row["platformSkuId"])]
                     sku_row["originalPrice"]=value["price"]
                     sku_row["stock"]=value["stock"]

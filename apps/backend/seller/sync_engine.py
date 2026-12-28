@@ -332,12 +332,8 @@ def refresh_one(db, broker, marketplace=False):
                 raise SyncError('incomplete_source')
             records=[]
             from seller.store_visibility import visible_rows
-            from seller.erp_source_exclusions import excluded
-            stopped = excluded(account_id)
             for shop in visible_rows(db,account_id,platform,shops['stores']):
                 sid=str(shop['shopId'])
-                if sid in stopped:
-                    continue
                 def shop_read(key,args):
                     result=read('_dashboard_product_catalog',{'query':args,'shop_ids':[sid],
                         'keyword':'','mode':'all','native_status':'','verify_stock':True})
@@ -368,20 +364,9 @@ def refresh_one(db, broker, marketplace=False):
             reconcile(db, account_id, platform, records)
         else:
             records = policy(db, account_id).filter(records, platform or None)
-        from seller.erp_source_exclusions import excluded
-        stopped = excluded(account_id)
-        if stopped and platform == "shopee" and domain in ("orders", "products"):
-            # Keep excluded-shop history in the complete cache, but never in
-            # the active queue. The projection's freshness is explicitly partial.
-            if domain == "products" or not variant:
-                historical = [r for r in (slot.snapshot or []) if str(r.get("shopId")) in stopped]
-                records = [r for r in records if str(r.get("shopId")) not in stopped] + historical
-            else:
-                records = [r for r in records if str(r.get("shopId")) not in stopped]
-            native_error = native_error or "erp_native_source_excluded"
         if push_enabled:
             from seller.store_visibility import filter_records
-            queue_orders(db,slot,filter_records(db,account_id,platform,[r for r in records if str(r.get("shopId")) not in stopped]),notify=dataset.endswith(":waitProcess"))
+            queue_orders(db,slot,filter_records(db,account_id,platform,records),notify=dataset.endswith(":waitProcess"))
         stamp = now()
         slot.snapshot, slot.row_count = records, len(records)
         slot.status, slot.error_code, slot.priority = "success", None, AUTOMATIC

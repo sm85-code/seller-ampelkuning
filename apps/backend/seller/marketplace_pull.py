@@ -131,11 +131,6 @@ def step(db, broker, aid, dataset, token, priority, requested):
     from seller.sync_engine import eligible, owned_slot, MANUAL
     domain, platform, *_ = dataset.split(':')
     scope = 'orders' if domain == 'orders' else 'products:'+platform
-    from seller.erp_source_exclusions import excluded
-    # Never dispatch the verified account-wide range request for a mixed account.
-    # A cached order-list refresh can still run with exact remaining shop IDs.
-    if domain == "orders" and excluded(aid):
-        return "failed", None, [], "erp_mixed_source_range_sync_unavailable"
     manual = priority >= MANUAL
     interval = ORDER_INTERVAL if domain == 'orders' else PRODUCT_INTERVAL
     # Claim creation and state selection under the account row lock. The sync
@@ -232,11 +227,11 @@ def step(db, broker, aid, dataset, token, priority, requested):
                     ids=[str(s['shopId']) for s in shops['stores']]
                     if len(set(ids))!=len(ids):
                         raise BrokerError('duplicate shops')
-                    state['stores']=[str(s['shopId']) for s in visible_rows(db,aid,platform,shops['stores']) if not is_hidden(db,aid,platform,s['shopId']) and str(s['shopId']) not in excluded(aid)]
+                    state['stores']=[str(s['shopId']) for s in visible_rows(db,aid,platform,shops['stores']) if not is_hidden(db,aid,platform,s['shopId'])]
                     state['index'], state['phase']=0,'next'
                     return save(state) if state['stores'] else finish()
                 sid=state['stores'][state['index']]
-                if is_hidden(db,aid,platform,sid) or sid in excluded(aid):
+                if is_hidden(db,aid,platform,sid):
                     return advance()
                 if state['phase']=='next':
                     try:
@@ -247,7 +242,7 @@ def step(db, broker, aid, dataset, token, priority, requested):
                     state.update(phase='poll',baseline=old,active_grace=False,deadline=(now()+PRODUCT_IDLE_TIMEOUT).timestamp())
                     save(state)  # reservation survives timeout or worker crash
                     if not busy:
-                        if not still_authorized() or sid in excluded(aid):
+                        if not still_authorized():
                             return advance(True)
                         audit(db,None,'marketplace_product_sync','started',account=aid,channel='system',store_id=sid)
                         db.commit()
