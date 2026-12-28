@@ -245,6 +245,8 @@ def export_snapshot(db, scope, read_stores):
                     raise ContractError("duplicate_product")
                 seen_products.add(key)
                 products.append(item)
+    from seller.order_label_history import attach_prints
+    orders = attach_prints(db, scope.account_id, {"orders":orders})["orders"]
     data = {"contract": "seller-erp-snapshot-v1", "account_id": scope.account_id,
             "complete_platforms": list(PLATFORMS), "easyboss_shops": shops,
             "datasets": {k: slot_metadata(v) for k, v in slots.items()},
