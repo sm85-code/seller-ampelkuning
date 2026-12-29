@@ -108,6 +108,37 @@ def test_export_no_raw_payloads_and_retains_freshness():
     assert [x["active"] for x in r["easyboss_shops"]]==[True,False,True]
     assert contract.iso(None) is None
 
+@pytest.mark.parametrize("buyer,expected", [
+    ("o***","o***"), ("buyer-private","b***"), (None,None),
+    ("",None), ("***",None), ({"name":"private"},None),
+])
+def test_erp_contract_buyer_display_is_masked_for_all_platforms(buyer, expected):
+    db, sc, slots, _ = setup()
+    for p in contract.PLATFORMS:
+        slots["orders:"+p].snapshot[0].update(buyerDisplay=buyer, buyerUsername="raw-private",
+                                              trackingNo="TRACK", seller_printed_at="untrusted")
+    data = contract.export_snapshot(db, sc, Mock())
+    assert all(r["buyerDisplay"] == expected and r["trackingNo"] == "TRACK"
+               and r["seller_printed_at"] is None for r in data["seller_orders"])
+    assert "raw-private" not in str(data) and "buyer-private" not in str(data) and "untrusted" not in str(data)
+
+
+def test_erp_snapshot_exports_authoritative_print_receipts_for_all_platforms_and_queue():
+    from datetime import datetime, timezone
+    db, sc, slots, objects = setup()
+    stamp = datetime(2026, 12, 28, 9, tzinfo=timezone.utc)
+    db.execute.return_value = [(s, "O"+s, "P"+s, stamp) for s in ("S","T","L")]
+    for p in contract.PLATFORMS:
+        row = slots["orders:"+p].snapshot[0]
+        row.update(buyerDisplay="c***", gmtPrintWaybill="2026-12-28 16:00:00")
+        objects[SyncDataset, ("A", f"orders:{p}:submitPlatform")] = cache([row])
+    data = contract.export_snapshot(db, sc, Mock())
+    rows = data["seller_orders"] + [r for p in contract.PLATFORMS for r in data["submit_platform_queues"][p]]
+    assert len(rows) == 6
+    assert all(r["seller_printed_at"] == stamp.isoformat() and r["label_printed_at"] == stamp.isoformat()
+               and r["buyerDisplay"] == "c***" for r in rows)
+
+
 def test_live_directory_fallback():
     db,sc,slots,_=setup()
     del slots["stores:shopee"].snapshot[0]["platformShopId"]

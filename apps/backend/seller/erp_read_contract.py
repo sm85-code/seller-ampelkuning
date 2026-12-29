@@ -24,7 +24,7 @@ ORDER_FIELDS = ("platformOrderSn", "opOrderPackageId", "platformOrderStatus", "o
                 "orderAmount", "payAmount", "productAmount", "currency", "gmtOrderStart", "gmtLastDelivery",
                 "gmtDelivery", "gmtOrderModified", "platformPackageStatus", "appPackageOperateStatus",
                 "labelAvailable", "isCod", "isPendingStatus", "cancelOrder", "returnOrder", "logisticsCompany",
-                "logisticsNo", "gmtPay", "gmtPrintWaybill", "itemQuantity", "shopeeNetIncome", "shopeeIncomeSettled")
+                "logisticsNo", "trackingNo", "gmtPay", "gmtPrintWaybill", "itemQuantity", "shopeeNetIncome", "shopeeIncomeSettled")
 PRODUCT_FIELDS = ("platformItemId", "itemId", "title", "itemTitle", "status", "platformStatus", "stock",
                   "stock_source", "skuCount", "salePrice", "originalPrice", "maxSkuSalePrice",
                   "maxSkuOriginalPrice", "currency", "price")
@@ -213,6 +213,10 @@ def project_list(row, platform, scope, *, product=False):
         for k in ("platformOrderSn", "opOrderPackageId"):
             result[k] = identity(row.get(k))
         result["items"] = card_lines(row, platform)
+        # Re-mask the existing display value at the service boundary, including
+        # legacy snapshots. Never forward raw usernames or recipient names.
+        buyer = scalar(row, "buyerDisplay", limit=128)
+        result["buyerDisplay"] = buyer[0] + "***" if isinstance(buyer, str) and buyer and buyer[0].isalnum() else None
         # Already allowlisted Seller display fields. No recipient object, name,
         # phone, district, street address or payment credentials cross this boundary.
         for key in ("paymentMethod", "city"):
@@ -246,6 +250,9 @@ def export_snapshot(db, scope, read_stores):
                 seen_products.add(key)
                 products.append(item)
     from seller.order_label_history import attach_prints
+    # Authoritative account/store/order/package-scoped local print receipts.
+    # The overlay exports both seller_printed_at and the latest native/Seller
+    # label_printed_at; never trust a cached client-supplied Seller receipt.
     orders = attach_prints(db, scope.account_id, {"orders":orders})["orders"]
     # submitPlatform is a separate EasyBoss queue, not a lifecycle status.
     # Reuse its already-scheduled snapshots; absence/failure must not become zero.
@@ -260,7 +267,7 @@ def export_snapshot(db, scope, read_stores):
             keys = [(row["shopId"], row["opOrderPackageId"]) for row in queue]
             if len(keys) != len(set(keys)):
                 raise ContractError("duplicate_submit_package")
-            submit_queues[p] = queue
+            submit_queues[p] = attach_prints(db, scope.account_id, {"orders":queue})["orders"]
         except ContractError:
             submit_queues[p] = None
     data = {"contract": "seller-erp-snapshot-v1", "account_id": scope.account_id,
