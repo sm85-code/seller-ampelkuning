@@ -272,8 +272,29 @@ def test_submit_platform_queue_and_verified_income_projection():
         objects[key] = cache([row])
         for name, value in changes.items():
             setattr(objects[key], name, value)
-        assert contract.export_snapshot(db, sc, Mock())["submit_platform_queues"]["shopee"] is None
+        # Seller retains the last complete snapshot during refresh/backoff.
+        assert len(contract.export_snapshot(db, sc, Mock())["submit_platform_queues"]["shopee"]) == 1
     objects[key] = cache([row, row])
     assert contract.export_snapshot(db, sc, Mock())["submit_platform_queues"]["shopee"] is None
     objects[key] = cache([])
     assert contract.export_snapshot(db, sc, Mock())["submit_platform_queues"]["shopee"] == []
+
+
+def test_active_badges_follow_seller_lifecycle_and_newer_queue():
+    from datetime import timedelta
+    db, sc, slots, objects = setup()
+    old = slots["orders:shopee"]
+    old.snapshot[0].update(order_status="to_process", gmtOrderStart="2026-11-01 10:00:00")
+    newer = {**old.snapshot[0], "order_status": "to_ship"}
+    wait = cache([newer])
+    wait.synced_at = old.synced_at + timedelta(minutes=1)
+    objects[SyncDataset, ("A", "orders:shopee:waitProcess")] = wait
+    objects[SyncDataset, ("A", "orders:shopee:submitPlatform")] = cache([])
+    slots["orders:lazada"].snapshot[0].update(order_status="shipping", order_phase="delivered")
+    data = contract.export_snapshot(db, sc, Mock())
+    badges = data["seller_active_badges"]
+    assert badges["shopee"]["lifecycle"][0]["status"] == "to_ship"
+    assert badges["shopee"]["submit"] == []
+    assert badges["tiktok"]["submit"] is None
+    assert badges["lazada"]["lifecycle"][0]["status"] == "shipping"
+    assert "private" not in str(badges)
