@@ -125,6 +125,7 @@ def dispatch_sync(db,broker,cookies,aid,operation,path,fields,*,store_id=None):
         outcome='unknown'
     audit(db,None,operation+'_response',outcome,account=aid,channel='system',store_id=store_id,detail=detail)
     db.commit()
+    return outcome, detail
 
 
 def step(db, broker, aid, dataset, token, priority, requested):
@@ -141,6 +142,11 @@ def step(db, broker, aid, dataset, token, priority, requested):
         db.rollback()
         return 'failed', None, [], 'marketplace_access_disabled'
     pull = db.get(MarketplacePull, (aid,scope), populate_existing=True)
+    from seller.contextual_sync import gate
+    override = gate(db, aid, dataset)
+    if override is not None:
+        db.commit()
+        return override
     if pull and pull.status != 'running':
         # Native requests are account-wide; do not rapidly resubmit an
         # unverified/failed order pull on each local snapshot schedule.

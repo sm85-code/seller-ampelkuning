@@ -44,6 +44,12 @@ class CatalogSync(Target):
     status: Literal["onsale", "offline"]
 
 
+class ContextualSync(Target):
+    kind: Literal["orders", "order_numbers", "products", "stores", "tracking"]
+    operation: Literal["status", "queue"]
+    order_numbers: list[str] = Field(default_factory=list, max_length=20)
+
+
 class Order(Target):
     order_number: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
 
@@ -145,6 +151,52 @@ def install(app, engine, broker, scope):
                 result=sync_api.queue(sync_api.RefreshInput(account_id=scope.account_id,dataset=dataset),actor,db)
                 return {"contract":"seller-erp-catalog-sync-v1","shop_id":binding.easyboss_id,
                         "marketplace_shop_id":binding.marketplace_id,"dataset":dataset,"status":result["status"]}
+            except BrokerError as exc:
+                fail(exc)
+            finally:
+                db.rollback()
+
+    @app.post("/v1/contextual-sync")
+    def contextual(body:ContextualSync,authorization:str|None=Header(None)):
+        from seller import contextual_sync as cs, sync_api, tracking_monitor
+        from seller.auth import authorize
+        with Session(engine) as db:
+            try:
+                binding,actor=access(db,body,authorization)
+                a=sync_api.sync_access(db,actor,scope.account_id)
+                if body.kind in ("orders","stores","tracking"):
+                    for platform in sync_api.PLATFORMS:
+                        directory=db.get(VerifiedStoreDirectory,(scope.account_id,platform))
+                        expected={b.easyboss_id for b in scope.shops if b.platform==platform}
+                        if not directory or set(directory.store_ids)!=expected:
+                            raise Denied("contextual_sync_scope_mismatch")
+                if body.kind != "order_numbers" and body.order_numbers:
+                    raise Denied("contextual_sync_unexpected_numbers")
+                result={"contract":"seller-erp-contextual-sync-v1","shop_id":binding.easyboss_id,
+                        "marketplace_shop_id":binding.marketplace_id}
+                aid=scope.account_id
+                if body.kind=="stores":
+                    keys=sync_api.store_keys(db,a,actor,"")
+                    result["sync"]=sync_api.queue_store_sync(sync_api.StoreRefresh(account_id=aid),actor,db) if body.operation=="queue" else sync_api.store_sync_view(db,a,keys)
+                elif body.kind=="tracking":
+                    if body.operation=="queue":
+                        tracking_monitor.refresh(tracking_monitor.Refresh(account_id=aid),actor,db)
+                    result["sync"]=tracking_monitor.monitor(account_id=aid,platform="",status="",store_id="",courier="",keyword="",page=1,page_size=1,user=actor,db=db)["sync"]
+                else:
+                    domain="products" if body.kind=="products" else "orders"
+                    authorize(db,actor,aid,domain)
+                    if body.operation=="queue":
+                        target=cs.Target(kind=body.kind,platform=None if body.kind=="orders" else binding.platform,
+                            store_id=None if body.kind=="orders" else binding.easyboss_id,order_numbers=body.order_numbers)
+                        items=cs.queue(db,actor,aid,[target])
+                    else:
+                        items=cs.status(db,aid,domain)
+                    result["items"]=[item for item in items if
+                        (body.kind=="orders" and (item["kind"]=="orders" or (item["kind"]=="order_numbers" and any(b.platform==item["platform"] and b.easyboss_id==item["store_id"] for b in scope.shops))))
+                        or (body.kind==item["kind"] and item["platform"]==binding.platform and item["store_id"]==binding.easyboss_id)]
+                return result
+            except ValidationError:
+                raise HTTPException(422,"Target Sinkronisasi Tidak Valid") from None
             except BrokerError as exc:
                 fail(exc)
             finally:

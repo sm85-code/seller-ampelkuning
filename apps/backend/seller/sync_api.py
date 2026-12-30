@@ -8,7 +8,7 @@ from seller.auth import Input, current, db_dep, authorize, fail, audit
 from seller.store_directory import policy
 from seller.models import EasyBossAccount, SyncDataset, User
 from seller.service import allowed
-from seller.sync_engine import DATASETS, eligible, enqueue, enqueue_many, status_view, dataset_menu
+from seller.sync_engine import DATASETS, eligible, enqueue, enqueue_many, status_view, dataset_menu, PLATFORMS, MANUAL
 
 router = APIRouter(prefix="/api/sync")
 Dataset = Literal["stores:shopee", "stores:tiktok", "stores:lazada",
@@ -42,6 +42,7 @@ def sync_access(db, user, account_id):
 
 @router.get("/datasets")
 def datasets(account_id: str, user: User = Depends(current), db: DB = Depends(db_dep)):
+    technical_access(user)
     account = sync_access(db, user, account_id)
     slots = {s.dataset: s for s in db.scalars(select(SyncDataset).where(SyncDataset.account_id == account.id))}
     return {"account_id": account.id, "datasets": [
@@ -51,7 +52,6 @@ def datasets(account_id: str, user: User = Depends(current), db: DB = Depends(db
         for key, (domain, _, _) in DATASETS.items() if allowed(db, user, account.owner_id, dataset_menu(key))]}
 
 
-@router.post("/datasets", status_code=202)
 def queue(payload: RefreshInput, user: User = Depends(current), db: DB = Depends(db_dep)):
     account = sync_access(db, user, payload.account_id)
     authorize(db, user, account.id, dataset_menu(payload.dataset))
@@ -68,8 +68,20 @@ def queue(payload: RefreshInput, user: User = Depends(current), db: DB = Depends
     return status_view(slot)
 
 
+def technical_access(user):
+    if user.role != "super_admin":
+        fail(403, "Rincian Teknis Hanya Untuk Super Admin")
+
+
+@router.post("/datasets", status_code=202)
+def queue_http(payload: RefreshInput, user: User = Depends(current), db: DB = Depends(db_dep)):
+    technical_access(user)
+    return queue(payload, user, db)
+
+
 @router.post("/datasets/all", status_code=202)
 def queue_all(payload: AccountRefresh, user: User = Depends(current), db: DB = Depends(db_dep)):
+    technical_access(user)
     account = sync_access(db, user, payload.account_id)
     keys = [key for key in DATASETS if eligible(db, account.id, key)
             and allowed(db, user, account.owner_id, dataset_menu(key))]
@@ -86,6 +98,7 @@ def queue_all(payload: AccountRefresh, user: User = Depends(current), db: DB = D
 def snapshot(account_id: str, dataset: Dataset, page: int = Query(1, ge=1),
              page_size: int = Query(50, ge=1, le=100), user: User = Depends(current),
              db: DB = Depends(db_dep)):
+    technical_access(user)
     account = sync_access(db, user, account_id)
     authorize(db, user, account.id, dataset_menu(dataset))
     slot = db.get(SyncDataset, (account.id, dataset))
@@ -95,3 +108,59 @@ def snapshot(account_id: str, dataset: Dataset, page: int = Query(1, ge=1),
     rows=policy(db,account.id).filter(slot.snapshot, dataset.split(":")[1] if not dataset.startswith("tracking:") else None)
     return {**status_view(slot), "row_count":len(rows), "items": rows[start:start + page_size],
             "page": page, "page_size": page_size}
+
+
+class StoreRefresh(AccountRefresh):
+    platform: Literal["", "shopee", "tiktok", "lazada"] = ""
+
+
+def store_keys(db, account, user, platform):
+    authorize(db, user, account.id, "stores")
+    keys = [f"stores:{p}" for p in PLATFORMS if not platform or p == platform]
+    return keys
+
+
+def store_sync_view(db, account, keys):
+    slots = [db.get(SyncDataset, (account.id, key)) for key in keys]
+    stamps = [slot.synced_at for slot in slots if slot and slot.synced_at]
+    pending = any(slot and (slot.status == "running" or
+                  (slot.status == "queued" and slot.priority >= MANUAL and not slot.error_code))
+                  for slot in slots)
+    failed = any(slot and slot.error_code for slot in slots)
+    return {"synced": len(stamps) == len(keys) and not failed and not pending,
+            "synced_at": min(stamps) if len(stamps) == len(keys) else None,
+            "pending": pending,
+            "reason": "Pembaruan Daftar Toko Gagal" if failed else None}
+
+
+@router.get("/stores")
+def store_sync_status(account_id: str, platform: Literal["", "shopee", "tiktok", "lazada"] = "",
+                      user: User = Depends(current), db: DB = Depends(db_dep)):
+    account = sync_access(db, user, account_id)
+    return store_sync_view(db, account, store_keys(db, account, user, platform))
+
+
+@router.post("/stores", status_code=202)
+def queue_store_sync(payload: StoreRefresh, user: User = Depends(current), db: DB = Depends(db_dep)):
+    account = sync_access(db, user, payload.account_id)
+    keys = store_keys(db, account, user, payload.platform)
+    enqueue_many(db, account.id, keys)
+    audit(db, user.id, "sync_enqueue_stores", account=account.id, detail={"datasets": keys})
+    db.commit()
+    return store_sync_view(db, account, keys)
+
+
+from seller import contextual_sync
+
+
+@router.get("/operations")
+def operation_status(account_id: str, domain: Literal["orders", "products"],
+                     user: User = Depends(current), db: DB = Depends(db_dep)):
+    account = sync_access(db, user, account_id)
+    authorize(db, user, account.id, domain)
+    return {"items": contextual_sync.status(db, account.id, domain)}
+
+
+@router.post("/operations", status_code=202)
+def queue_operations(payload: contextual_sync.Queue, user: User = Depends(current), db: DB = Depends(db_dep)):
+    return {"items": contextual_sync.queue(db, user, payload.account_id, payload.targets)}

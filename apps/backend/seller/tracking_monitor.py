@@ -90,6 +90,16 @@ def monitor(account_id:str,platform:Literal["","shopee","tiktok","lazada"]="",
         scope_for(db,user,account_id,"orders",store_id)
     result=snapshot_view(db,account_id,scope,platform,status,store_id,courier,keyword,page,page_size)
     result["can_refresh"]=user.role in ("super_admin","account_admin") and all(eligible(db,account_id,k) for k in KEYS)
+    slots = result["datasets"]
+    stamps = [s["synced_at"] for s in slots if s["synced_at"]]
+    pending = any(s["status"] in ("queued", "running") for s in slots)
+    failed = any(s["error_code"] for s in slots)
+    result["sync"] = {"synced": len(stamps) == len(KEYS) and not pending and not result["stale"] and not failed,
+                      "synced_at": min(stamps) if len(stamps) == len(KEYS) else None,
+                      "pending": pending, "reason": "Pembaruan Pelacakan Gagal" if failed else
+                      "Data Belum Lengkap" if result["partial"] else "Data Belum Terbaru" if result["stale"] else None}
+    if user.role != "super_admin":
+        result.pop("datasets")
     return result
 
 

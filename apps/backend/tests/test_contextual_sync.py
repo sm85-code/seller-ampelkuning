@@ -1,0 +1,242 @@
+from datetime import timedelta
+from types import SimpleNamespace
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.orm import Session as DB
+from seller import contextual_sync as ctx, marketplace_pull as mp, sync_engine as eng
+from seller.easyboss import BrokerError, RateLimited, Denied
+from seller.models import EasyBossAccount, MarketplacePull, SyncDataset, User, Session, VerifiedStoreDirectory, StoreVisibility, now
+from seller.native_actions import ORDER_NUMBER_SYNC, ORDER_SYNC, PRODUCT_SYNC
+from test_dashboard import dashboard
+from test_mcp import mcp_env
+from test_foundation import db
+
+def target(kind="order_numbers", platform="shopee", store_id="A", numbers=("N1","N2")):
+    if kind=="orders":
+        return ctx.Target(kind=kind)
+    return ctx.Target(kind=kind,platform=platform,store_id=store_id,order_numbers=list(numbers) if kind=="order_numbers" else [])
+
+@pytest.fixture
+def prepared(dashboard):
+    env,session=dashboard
+    with DB(env.db) as d:
+        for p in ("shopee","tiktok","lazada"):
+            d.add(VerifiedStoreDirectory(account_id="A",platform=p,store_ids=["A","B"],removed_ids=[],verified_at=now()))
+        d.commit()
+    return env,session
+
+def due(d, job):
+    job.state={**job.state,"due":0}
+    d.commit()
+
+def enqueue(d,t=None):
+    t=t or target()
+    ctx.queue(d,d.get(User,"admin"),"A",[t])
+    return d.get(MarketplacePull,("A",ctx.job_key({**t.model_dump(),"order_numbers":sorted(t.order_numbers)})))
+
+def publish(d,job,rows=None):
+    for key in ctx.keys_for(job.state["target"]):
+        slot=d.get(SyncDataset,("A",key))
+        slot.status="success";slot.synced_at=now();slot.error_code=None
+        slot.snapshot=rows or [];slot.row_count=len(slot.snapshot)
+    d.commit()
+
+def test_contextual_permissions_validation_and_idempotency(prepared, monkeypatch):
+    env,session=prepared
+    a,b,s,st=(session(k) for k in ("admin","other","super","staff"))
+    path="/api/sync/operations"
+    body={"account_id":"A","targets":[target().model_dump()]}
+    assert a.get(path,params={"account_id":"A","domain":"orders"}).json()=={"items":[]}
+    for c in (b,st):
+        assert c.post(path,json=body).status_code==403
+        assert c.get(path,params={"account_id":"A","domain":"orders"}).status_code==403
+    for invalid in (
+        {"kind":"orders","platform":"shopee"},
+        {"kind":"order_numbers","platform":"shopee","store_id":"A","order_numbers":[]},
+        {"kind":"order_numbers","platform":"shopee","store_id":"A","order_numbers":["X","X"]},
+        {"kind":"order_numbers","platform":"shopee","store_id":"A","order_numbers":[str(i) for i in range(21)]},
+        {"kind":"products","platform":"shopee","store_id":"A","order_numbers":["N1"]},
+        {"kind":"products","platform":"shopee"},
+    ):
+        assert a.post(path,json={"account_id":"A","targets":[invalid]}).status_code==422
+    for targets in ([target(),target()], [target(),target(numbers=("N3",))], [target("orders"),target("products")]):
+        assert a.post(path,json={"account_id":"A","targets":[t.model_dump() for t in targets]}).status_code==422
+    assert a.post(path,json={"account_id":"A","targets":[target(store_id="missing").model_dump()]}).status_code==403
+    with DB(env.db) as d:
+        d.add(StoreVisibility(account_id="A",platform="shopee",store_id="B",hidden=True));d.commit()
+    assert a.post(path,json={"account_id":"A","targets":[target(store_id="B").model_dump()]}).status_code==403
+    assert a.post(path,json=body).status_code==202
+    assert a.post(path,json=body).json()==a.get(path,params={"account_id":"A","domain":"orders"}).json()
+    assert a.get(path,params={"account_id":"A","domain":"products"}).json()=={"items":[]}
+    assert s.post(path,json={"account_id":"A","targets":[target("products").model_dump()]}).status_code==202
+    with DB(env.db) as d:
+        j=ctx.jobs(d,"A")[-1]
+        assert ctx.gate(d,"A","orders:shopee") is None
+        ctx.save(d,j,j.state,"success")
+        stamp=j.state["last_success"]
+        assert a.get(path,params={"account_id":"A","domain":"orders"}).json()["items"][0]["synced"]
+        assert enqueue(d).state["last_success"]==stamp
+        with pytest.raises(HTTPException):
+            ctx.validate_access(d,d.get(User,"inactive"),"A",target().model_dump())
+        with pytest.raises(HTTPException):
+            ctx.validate_access(d,None,"A",target().model_dump())
+        d.get(EasyBossAccount,"A").write_enabled=False;d.commit()
+    assert a.post(path,json=body).status_code==403
+    with DB(env.db) as d:
+        d.get(EasyBossAccount,"A").write_enabled=True;d.commit()
+        monkeypatch.setattr(ctx,"eligible",lambda *a:False)
+        with pytest.raises(HTTPException):
+            ctx.validate_access(d,d.get(User,"admin"),"A",target().model_dump())
+
+@pytest.mark.parametrize("kind",["orders","order_numbers","products"])
+def test_provider_native_contract(kind,monkeypatch):
+    t=target(kind).model_dump()
+    captured=[]
+    def plan(b,c,k,args):
+        captured.append((k,args.model_dump()))
+        return {"orders":ORDER_SYNC,"order_numbers":ORDER_NUMBER_SYNC,"products":PRODUCT_SYNC}[k],{}
+    monkeypatch.setattr(ctx,"plan",plan)
+    monkeypatch.setattr(ctx,"store_check",lambda b,c,args: captured.append(("verified_store",args.store_id)))
+    path,fields=ctx.provider_plan(None,[],"A",t)
+    assert path=={"orders":ORDER_SYNC,"order_numbers":ORDER_NUMBER_SYNC,"products":PRODUCT_SYNC}[kind]
+    if kind=="orders":
+        assert captured[-1][1]["days"]==30 and set(fields)=={"gmtStartModified","gmtEndModified"}
+    elif kind=="order_numbers":
+        assert captured[-1][1]["order_numbers"]==["N1","N2"]
+    else:
+        assert captured[0]==("verified_store","A") and captured[-1][1]["store_id"]=="A"
+
+def test_provider_progress_must_advance(monkeypatch):
+    old="2026-12-25 10:00:00";new="2026-12-25 10:01:00"
+    p=target("products").model_dump();n=target().model_dump();a=target("orders").model_dump()
+    product=[False,old]
+    monkeypatch.setattr(ctx,"product_state",lambda *x:tuple(product))
+    assert ctx.provider_ready(None,[],p)==(True,old)
+    assert ctx.provider_finished(None,[],p,old)==(False,False)
+    product[:]=[True,new];assert ctx.provider_ready(None,[],p)==(False,new)
+    assert ctx.provider_finished(None,[],p,old)==(False,False)
+    product[0]=False;assert ctx.provider_finished(None,[],p,old)==(True,False)
+    row={"gmtOpEnd":old,"result":"success","percentage":100,"failCount":0,"successCount":2}
+    progress=[100,{"A":row}]
+    monkeypatch.setattr(ctx,"order_state",lambda *x:tuple(progress))
+    assert ctx.provider_ready(None,[],n)==(True,{"A":old})
+    assert ctx.provider_finished(None,[],n,{"A":old})==(False,False)
+    row["gmtOpEnd"]=new;progress[0]=50
+    assert ctx.provider_ready(None,[],n)[0] is False
+    assert ctx.provider_finished(None,[],n,{"A":old})==(False,False)
+    progress[0]=100
+    assert ctx.provider_finished(None,[],n,{"A":old})==(True,False)
+    assert ctx.provider_finished(None,[],a,{"A":old})==(True,False)
+    row["failCount"]=1
+    assert ctx.provider_finished(None,[],n,{"A":old})==(True,True)
+    assert ctx.provider_finished(None,[],a,{"A":old})==(True,True)
+    row["failCount"]=0;row["successCount"]=1
+    assert ctx.provider_finished(None,[],n,{"A":old})==(True,True)
+
+@pytest.mark.parametrize("kind,missing", [("order_numbers",False),("order_numbers",True),("orders",False),("products",False)])
+def test_worker_reserves_dispatch_polls_and_publishes(prepared,monkeypatch,kind,missing):
+    env,_=prepared
+    called=[];ready=[False];finished=[False,False]
+    monkeypatch.setattr(ctx,"provider_ready",lambda *a:(ready[0],"old"))
+    monkeypatch.setattr(ctx,"provider_plan",lambda *a:("/native",{"synthetic":"fields"}))
+    monkeypatch.setattr(ctx,"provider_finished",lambda *a:tuple(finished))
+    def dispatch(d,b,c,aid,op,path,fields,**kwargs):
+        job=ctx.jobs(d,aid,True)[0]
+        assert job.state["phase"]=="poll" and job.status=="running"
+        called.append((aid,op,path,kwargs))
+        return "accepted",{}
+    monkeypatch.setattr(ctx,"dispatch_sync",dispatch)
+    with DB(env.db) as d:
+        assert not ctx.process_one(d,env.broker)
+        job=enqueue(d,target(kind))
+        # Existing automatic worker must finish its own reservation first.
+        native=MarketplacePull(account_id="A",scope="orders",status="running",started_at=now(),state={})
+        d.add(native);d.commit()
+        assert ctx.process_one(d,env.broker) and job.status=="queued" and not called
+        d.delete(native);d.commit();due(d,job)
+        assert ctx.process_one(d,env.broker) and job.status=="queued" and not called
+        ready[0]=True;due(d,job)
+        assert ctx.process_one(d,env.broker) and job.status=="running"
+        assert len(called)==1 and called[0][1]=="contextual_"+kind
+        ds=ctx.keys_for(job.state["target"])[0]
+        assert ctx.gate(d,"A",ds)[0]=="pending"
+        unrelated="orders:shopee" if kind=="products" else "products:shopee:onsale"
+        assert ctx.gate(d,"A",unrelated) is None
+        due(d,job);assert ctx.process_one(d,env.broker) and len(called)==1
+        finished[:]=[True,False];due(d,job)
+        assert ctx.process_one(d,env.broker) and job.state["phase"]=="local"
+        assert ctx.gate(d,"A",ds)[0]==("success" if kind=="orders" else "local_only")
+        due(d,job);assert ctx.process_one(d,env.broker) and job.status=="running"
+        publish(d,job,[{"shopId":"A","platformOrderSn":"N1"},{"shopId":"B" if missing else "A","platformOrderSn":"N2"}])
+        due(d,job);assert ctx.process_one(d,env.broker)
+        assert job.status==("failed" if missing else "success")
+        assert bool(ctx.view(job)["synced_at"]) is not missing
+        assert len(called)==1 and ctx.gate(d,"A",ds) is None
+
+@pytest.mark.parametrize("outcome,reason",[
+ ("rejected","Permintaan Ditolak Marketplace"),("session_expired","Sesi Tidak Tersedia"),
+ ("rate_limited","Batas Permintaan Marketplace"),("unknown",None),
+])
+def test_dispatch_outcome(prepared,monkeypatch,outcome,reason):
+    env,_=prepared
+    monkeypatch.setattr(ctx,"provider_ready",lambda *a:(True,{}))
+    monkeypatch.setattr(ctx,"provider_plan",lambda *a:("/native",{}))
+    calls=[]
+    monkeypatch.setattr(ctx,"dispatch_sync",lambda *a,**k:(calls.append(1) or (outcome,{"retry_after":30})))
+    monkeypatch.setattr(ctx,"provider_finished",lambda *a:(True,True))
+    with DB(env.db) as d:
+        job=enqueue(d)
+        assert ctx.process_one(d,env.broker)
+        assert ctx.view(job)["reason"]==reason
+        if outcome in ("rate_limited","unknown"):
+            assert job.state["phase"]=="poll" and job.status=="running"
+            due(d,job);assert ctx.process_one(d,env.broker)
+            assert job.state["reason"]=="Sinkronisasi Marketplace Gagal"
+        assert job.status=="failed" and len(calls)==1
+
+@pytest.mark.parametrize("phase,error,reason",[
+ ("init",BrokerError("secret"),"Marketplace Belum Merespons"),
+ ("poll",BrokerError("secret"),"Marketplace Belum Merespons"),
+ ("init",RateLimited(90),"Batas Permintaan Marketplace"),
+ ("poll",RateLimited(90),"Batas Permintaan Marketplace"),
+ ("init",Denied("secret"),"Akses Atau Sesi Tidak Tersedia"),
+])
+def test_read_failures(prepared,monkeypatch,phase,error,reason):
+    env,_=prepared
+    def raised(*args): raise error
+    monkeypatch.setattr(ctx,"provider_ready",raised)
+    monkeypatch.setattr(ctx,"provider_finished",raised)
+    with DB(env.db) as d:
+        job=enqueue(d)
+        job.status="running" if phase=="poll" else "queued"
+        job.state={**job.state,"phase":phase,"baseline":{}}
+        d.commit()
+        assert ctx.process_one(d,env.broker)
+        assert job.state["reason"]==reason and "secret" not in str(ctx.view(job))
+        assert job.status==("failed" if isinstance(error,Denied) else "running" if phase=="poll" else "queued")
+
+@pytest.mark.parametrize("mode",["timeout","inactive","missing_session","changed_session"])
+def test_fail_closed_before_dispatch(prepared,monkeypatch,mode):
+    env,_=prepared
+    monkeypatch.setattr(ctx,"provider_ready",lambda *a:(True,{}))
+    monkeypatch.setattr(ctx,"provider_plan",lambda *a:("/native",{}))
+    monkeypatch.setattr(ctx,"dispatch_sync",lambda *a,**k:pytest.fail("must not dispatch"))
+    with DB(env.db) as d:
+        job=enqueue(d)
+        if mode=="timeout":
+            job.state={**job.state,"deadline":0}
+        elif mode=="inactive":
+            d.get(User,"admin").active=False
+        elif mode=="missing_session":
+            d.delete(d.get(Session,"A"))
+        else:
+            original=ctx.save
+            def changed(db,job,state,*a,**kw):
+                result=original(db,job,state,*a,**kw)
+                if state["phase"]=="poll":
+                    db.get(Session,"A").cookie_ciphertext="changed";db.commit()
+                return result
+            monkeypatch.setattr(ctx,"save",changed)
+        d.commit()
+        assert ctx.process_one(d,env.broker)
+        assert job.status=="failed"

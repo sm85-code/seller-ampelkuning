@@ -17,15 +17,23 @@ def test_sync_api_and_worker(dashboard, monkeypatch):
     path = '/api/sync/datasets'
     params = {'account_id':'A'}
     body = {**params, 'dataset':'orders:shopee'}
-    assert a.get(path,params=params).status_code == 200
-    assert len(a.get(path,params=params).json()['datasets']) == 20
+    assert a.get(path,params=params).status_code == 403
+    assert s.get(path,params=params).status_code == 200
+    assert len(s.get(path,params=params).json()['datasets']) == 20
     assert b.get(path,params=params).status_code == 403
     assert st.get(path,params=params).status_code == 403
     assert a.post(path,json={**body,'dataset':'tracking:shopee'}).status_code == 422
     assert a.post(path,json={**body,'interval_minutes':10}).status_code == 403
-    assert a.get('/api/sync/snapshot',params=body).status_code == 404
+    assert a.post(path+'/all',json=params).status_code == 403
+    from seller.sync_api import queue, RefreshInput
+    from fastapi import HTTPException
+    with DB(env.db) as d, pytest.raises(HTTPException) as denied:
+        queue(RefreshInput(**body,interval_minutes=10),d.get(User,'admin'),d)
+    assert denied.value.status_code==403
+    assert a.get('/api/sync/snapshot',params=body).status_code == 403
+    assert s.get('/api/sync/snapshot',params=body).status_code == 404
     assert s.post(path,json={**body,'interval_minutes':10}).status_code == 202
-    assert a.post(path,json=body).json()['interval_minutes'] == 10
+    assert s.post(path,json=body).json()['interval_minutes'] == 10
     def read(d,broker,aid,key,args):
         assert aid == 'A' and key == 'orders' and args['tab'] == 'all'
         return {'orders':[{'opOrderPackageId':'P1','shopId':'S1','platformOrderSn':'O1',
@@ -38,15 +46,15 @@ def test_sync_api_and_worker(dashboard, monkeypatch):
         slot=d.get(SyncDataset,('A','orders:shopee'))
         assert slot.status=='success' and slot.row_count==1
         assert slot.snapshot==[{'opOrderPackageId':'P1','shopId':'S1','platformOrderSn':'O1','buyerMessage':'private'}]
-    snap=a.get('/api/sync/snapshot',params=body).json()
+    snap=s.get('/api/sync/snapshot',params=body).json()
     assert snap['items'][0]['platformOrderSn']=='O1' and snap['synced_at']
     assert b.get('/api/sync/snapshot',params=body).status_code==403
     assert st.get('/api/sync/snapshot',params=body).status_code==403
-    assert a.get('/api/sync/snapshot',params={**body,'page':2}).json()['items']==[]
+    assert s.get('/api/sync/snapshot',params={**body,'page':2}).json()['items']==[]
     with DB(env.db) as d:
         slot=d.get(SyncDataset,('A','orders:shopee'));slot.due_at=now()-timedelta(seconds=1);d.commit()
         assert eng.refresh_one(d,env.broker) is True
-    assert a.post(path,json=body).json()['status']=='queued'
+    assert s.post(path,json=body).json()['status']=='queued'
     def unavailable(*args):
         raise BrokerError('sensitive upstream detail')
     monkeypatch.setattr(eng,'run_account',unavailable)
@@ -58,12 +66,12 @@ def test_sync_api_and_worker(dashboard, monkeypatch):
             assert slot.error_code=='upstream_unavailable'
             assert slot.attempts==attempt and slot.row_count==1
             assert slot.status==('queued' if attempt<3 else 'failed')
-    assert a.get('/api/sync/snapshot',params=body).json()['items']==snap['items']
+    assert s.get('/api/sync/snapshot',params=body).json()['items']==snap['items']
     with DB(env.db) as d:
         d.get(User,'admin').module_overrides={'orders':False};d.commit()
     assert a.post(path,json=body).status_code==403
     assert a.get('/api/sync/snapshot',params=body).status_code==403
-    assert all(x['dataset']!='orders:shopee' for x in a.get(path,params=params).json()['datasets'])
+    assert any(x['dataset']=='orders:shopee' for x in s.get(path,params=params).json()['datasets'])
     assert s.post(path,json=body).status_code==403
     with DB(env.db) as d:
         d.get(User,'admin').service_status='suspended';d.commit()
@@ -75,8 +83,7 @@ def test_leases_and_access(dashboard, monkeypatch):
     ds='stores:shopee'
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=eng.claim(d)
-        assert eng.claim(d) is None
+        aid,key,token=[REDACTED]        assert eng.claim(d) is None
         with pytest.raises(eng.SyncError,match='lease_lost'):
             eng.renew(d,aid,key,'wrong-token')
         slot=d.get(SyncDataset,(aid,key));slot.lease_until=now()-timedelta(seconds=1);d.commit()
@@ -92,8 +99,7 @@ def test_leases_and_access(dashboard, monkeypatch):
         assert d.get(SyncDataset,(aid,key)).error_code=='access_disabled'
         d.get(User,'admin').module_overrides={};d.commit()
         eng.enqueue(d,aid,ds)
-        _,_,token=eng.claim(d)
-        d.get(User,'admin').module_overrides={'stores':False};d.commit()
+        _,_,token=[REDACTED]        d.get(User,'admin').module_overrides={'stores':False};d.commit()
         with pytest.raises(eng.SyncError,match='access_disabled'):
             eng.renew(d,aid,ds,token)
         assert eng.eligible(d,'missing',ds) is False
@@ -176,12 +182,14 @@ def test_worker_entrypoint(monkeypatch):
     import time
     import seller.auth as auth
     import seller.sync_worker as worker
+    import seller.contextual_sync as contextual
     from types import SimpleNamespace
     class Session:
         def __init__(self,engine): pass
         def __enter__(self): return self
         def __exit__(self,*args): pass
     monkeypatch.setattr(auth,'configure',lambda app:setattr(app,'state',SimpleNamespace(engine=None,broker=None,box=None)))
+    monkeypatch.setattr(contextual,'process_one',lambda *args:False)
     monkeypatch.setattr(eng,'refresh_one',lambda *args:True)
     monkeypatch.setattr(eng,'seed_schedules',lambda *args:None)
     import sqlalchemy.orm
@@ -190,6 +198,7 @@ def test_worker_entrypoint(monkeypatch):
     runpy.run_module('seller.sync_worker',run_name='__main__')
     monkeypatch.setattr(worker,'configure',auth.configure)
     monkeypatch.setattr(worker,'Session',Session)
+    monkeypatch.setattr(worker,'process_one',lambda *args:False)
     monkeypatch.setattr(worker,'refresh_one',lambda *args:False)
     monkeypatch.setattr(worker,'seed_schedules',lambda *args:None)
     monkeypatch.setattr(sys,'argv',['sync_worker'])
@@ -292,7 +301,7 @@ def test_large_order_and_tracking_snapshots():
 
 def test_manual_priority_batch_and_initial_queue(dashboard, monkeypatch):
     env,session=dashboard
-    a,b,st=(session(k) for k in ('admin','other','staff'))
+    a,b,st=(session(k) for k in ('super','other','staff'))
     path='/api/sync/datasets'
     params={'account_id':'A'}
     assert all(x['priority']==0 for x in a.get(path,params=params).json()['datasets'])
@@ -306,8 +315,7 @@ def test_manual_priority_batch_and_initial_queue(dashboard, monkeypatch):
         d.commit()
         eng.seed_account(d,'A');d.commit()
         assert d.get(SyncDataset,('A','tracking:normal')).priority==eng.INITIAL
-        aid,key,token=eng.claim(d)
-        assert aid=='A' and key!='orders:shopee'  # initial before older automatic, backoff not due
+        aid,key,token=[REDACTED]        assert aid=='A' and key!='orders:shopee'  # initial before older automatic, backoff not due
     response=a.post(path,json={**params,'dataset':'orders:shopee'})
     assert response.status_code==202
     assert response.json()['priority']==eng.MANUAL and response.json()['attempts']==0
