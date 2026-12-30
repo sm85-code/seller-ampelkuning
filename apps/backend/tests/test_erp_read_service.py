@@ -314,3 +314,18 @@ def test_active_badges_verified_empty_marketplace(monkeypatch):
     assert badge == {"lifecycle": [], "submit": []}
     assert submit == merged == []
 
+
+
+def test_visual_parity_only_exports_verified_store_name_and_existing_tiktok_mask():
+    db, sc, slots, _ = setup()
+    slots["stores:tiktok"].snapshot[0].update(shopDisplay="   Official  Store ", shopName="Fallback")
+    slots["stores:shopee"].snapshot[0].update(shopDisplay="bad@example.invalid", platformShopName="Shopee Store")
+    row = slots["orders:tiktok"].snapshot[0]
+    row.update(buyerDisplay="a***na***b", buyerUsername="raw-private")
+    data = contract.export_snapshot(db, sc, Mock())
+    assert data["seller_shop_names"] == {"tiktok:T":"Official Store", "shopee:S":"Shopee Store"}
+    assert next(r for r in data["seller_orders"] if r["platform"]=="tiktok")["buyerDisplay"]=="a***na***b"
+    assert "raw-private" not in str(data)
+    for value in ("a***123456", "a***@example.invalid", "aRawName"):
+        row["buyerDisplay"] = value
+        assert contract.project_list(row,"tiktok",sc)["buyerDisplay"]=="a***"
