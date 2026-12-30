@@ -135,3 +135,15 @@ def test_erp_catalog_sync_uses_account_queue_and_rejects_wrong_scope(monkeypatch
         objects[VerifiedStoreDirectory,("A","shopee")].store_ids=["S","other"]
         assert c.post(url,json=body,headers=HEADER).status_code==409
         assert queue.call_count==1
+        # Restore the verified directory, then exercise both fail-closed guards.
+        objects[VerifiedStoreDirectory,("A","shopee")].store_ids=["S"]
+        actor=objects[User,"U"]
+        actor.active=False
+        assert c.post(url,json=body,headers=HEADER).status_code==409
+        actor.active=True
+        actor.role="staff"
+        assert c.post(url,json=body,headers=HEADER).status_code==409
+        actor.role="account_admin"
+        monkeypatch.setattr(api,"is_hidden",lambda *a:True)
+        assert c.post(url,json=body,headers=HEADER).status_code==409
+        assert queue.call_count==1
