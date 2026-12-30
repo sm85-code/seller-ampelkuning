@@ -140,4 +140,8 @@ def catalog(request:Request,account_id:str,platform:Platform="shopee",status:Lit
             audit(db,user.id,"dashboard_product_catalog",outcome,account=account_id)
             db.commit()
     result["can_refresh"]=user.role in ("super_admin","account_admin") and eligible(db,account_id,dataset)
+    if user.role != "super_admin":
+        result.pop("marketplace_failed_stores", None)
+        result["marketplace_error"] = bool(result.get("marketplace_error"))
+        result.pop("error_code", None)
     return result

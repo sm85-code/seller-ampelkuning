@@ -194,7 +194,8 @@ def test_catalog_failed_stores_respect_visibility(dashboard):
         d.commit()
     url="/api/dashboard/product-catalog"
     params={"account_id":"A","platform":"tiktok"}
-    assert session("admin").get(url,params=params).json()["marketplace_failed_stores"]==["A","D"]
-    assert session("staff").get(url,params=params).json()["marketplace_failed_stores"]==["A"]
+    assert session("super").get(url,params=params).json()["marketplace_failed_stores"]==["A","D"]
+    assert "marketplace_failed_stores" not in session("admin").get(url,params=params).json()
+    assert "marketplace_failed_stores" not in session("staff").get(url,params=params).json()
     with DB(env.db) as d:
         assert d.get(SyncDataset,("A","products:tiktok:onsale")).marketplace_failed_stores==["A","B","C","D"]

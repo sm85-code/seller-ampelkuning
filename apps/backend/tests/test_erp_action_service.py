@@ -147,3 +147,55 @@ def test_erp_catalog_sync_uses_account_queue_and_rejects_wrong_scope(monkeypatch
         monkeypatch.setattr(api,"is_hidden",lambda *a:True)
         assert c.post(url,json=body,headers=HEADER).status_code==409
         assert queue.call_count==1
+
+
+def test_contextual_sync_bridge(monkeypatch):
+    from seller import contextual_sync as cs, sync_api, tracking_monitor, auth
+    from seller.models import VerifiedStoreDirectory
+    from seller.easyboss import Denied
+    db,scope,_,objects=setup()
+    a=objects[EasyBossAccount,"A"]
+    a.owner_id="U";a.write_enabled=True
+    actor=SimpleNamespace(id="U",role="account_admin",active=True)
+    objects[User,"U"]=actor
+    monkeypatch.setattr(api,"Session",lambda engine:db)
+    db.__enter__.return_value=db
+    monkeypatch.setattr(api,"managed",lambda *a:True)
+    monkeypatch.setattr(sync_api,"sync_access",lambda *args:a)
+    monkeypatch.setattr(auth,"authorize",Mock())
+    items=[{"kind":"orders","platform":None,"store_id":None,"order_numbers":[]},
+           {"kind":"order_numbers","platform":"shopee","store_id":"S","order_numbers":["O"]},
+           {"kind":"products","platform":"shopee","store_id":"S","order_numbers":[]},
+           {"kind":"order_numbers","platform":"shopee","store_id":"outside","order_numbers":["X"]}]
+    monkeypatch.setattr(cs,"status",lambda *args:items)
+    queue=Mock(side_effect=lambda db,user,aid,targets:[targets[0].model_dump()])
+    monkeypatch.setattr(cs,"queue",queue)
+    monkeypatch.setattr(sync_api,"store_keys",Mock(return_value=["stores:shopee"]))
+    status={"synced":True,"pending":False,"synced_at":None,"reason":None}
+    monkeypatch.setattr(sync_api,"store_sync_view",Mock(return_value=status))
+    monkeypatch.setattr(sync_api,"queue_store_sync",Mock(return_value=status))
+    monkeypatch.setattr(tracking_monitor,"refresh",Mock())
+    monkeypatch.setattr(tracking_monitor,"monitor",Mock(return_value={"sync":status}))
+    app=FastAPI();api.install(app,None,MagicMock(),scope)
+    body={"store_id":"S","marketplace_shop_id":"10","kind":"orders","operation":"status"}
+    with TestClient(app) as c:
+        url="/v1/contextual-sync"
+        def post(**changes):return c.post(url,json={**body,**changes},headers=HEADER)
+        assert c.post(url,json=body).status_code==401
+        assert post(marketplace_shop_id="wrong").status_code==409
+        assert post().json()["items"]==items[:2]
+        assert post(kind="products").json()["items"]==[items[2]]
+        assert post(kind="order_numbers").json()["items"]==[items[1]]
+        assert post(operation="queue").json()["items"][0]["kind"]=="orders"
+        assert post(kind="order_numbers",operation="queue",order_numbers=["O"]).json()["items"][0]["order_numbers"]==["O"]
+        assert post(kind="products",operation="queue").json()["items"][0]["store_id"]=="S"
+        assert post(kind="order_numbers",operation="queue",order_numbers=["bad space"]).status_code==422
+        assert post(order_numbers=["O"]).status_code==409
+        for kind in ("stores","tracking"):
+            for op in ("status","queue"):
+                assert post(kind=kind,operation=op).json()["sync"]==status
+        assert tracking_monitor.refresh.call_count==1
+        objects[VerifiedStoreDirectory,("A","lazada")].store_ids.append("outside")
+        assert post().status_code==409
+        queue.side_effect=Denied("blocked")
+        assert post(kind="products",operation="queue").status_code==409

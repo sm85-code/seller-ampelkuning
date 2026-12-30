@@ -8,10 +8,11 @@ import {MarketplaceTabs,PrimaryChoices,ResponsiveFilters} from '../ui/Responsive
 import {shopName} from '../ui/CommerceDetails'
 import {useOnline} from '../ui/Feedback'
 import {trackingText,courierText} from '../ui/trackingText'
+import {SyncBadge,notSynced,type SyncState} from '../ui/ContextSync'
 type Snapshot={dataset:string;status:string;synced_at:string|null;stale:boolean;error_code:string|null}
-type Result={items:Row[];counts:Record<string,number>;stores:{id:string;name:string;platform?:string}[];couriers:string[];datasets:Snapshot[];total:number;page_size:number;partial:boolean;stale:boolean;can_refresh:boolean}
+type Result={items:Row[];counts:Record<string,number>;stores:{id:string;name:string;platform?:string}[];couriers:string[];datasets?:Snapshot[];sync?:SyncState;total:number;page_size:number;partial:boolean;stale:boolean;can_refresh:boolean}
 const statuses={shipping:'Dalam Perjalanan',delivered:'Diterima',failed:'Gagal Dikirim',returned:'Paket Kembali',exception:'Perlu Perhatian',waiting:'Menunggu Info Pelacakan'}
-export function TrackingMonitor({account}:{account:Account}){
+export function TrackingMonitor({account,superAdmin=false}:{account:Account;superAdmin?:boolean}){
  const [platform,setPlatform]=useState(''),[status,setStatus]=useState(''),[store,setStore]=useState(''),[courier,setCourier]=useState(''),[keyword,setKeyword]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1),[version,setVersion]=useState(0),[data,setData]=useState<Result|null>(null),[busy,setBusy]=useState(true),[queuing,setQueuing]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[detail,setDetail]=useState<Row|null>(null)
  const online=useOnline()
  const previousQuery=useRef("")
@@ -20,7 +21,7 @@ export function TrackingMonitor({account}:{account:Account}){
   const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined
   async function load(){
    try{const value=await api<Result>('/dashboard/tracking-monitor'+q,'GET',undefined,controller.signal)
-    if(!controller.signal.aborted){setData(value);setError('');if(value.datasets.some(s=>s.status==='queued'||s.status==='running'))timer=setTimeout(load,10000)}
+    if(!controller.signal.aborted){setData(value);setError('');if(value.sync?.pending||value.datasets?.some(s=>s.status==='queued'||s.status==='running'))timer=setTimeout(load,10000)}
    }catch(e){if(!controller.signal.aborted){setData(null);setError(err(e))}}
    finally{if(!controller.signal.aborted)setBusy(false)}
   }
@@ -31,13 +32,13 @@ export function TrackingMonitor({account}:{account:Account}){
  const update=(setter:(v:string)=>void,value:string)=>{setter(value);setPage(1)}
  const shops=data?.stores??[],couriers=data?.couriers??[]
  const stamps=(data?.datasets??[]).map(d=>d.synced_at).filter((v):v is string=>!!v).sort()
- const pending=data?.datasets.some(d=>d.status==='queued'||d.status==='running')===true
- const failed=data?.datasets.some(d=>!!d.error_code)===true
+ const pending=data?.sync?.pending??(data?.datasets?.some(d=>d.status==='queued'||d.status==='running')===true)
+ const failed=data?.datasets?.some(d=>!!d.error_code)===true
  const details=(data?.datasets??[]).map(d=>(d.dataset==='tracking:normal'?'Pelacakan Aktif':'Pelacakan Terhenti')+' · '+(d.synced_at?'Diperbaharui di Seller · '+formatWib(d.synced_at):'Belum Diperbarui')+' · '+(d.error_code?'Pembaruan Gagal':d.status==='queued'?'Menunggu Pembaruan':d.status==='running'?'Sedang Diperbarui':d.stale?'Perlu Diperbarui':'Sudah Diperbarui')).join('\n')
  return <><MarketplaceTabs value={platform} onChange={v=>{setStore('');update(setPlatform,v)}}/>
  <section className="tracking-update-strip" aria-label="Pembaruan Pelacakan">
-  <div className="tracking-update-info" title={details||undefined}>
-   <small>{stamps.length?'Diperbaharui di Seller · '+formatWib(stamps[0]):busy?'Memuat Data Pelacakan…':'Belum Diperbarui'}</small>
+  <div className="tracking-update-info" title={superAdmin?details||undefined:undefined}>
+   <SyncBadge state={data?.sync??{...notSynced,synced:stamps.length===(data?.datasets?.length??0)&&stamps.length>0&&!pending&&!failed&&!data?.partial&&!data?.stale,pending,synced_at:stamps[0]??null}}/>
    {(data?.partial||data?.stale||failed)&&<small className="tracking-update-warning" role="status" title="Data pelacakan belum lengkap atau belum diperbarui. Jumlah paket mengikuti informasi terakhir yang tersedia.">{failed?'Pembaruan Gagal':data?.partial?'Data Belum Lengkap':'Data Belum Terbaru'}</small>}
    {message&&<small role="status" className="muted">{message}</small>}
   </div>

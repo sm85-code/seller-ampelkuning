@@ -370,7 +370,7 @@ def refresh_one(db, broker, marketplace=False):
         stamp = now()
         slot.snapshot, slot.row_count = records, len(records)
         slot.status, slot.error_code, slot.priority = "success", None, AUTOMATIC
-        if marketplace and domain in ('products','orders'):
+        if marketplace and domain in ('products','orders') and native_status!='local_only':
             slot.marketplace_error=native_error or ("marketplace_pending" if native_status=="pending" else None)
             current=policy(db,account_id)
             slot.marketplace_failed_stores=[sid for sid in failed_stores
@@ -380,6 +380,8 @@ def refresh_one(db, broker, marketplace=False):
             if native_status=='failed' or native_error:
                 slot.status='failed'
                 slot.error_code=native_error or 'marketplace_unverified'
+        if native_status=='local_only' and native_error:
+            slot.status, slot.error_code = 'failed', native_error
         slot.synced_at = slot.updated_at = stamp
         slot.due_at = stamp + timedelta(minutes=slot.interval_minutes or 0)
         slot.lease_token = slot.lease_until = None

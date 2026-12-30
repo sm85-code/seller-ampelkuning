@@ -42,6 +42,8 @@ def test_monitor_scope_filters_refresh_and_freshness(dashboard):
         d.commit()
     v=get(a).json()
     assert not v["partial"] and not v["stale"] and v["total"]==9
+    assert v["sync"]["synced"] and "datasets" not in v
+    assert len(get(sa).json()["datasets"])==2
     assert v["counts"]=={"shipping":1,"delivered":1,"failed":1,"returned":1,"exception":3,"waiting":1,"unknown":1}
     assert v["late_sla_available"] is False
     assert {r["shopId"] for r in v["items"]}=={"A","B"}

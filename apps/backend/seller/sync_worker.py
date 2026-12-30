@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from seller.auth import configure
 from seller.sync_engine import refresh_one, seed_schedules
 from seller.web_push import deliver_one
+from seller.contextual_sync import process_one
 
 
 def main():
@@ -22,7 +23,8 @@ def main():
             if time.monotonic() >= next_seed:
                 seed_schedules(db)
                 next_seed = time.monotonic() + 60
-            worked = refresh_one(db, app.state.broker, True)
+            manual = process_one(db, app.state.broker)
+            worked = refresh_one(db, app.state.broker, True) or manual
             for _ in range(5):
                 if not deliver_one(db, app.state.box):
                     break

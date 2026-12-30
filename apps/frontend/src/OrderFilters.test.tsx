@@ -109,7 +109,7 @@ it('keeps backend total across pages and searches exact order number across all 
  await waitFor(()=>expect(seen.some(u=>u.pathname==='/api/dashboard/orders'&&u.searchParams.get('order_number')==='BOOKED'&&u.searchParams.get('page')==='1'&&!u.searchParams.has('period')&&!u.searchParams.has('date_from')&&!u.searchParams.has('date_to'))).toBe(true))
  await waitFor(()=>expect(within(screen.getByLabelText('Ringkasan Pesanan')).getByText('Rp1.000')).toBeInTheDocument())
  expect(seen.some(u=>u.pathname==='/api/dashboard/orders/BOOKED')).toBe(false)
- expect(screen.getByText('Hasil Pencarian Langsung EasyBoss · Semua Waktu')).toBeInTheDocument()
+ expect(screen.queryByText('Hasil Pencarian Langsung EasyBoss · Semua Waktu')).not.toBeInTheDocument()
  expect(count('Menunggu Kirim')).toBe('1')
  expect(seen.some(u=>u.pathname==='/api/dashboard/order-counts')).toBe(false)
  fireEvent.change(screen.getByLabelText('Nomor pesanan (semua halaman)'),{target:{value:''}})

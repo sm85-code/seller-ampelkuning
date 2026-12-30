@@ -61,7 +61,7 @@ function AccountSync({account,user}:{account:Account;user:User}){
   async function load(){
    try{const data=await api<{datasets:Slot[]}>('/sync/datasets'+query({account_id:account.id}),'GET',undefined,controller.signal)
     if(controller.signal.aborted)return
-    setSlots(data.datasets);setLoaded(true);setError('')
+    setSlots(Array.isArray(data.datasets)?data.datasets:[]);setLoaded(true);setError('')
    }catch(e){if(!controller.signal.aborted){setLoaded(true);setError(err(e))}}
    if(!controller.signal.aborted&&online)timer=setTimeout(load,10000)
   }
@@ -77,7 +77,7 @@ function AccountSync({account,user}:{account:Account;user:User}){
  async function queueAll(){
   setBusy(true);setError('');setNotice('')
   try{const data=await api<{datasets:Slot[]}>('/sync/datasets/all','POST',{account_id:account.id})
-   setSlots(data.datasets);setNotice('Semua dataset akun aktif diprioritaskan. Dataset yang sedang berjalan dilanjutkan.');setVersion(v=>v+1)
+   setSlots(Array.isArray(data.datasets)?data.datasets:[]);setNotice('Semua dataset akun aktif diprioritaskan. Dataset yang sedang berjalan dilanjutkan.');setVersion(v=>v+1)
   }catch(e){setError(err(e))}finally{setBusy(false)}
  }
  const platformSlots=slots.filter(s=>!platform||s.dataset.split(':')[1]===platform)
