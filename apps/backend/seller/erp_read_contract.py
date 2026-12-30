@@ -157,6 +157,7 @@ def directory(db, scope, slots, read_stores):
     store executor only for those missing IDs; never invent a mapping.
     """
     result = []
+    names = {}
     for p in PLATFORMS:
         expected = {r.easyboss_id: r for r in scope.shops if r.platform == p}
         known = db.get(VerifiedStoreDirectory, (scope.account_id, p), populate_existing=True)
@@ -184,7 +185,13 @@ def directory(db, scope, slots, read_stores):
                       and (p != "tiktok" or row.get("operational_status") == "active"))
             result.append({"platform": p, "easyboss_id": sid, "marketplace_id": binding.marketplace_id,
                            "active": active})
-    return result
+            # Seller's directory display name is not an identity or routing key.
+            for field in ("shopDisplay", "platformShopName", "shopName", "shopNick"):
+                name = scalar(row, field, limit=128)
+                if isinstance(name, str) and name.strip() and "@" not in name and not any(ord(c) < 32 for c in name):
+                    names[f"{p}:{sid}"] = " ".join(name.split())
+                    break
+    return result, names
 
 
 def project_list(row, platform, scope, *, product=False):
@@ -213,10 +220,13 @@ def project_list(row, platform, scope, *, product=False):
         for k in ("platformOrderSn", "opOrderPackageId"):
             result[k] = identity(row.get(k))
         result["items"] = card_lines(row, platform)
-        # Re-mask the existing display value at the service boundary, including
-        # legacy snapshots. Never forward raw usernames or recipient names.
+        # TikTok supplies an already-masked display string. Retain that
+        # mask only; never forward unmasked usernames, contacts or recipient data.
         buyer = scalar(row, "buyerDisplay", limit=128)
         result["buyerDisplay"] = buyer[0] + "***" if isinstance(buyer, str) and buyer and buyer[0].isalnum() else None
+        if (platform == "tiktok" and result["buyerDisplay"] and buyer.count("*") >= 2
+                and re.fullmatch(r"[\w* .'-]+", buyer) and not re.search(r"\d{5,}", buyer)):
+            result["buyerDisplay"] = buyer
         # Already allowlisted Seller display fields. No recipient object, name,
         # phone, district, street address or payment credentials cross this boundary.
         for key in ("paymentMethod", "city"):
@@ -278,7 +288,7 @@ def seller_order_badges(db, scope, p, baseline_slot):
 def export_snapshot(db, scope, read_stores):
     account(db, scope)
     slots = {key: db.get(SyncDataset, (scope.account_id, key), populate_existing=True) for key in DATASETS}
-    shops = directory(db, scope, slots, read_stores)
+    shops, shop_names = directory(db, scope, slots, read_stores)
     orders, products = [], []
     seen_orders, seen_products = set(), set()
     for p in PLATFORMS:
@@ -329,7 +339,7 @@ def export_snapshot(db, scope, read_stores):
     data = {"contract": "seller-erp-snapshot-v1", "account_id": scope.account_id,
             "submit_platform_queues": submit_queues,
             "seller_active_badges": seller_active_badges,
-            "complete_platforms": list(PLATFORMS), "easyboss_shops": shops,
+            "complete_platforms": list(PLATFORMS), "easyboss_shops": shops, "seller_shop_names": shop_names,
             "datasets": {k: slot_metadata(v) for k, v in slots.items()},
             "seller_orders": orders, "seller_products": products, "writes_enabled": False}
     if len(json.dumps(data, ensure_ascii=False).encode()) > MAX_EXPORT:
