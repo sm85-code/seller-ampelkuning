@@ -26,8 +26,21 @@ class ShippingResultError(BrokerError):
 DELAY_TRACKING_CODE="logistics.theTrackingNumberIsDelayedInGenerationPleaseCheckBackLater"
 
 
+class ShippingRejectedError(ShippingResultError):
+    """Explicit negative acknowledgment; still requires live reconciliation."""
+
+
 class ShippingPendingError(ShippingResultError):
     """Native EasyBoss explicitly reports that tracking is generated later."""
+
+
+def result_category(result):
+    value=result.get("result")
+    if value is True or value=="success":
+        return "positive"
+    if value is False or value in ("fail","failed","failure","error"):
+        return "negative"
+    return "missing" if "result" not in result else "unrecognized"
 
 
 def response_summary(result):
@@ -216,6 +229,9 @@ def validate_arranged(result, pid):
     error_map=result.get("errorMap")
     if isinstance(error_map,dict) and any(isinstance(v,dict) and v.get("glReasonCode")==DELAY_TRACKING_CODE for v in error_map.values()):
         raise ShippingPendingError("EasyBoss sedang menunggu nomor resi. Periksa status pengiriman kembali nanti.")
+
+    if result_category(result)=="negative":
+        raise ShippingRejectedError("EasyBoss menolak proses pengiriman. Periksa status sebelum mencoba ulang.")
 
     # The native order screen checks successCount/errorMap for a single
     # package. Older contracts also return exact successful package IDs.

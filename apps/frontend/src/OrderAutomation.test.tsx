@@ -30,3 +30,21 @@ it('resolves saved rules per marketplace on Semua, retains missing-store fallbac
  expect(screen.getByText('TikTok · Toko TikTok')).toBeInTheDocument()
  expect(screen.getByText('Shopee · Toko Shopee')).toBeInTheDocument()
 })
+
+it('shows unique outstanding orders, distinct states and reasons without mixing marketplace filters',async()=>{
+ const rows=[{order_id:'ORDER-1',state:'waiting_tracking',reason:'tracking_pending',attempts:1,updated_at:'2026-12-30T15:00:00Z'},{order_id:'ORDER-2',state:'review',reason:'attempt_limit',attempts:4,updated_at:'2026-12-30T15:00:00Z'},{order_id:'ORDER-3',state:'verified',reason:'confirmed',attempts:1,updated_at:'2026-12-30T15:00:00Z'}]
+ const rules=[{platform:'tiktok',store_id:'123',enabled:true,start_hour:0,end_hour:24,courier:'',orders:rows}]
+ vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
+  const url=new URL(input,'https://seller.example.invalid')
+  return new Response(JSON.stringify(url.pathname.endsWith('/order-automation')?{rules}:{stores:[]}),{headers:{'Content-Type':'application/json'}})
+ }))
+ render(<OrderAutomation account={account}/>)
+ expect(await screen.findByText('2 Pesanan Unik Masih Bermasalah')).toBeInTheDocument()
+ expect(screen.getByText('ORDER-1 · Menunggu Resi')).toBeInTheDocument()
+ expect(screen.getByText('ORDER-2 · Perlu Pemeriksaan')).toBeInTheDocument()
+ expect(screen.getByText('Batas Percobaan Otomatis Tercapai · 4 Percobaan')).toBeInTheDocument()
+ expect(screen.queryByText(/ORDER-3/)).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Shopee'}))
+ expect(await screen.findByText('0 Pesanan Unik Masih Bermasalah')).toBeInTheDocument()
+ expect(screen.queryByText(/ORDER-1/)).not.toBeInTheDocument()
+})

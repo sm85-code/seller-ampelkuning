@@ -9,6 +9,7 @@ from seller.mcp_catalog import Platform
 from seller.easyboss import Denied,BrokerError
 from seller.store_visibility import is_hidden
 from seller.auto_orders import verify_store,native_conflict,scan,view
+from seller.auto_order_history import public_orders, history, due
 
 router=APIRouter(prefix="/api/dashboard/order-automation")
 
@@ -36,7 +37,7 @@ def access(db,user,aid,write=False):
 def rules(account_id:str,user:User=Depends(current),db:DB=Depends(db_dep)):
     access(db,user,account_id)
     items=db.scalars(select(AutoOrderRule).where(AutoOrderRule.account_id==account_id).order_by(AutoOrderRule.store_id))
-    return {"rules":[view(r) for r in items if not is_hidden(db,account_id,r.platform,r.store_id)]}
+    return {"rules":[{**view(r),"orders":public_orders(db,r)} for r in items if not is_hidden(db,account_id,r.platform,r.store_id)]}
 
 def validate(payload):
     if payload.start_hour>=payload.end_hour:
@@ -53,7 +54,8 @@ def preview_rule(payload,broker,user,db):
         verify_store(db,broker,payload)
         if native_conflict(db,broker,payload):
             return {"eligible":0,"scan_complete":False,"native_rule_conflict":True,"writes":0}
-        orders,complete=scan(db,broker,payload)
+        excluded={order for order,item in history(db,payload.account_id,payload.store_id).items() if not due(item) or item["state"] in ("review","waiting_tracking")}
+        orders,complete=scan(db,broker,payload,excluded=excluded)
         return {"eligible":len(orders),"scan_complete":complete,"native_rule_conflict":False,"writes":0}
     except (Denied,BrokerError):
         fail(409,"Toko atau antrean EasyBoss belum dapat diverifikasi.")

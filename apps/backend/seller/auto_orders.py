@@ -11,6 +11,7 @@ from seller.service import allowed
 from seller.store_visibility import is_hidden, inactive
 from seller.mcp_read import run_account,normalized_status
 from seller.order_recovery import may_preview
+from seller.auto_order_history import history, due, event, live_status, MAX_ATTEMPTS
 
 INTERVAL=timedelta(minutes=3)
 STORE_TTL=900
@@ -126,7 +127,7 @@ def queue_rows(db,broker,rule,heartbeat):
             return rows
         page+=1
 
-def scan(db,broker,rule,cache=None,heartbeat=lambda:None):
+def scan(db,broker,rule,cache=None,heartbeat=lambda:None,excluded=()):
     load=lambda:queue_rows(db,broker,rule,heartbeat)
     rows=load() if cache is None else cache.read(("queue",rule.account_id,rule.platform),INTERVAL.total_seconds(),load)
     found=[];seen=set()
@@ -137,6 +138,8 @@ def scan(db,broker,rule,cache=None,heartbeat=lambda:None):
         if not isinstance(order,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",order) or order in seen:
             raise BrokerError("Identitas pesanan ambigu")
         seen.add(order)
+        if order in excluded:
+            continue
         intent=db.get(OrderWriteIntent,(rule.account_id,rule.store_id,order))
         if intent is None or may_preview(db,intent):
             found.append(order)
@@ -165,6 +168,7 @@ def view(rule):
 def run_one(db,broker,cache=None,heartbeat=lambda:None):
     from seller.order_actions import ArrangeOrder,execute
     from seller.real_login import LoginProblem
+    from seller.shipping_contract import ShippingPendingError, ShippingRejectedError
     cache=cache if cache is not None else CycleReads()
     rule=db.scalar(select(AutoOrderRule).where(AutoOrderRule.enabled==True,AutoOrderRule.next_due_at<=now())
                    .order_by(AutoOrderRule.next_due_at).limit(1).with_for_update(skip_locked=True))
@@ -188,7 +192,34 @@ def run_one(db,broker,cache=None,heartbeat=lambda:None):
                 result["state"]="native_rule_conflict"
             else:
                 stage="order_scan"
-                orders,complete=scan(db,broker,rule,cache,heartbeat)
+                ledger=history(db,*key)
+                excluded=set(ledger)
+                ready_for_retry=set()
+                for order,item in ledger.items():
+                    if not due(item):
+                        continue
+                    heartbeat()
+                    try:
+                        state,reason=live_status(db,broker,rule,order,run_account)
+                    except RateLimited:
+                        raise
+                    except (Denied,BrokerError):
+                        event(db,rule,order,item["state"],"status_unavailable")
+                        continue
+                    if state=="ready":
+                        if item["attempts"]>=MAX_ATTEMPTS or item["state"]=="review":
+                            event(db,rule,order,"review","attempt_limit" if item["attempts"]>=MAX_ATTEMPTS else item["reason"])
+                        elif item["state"]=="waiting_tracking":
+                            event(db,rule,order,"review","tracking_unconfirmed")
+                        else:
+                            excluded.discard(order)
+                            ready_for_retry.add(order)
+                    else:
+                        event(db,rule,order,state,reason)
+                orders,complete=scan(db,broker,rule,cache,heartbeat,excluded)
+                # A stale queue or busy intent must not trigger a fresh read every cycle.
+                for order in ready_for_retry.difference(orders):
+                    event(db,rule,order,"failed","queue_unavailable")
                 result.update(eligible=len(orders),scan_complete=complete)
                 for index,order in enumerate(orders):
                     heartbeat()
@@ -198,12 +229,15 @@ def run_one(db,broker,cache=None,heartbeat=lambda:None):
                         result["state"]="native_rule_conflict"
                         break
                     target=ArrangeOrder(account_id=key[0],store_id=key[1],order_id=order,method="platform_default")
+                    event(db,rule,order,"started")
                     try:
                         dry=execute(db,broker,actor,"arrange",target,channel="system",auto_generation=generation)
                         confirmed=target.model_copy(update={"dry_run":False,"confirm":True,"intent_token":dry["intent_token"]})
                         execute(db,broker,actor,"arrange",confirmed,channel="system",auto_generation=generation)
+                        event(db,rule,order,"verified","confirmed")
                         result["processed"]+=1
                     except (RateLimited,LoginProblem) as exc:
+                        event(db,rule,order,"failed","upstream_unavailable")
                         if isinstance(exc,LoginProblem) and exc.code!="rate_limited":
                             if db.get(OrderWriteIntent,(*key,order)):
                                 result["uncertain"]+=1
@@ -213,7 +247,12 @@ def run_one(db,broker,cache=None,heartbeat=lambda:None):
                         if db.get(OrderWriteIntent,(*key,order)):
                             result["uncertain"]+=1
                         raise
-                    except (Denied,BrokerError):
+                    except (Denied,BrokerError) as exc:
+                        if isinstance(exc,ShippingPendingError):
+                            event(db,rule,order,"waiting_tracking","tracking_pending")
+                        else:
+                            reason="rejected" if isinstance(exc,ShippingRejectedError) else "not_ready" if isinstance(exc,Denied) else "unconfirmed"
+                            event(db,rule,order,"failed",reason)
                         if db.get(OrderWriteIntent,(*key,order)):
                             result["uncertain"]+=1
                             break
