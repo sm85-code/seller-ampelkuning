@@ -409,6 +409,7 @@ def test_refresh_rate_limit_preserves_account(mcp_env,monkeypatch):
         with pytest.raises(RateLimited):
             run_account(d,env.broker,"A","stores",{"platform":"shopee"})
         assert d.get(EasyBossAccount,"A").state=="active"
+        assert d.get(LoginSession,"A")
 
 
 @pytest.mark.parametrize("status,extra,expected",[
@@ -461,6 +462,8 @@ def test_automation_ledger_history_and_identity(rules,monkeypatch):
         assert not ledger.due(new)
         monkeypatch.setattr(ledger,"now",lambda:clock+timedelta(minutes=6))
         assert ledger.due(new)
+        ledger.event(d,rule,"NEW","failed","status_unavailable")
+        assert not ledger.due(ledger.history(d,"A","A")["NEW"])
         ledger.event(d,rule,"NEW","verified","confirmed")
         assert not ledger.due(ledger.history(d,"A","A")["NEW"])
         ledger.event(d,rule,"NEW","failed","unconfirmed")
@@ -534,5 +537,3 @@ def test_automation_pending_response(rules,monkeypatch):
     with Session(env.db) as d:
         assert ao.run_one(d,env.broker)
         assert ledger.history(d,"A","A")["ORDER-A"]["state"]=="waiting_tracking"
-
-        assert d.get(LoginSession,"A")

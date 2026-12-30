@@ -48,4 +48,3 @@ it('shows unique outstanding orders, distinct states and reasons without mixing 
  expect(await screen.findByText('0 Pesanan Unik Masih Bermasalah')).toBeInTheDocument()
  expect(screen.queryByText(/ORDER-1/)).not.toBeInTheDocument()
 })
-
