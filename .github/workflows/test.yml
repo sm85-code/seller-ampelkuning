@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, hostinger]
     services:
       postgres:
         image: postgres:18
@@ -33,7 +33,7 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: pytest -q --cov=seller --cov-fail-under=100 --cov-report=term-missing
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, hostinger]
     defaults:
       run:
         working-directory: apps/frontend
