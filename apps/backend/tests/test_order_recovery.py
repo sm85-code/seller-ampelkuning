@@ -19,6 +19,9 @@ PATH="/api/dashboard/order-actions/arrange"
 KEY=("A","A","ORDER-A")
 
 def test_native_result_contract():
+    from seller.shipping_contract import result_category,ShippingRejectedError
+    assert [result_category(x) for x in ({},{"result":True},{"result":"success"},{"result":False},{"result":"fail"},{"result":"unexpected"})]==["missing","positive","positive","negative","negative","unrecognized"]
+    with pytest.raises(ShippingRejectedError): validate_arranged({"result":"fail"},"A")
     for value in (
         {"successCount":1,"errorMap":{}},
         {"successCount":"1","failCount":"0","errorMap":None},

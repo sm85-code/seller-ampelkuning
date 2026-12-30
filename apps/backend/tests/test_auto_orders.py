@@ -130,8 +130,9 @@ def test_guard_and_worker(rules,monkeypatch):
         assert ao.run_one(d,env.broker)
         assert d.get(AutoOrderRule,("A","A")).last_result["skipped"]==1
         def uncertain(d,b,a,action,target,**kw):
-            d.add(OrderWriteIntent(account_id="A",store_id="A",order_id="NEXT",package_id="X"));d.commit()
+            d.add(OrderWriteIntent(account_id="A",store_id="A",order_id="NEXT2",package_id="X"));d.commit()
             raise BrokerError("mock uncertain")
+        state["orders"]["orders"]=[candidate(platformOrderSn="NEXT2")]
         monkeypatch.setattr(actions,"execute",uncertain);due()
         assert ao.run_one(d,env.broker)
         assert d.get(AutoOrderRule,("A","A")).last_result["uncertain"]==1
@@ -408,4 +409,125 @@ def test_refresh_rate_limit_preserves_account(mcp_env,monkeypatch):
         with pytest.raises(RateLimited):
             run_account(d,env.broker,"A","stores",{"platform":"shopee"})
         assert d.get(EasyBossAccount,"A").state=="active"
+
+
+@pytest.mark.parametrize("status,extra,expected",[
+    ("cancelled",{},"cancelled"),("return",{},"cancelled"),
+    ("to_ship",{},"verified"),("shipping",{},"verified"),("completed",{},"verified"),
+    ("to_process",{"trackingNo":"R"},"verified"),("to_process",{"logisticsNo":"R"},"verified"),
+    ("to_process",{"platformPackageStatus":"LOGISTICS_REQUEST_CREATED"},"waiting_tracking"),
+    ("to_process",{},"ready"),("hold",{"isOnHoldOrder":True},"review"),
+])
+def test_live_automation_status(rules,status,extra,expected):
+    from seller.auto_order_history import live_status
+    env,_,_=rules
+    rule=SimpleNamespace(**BASE,courier="")
+    item=candidate(order_status=status,**extra)
+    with Session(env.db) as d:
+        assert live_status(d,env.broker,rule,"ORDER-A",lambda *args:{"orders":[item]})[0]==expected
+
+
+def test_automation_ledger_history_and_identity(rules,monkeypatch):
+    from seller import auto_order_history as ledger
+    from seller.models import AuditLog
+    env,s,_=rules
+    assert s("admin").post(PATH,json=dict(BASE,enabled=True,confirm=True)).status_code==200
+    clock=now()
+    with Session(env.db) as d:
+        rule=d.get(AutoOrderRule,("A","A"))
+        for i in range(4):
+            d.add(AuditLog(account_id="A",actor_id="admin",store_id="A",order_id="OLD",
+                operation="order_arrange",outcome="started",channel="system",created_at=clock-timedelta(hours=3,minutes=2-i%2)))
+        d.add(AuditLog(account_id="A",actor_id="admin",store_id="A",order_id="OLD",
+            operation="order_arrange",outcome="unknown",channel="system",created_at=clock-timedelta(hours=1)))
+        d.add(AuditLog(account_id="A",actor_id="admin",store_id="A",order_id="MANUAL",
+            operation="order_arrange",outcome="started",channel="dashboard"))
+        d.commit()
+        old=ledger.history(d,"A","A")
+        assert set(old)=={"OLD"} and old["OLD"]["attempts"]==4 and old["OLD"]["state"]=="review"
+        assert ledger.due(old["OLD"])
+        ledger.event(d,rule,"OLD","review","attempt_limit")
+        assert not ledger.due(ledger.history(d,"A","A")["OLD"])
+        ledger.event(d,rule,"NEW","started")
+        d.add(AuditLog(account_id="A",actor_id="admin",store_id="A",order_id="NEW",
+            operation="order_arrange",outcome="started",channel="system"))
+        d.add(AuditLog(account_id="A",actor_id="admin",store_id="A",order_id="NEW",
+            operation="order_arrange",outcome="unknown",channel="system",detail={"pending_tracking":True}))
+        d.commit()
+        new=ledger.history(d,"A","A")["NEW"]
+        assert new["attempts"]==1 and new["state"]=="waiting_tracking" and not ledger.due(new)
+        ledger.event(d,rule,"NEW","failed","rejected")
+        new=ledger.history(d,"A","A")["NEW"]
+        assert not ledger.due(new)
+        monkeypatch.setattr(ledger,"now",lambda:clock+timedelta(minutes=6))
+        assert ledger.due(new)
+        ledger.event(d,rule,"NEW","verified","confirmed")
+        assert not ledger.due(ledger.history(d,"A","A")["NEW"])
+        for rows in ([],[candidate(shopId="B")],[candidate(platform="shopee")],
+                     [candidate(platformOrderSn="OTHER")],[candidate(),candidate()]):
+            with pytest.raises(BrokerError):
+                ledger.live_status(d,env.broker,rule,"ORDER-A",lambda *args:{"orders":rows})
+        d.add(OrderWriteIntent(account_id="A",store_id="A",order_id="ORDER-A",package_id="P"))
+        d.commit()
+        with pytest.raises(BrokerError):
+            ledger.live_status(d,env.broker,rule,"ORDER-A",lambda *args:{"orders":[candidate(opOrderPackageId="OTHER")]})
+        assert ledger.live_status(d,env.broker,rule,"ORDER-A",lambda *args:{"orders":[candidate(opOrderPackageId="P")]})[0]=="ready"
+        assert {x["order_id"] for x in ledger.public_orders(d,rule)}=={"OLD","NEW"}
+    response=s("admin").get(PATH,params={"account_id":"A"}).json()
+    assert {x["order_id"] for x in response["rules"][0]["orders"]}=={"OLD","NEW"}
+
+
+@pytest.mark.parametrize("scenario,expected,attempts",[
+    ("ready","failed",2),("cancelled","cancelled",1),("processed","verified",1),
+    ("capped","review",4),("pending","review",1),("review","review",1),
+    ("unavailable","failed",1),("rate","failed",1),("booked","waiting_tracking",1),
+])
+def test_automation_reconciliation_before_retry(rules,monkeypatch,scenario,expected,attempts):
+    from seller import auto_order_history as ledger
+    from seller.shipping_contract import ShippingRejectedError
+    env,s,state=rules
+    assert s("admin").post(PATH,json=dict(BASE,enabled=True,confirm=True)).status_code==200
+    read=ao.run_account
+    calls=[]
+    def reader(d,b,a,k,args):
+        if k!="order_detail": return read(d,b,a,k,args)
+        calls.append(("read",args["order_number"]))
+        if scenario=="unavailable": raise BrokerError("synthetic failure")
+        if scenario=="rate": raise RateLimited(400)
+        status={"cancelled":"cancelled","processed":"shipping"}.get(scenario,"to_process")
+        extra={"platformPackageStatus":"LOGISTICS_REQUEST_CREATED"} if scenario=="booked" else {}
+        return {"orders":[candidate(order_status=status,**extra)]}
+    def execute(*args,**kw):
+        calls.append(("write",args[4].order_id))
+        raise ShippingRejectedError("synthetic refusal")
+    monkeypatch.setattr(ao,"run_account",reader)
+    monkeypatch.setattr(actions,"execute",execute)
+    monkeypatch.setattr(ledger,"now",lambda:now()+timedelta(hours=2))
+    with Session(env.db) as d:
+        rule=d.get(AutoOrderRule,("A","A"))
+        for _ in range(4 if scenario=="capped" else 1):
+            ledger.event(d,rule,"ORDER-A","started")
+        initial="waiting_tracking" if scenario=="pending" else "review" if scenario=="review" else "failed"
+        ledger.event(d,rule,"ORDER-A",initial,"unconfirmed")
+        if scenario=="rate":
+            with pytest.raises(RateLimited): ao.run_one(d,env.broker)
+        else:
+            assert ao.run_one(d,env.broker)
+        row=ledger.history(d,"A","A")["ORDER-A"]
+        assert row["state"]==expected and row["attempts"]==attempts
+        assert calls==([("read","ORDER-A"),("write","ORDER-A")] if scenario=="ready" else [("read","ORDER-A")])
+        if scenario=="ready": assert row["reason"]=="rejected"
+
+
+def test_automation_pending_response(rules,monkeypatch):
+    from seller import auto_order_history as ledger
+    from seller.shipping_contract import ShippingPendingError
+    env,s,_=rules
+    assert s("admin").post(PATH,json=dict(BASE,enabled=True,confirm=True)).status_code==200
+    def execute(*args,**kw): raise ShippingPendingError("synthetic pending")
+    monkeypatch.setattr(actions,"execute",execute)
+    with Session(env.db) as d:
+        assert ao.run_one(d,env.broker)
+        assert ledger.history(d,"A","A")["ORDER-A"]["state"]=="waiting_tracking"
+
         assert d.get(LoginSession,"A")
