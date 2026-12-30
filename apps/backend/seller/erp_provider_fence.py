@@ -47,6 +47,19 @@ def managed(account_id, store_id):
     return c if c and c["account_id"] == account_id and str(store_id) in c["stores"] else None
 
 
+def automatic_owner(account_id, store_id):
+    cfg=managed(account_id,store_id)
+    if cfg is None:
+        return "seller"
+    value=call(cfg,"status",{"account_id":account_id,"store_id":str(store_id),"operation":"status"})
+    if value.get("state")!="active" or value.get("source")!="easyboss":
+        raise Denied("Sumber EasyBoss Tidak Aktif")
+    owner=value.get("automatic_order_owner","erp")
+    if owner not in ("erp","seller"):
+        raise Denied("Kepemilikan Proses Otomatis Belum Terverifikasi")
+    return owner
+
+
 def active_source(account_id, store_id):
     cfg = managed(account_id, store_id)
     if cfg is None:

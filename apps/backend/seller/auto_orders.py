@@ -77,10 +77,9 @@ class CycleReads:
         self.entries.clear()
 
 def require_local_executor(rule):
-    # ERP owns the automatic policy of its managed Shopee stores. Other Seller
-    # customers and the TikTok/Lazada workers remain independent.
-    from seller.erp_provider_fence import managed
-    if rule.platform=="shopee" and managed(rule.account_id,rule.store_id) is not None:
+    # Only ownership routing changes; candidate, status, retry and intent checks stay unchanged.
+    from seller.erp_provider_fence import automatic_owner
+    if rule.platform=="shopee" and automatic_owner(rule.account_id,rule.store_id)!="seller":
         raise Denied("Proses Otomatis Toko Ini Dikelola ERP")
 
 

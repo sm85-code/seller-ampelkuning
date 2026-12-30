@@ -19,7 +19,7 @@ from seller.store_visibility import is_hidden
 from seller.order_actions import ArrangeOrder, LabelOrder, ERPLabelOrder, OrderTarget, execute
 from seller.product_actions import PriceStock, TitleChange, ProductTarget, AttributeChange, PhotoUpload, digest, execute_product
 from seller.erp_product_read import product_target
-from seller.erp_provider_fence import managed, active_source, lease
+from seller.erp_provider_fence import managed, active_source, lease, automatic_owner
 from seller.mcp_read import run_account
 
 
@@ -31,7 +31,7 @@ class Target(BaseModel):
 
 
 class Automation(Target):
-    platform: Literal["tiktok", "lazada"] = Field(...)
+    platform: Literal["shopee", "tiktok", "lazada"] = Field(...)
     operation: Literal["read", "preview", "save"]
     enabled: bool = False
     confirm: bool = False
@@ -205,7 +205,7 @@ def install(app, engine, broker, scope):
     @app.post("/v1/automation-rule")
     def automation_rule(body:Automation,authorization:str|None=Header(None)):
         # Only the existing pinned account and exact marketplace identity are allowed.
-        # ERP owns Shopee automation; TikTok/Lazada reuse the Seller rule and worker.
+        # Read and change the same Seller rule; no duplicate scheduler.
         with Session(engine) as db:
             try:
                 binding,actor=access(db,body,authorization)
@@ -219,7 +219,7 @@ def install(app, engine, broker, scope):
                     row=db.get(AutoOrderRule,(scope.account_id,binding.easyboss_id))
                     if row is not None and row.platform!=binding.platform:
                         raise Denied("automation_platform_mismatch")
-                    result=rule_view(row) if row is not None else None
+                    result={**rule_view(row),"orders":auto_order_api.public_orders(db,row)} if row is not None else None
                 elif body.operation=="preview":
                     result=auto_order_api.preview_rule(payload,broker,actor,db)
                 else:
@@ -286,6 +286,8 @@ def install(app, engine, broker, scope):
                 # EasyBoss auto-pack executor; the existing intent and shared
                 # fence still authorize the confirmed marketplace mutation.
                 if body.automatic:
+                    if automatic_owner(scope.account_id,binding.easyboss_id)!="erp":
+                        raise Denied("erp_automatic_executor_retired")
                     if (body.platform != "shopee" or body.method != "dropOff"
                             or body.address_id is not None or body.pickup_time_id is not None
                             or body.tracking_no is not None or active_source(scope.account_id,binding.easyboss_id)!="easyboss"):
