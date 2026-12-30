@@ -106,6 +106,7 @@ def test_export_no_raw_payloads_and_retains_freshness():
     assert projected["paymentMethod"] is None and projected["city"] is None
     assert r["seller_products"][0]["stock"] is None and r["seller_products"][0]["skus"][0]["stock"] is None
     assert [x["active"] for x in r["easyboss_shops"]]==[True,False,True]
+    assert r["seller_catalog_shops"]==["lazada:L","shopee:S"]
     assert contract.iso(None) is None
 
 @pytest.mark.parametrize("buyer,expected", [

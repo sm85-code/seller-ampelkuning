@@ -40,6 +40,10 @@ class Automation(Target):
     courier: str = Field("", max_length=100)
 
 
+class CatalogSync(Target):
+    status: Literal["onsale", "offline"]
+
+
 class Order(Target):
     order_number: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
 
@@ -112,6 +116,39 @@ def install(app, engine, broker, scope):
         if isinstance(exc,RateLimited):
             raise HTTPException(429,"upstream_rate_limited",headers={"Retry-After":str(exc.retry_after)}) from None
         raise HTTPException(409 if isinstance(exc,Denied) else 503,"action_not_verified") from None
+
+    @app.post("/v1/catalog-sync")
+    def catalog_sync(body:CatalogSync, authorization:str|None=Header(None)):
+        # Account-wide marketplace read refresh only: use the same queue, eligibility,
+        # actor permissions and audit as the Seller button. No listing mutation.
+        from seller import sync_api
+        with Session(engine) as db:
+            try:
+                try:
+                    scope.authenticate(authorization)
+                except Denied:
+                    raise HTTPException(401,"action_service_unauthorized") from None
+                binding=scope.binding(body.platform,body.store_id)
+                if binding.marketplace_id!=body.marketplace_shop_id:
+                    raise Denied("action_scope_mismatch")
+                a=account(db,scope)
+                directory=db.get(VerifiedStoreDirectory,(scope.account_id,body.platform),populate_existing=True)
+                expected={b.easyboss_id for b in scope.shops if b.platform==body.platform}
+                if not directory or not expected or set(directory.store_ids)!=expected:
+                    raise Denied("catalog_sync_scope_mismatch")
+                actor=db.get(User,a.owner_id,populate_existing=True)
+                if not actor or not actor.active or actor.role not in ("account_admin","super_admin"):
+                    raise Denied("action_actor_unavailable")
+                if is_hidden(db,scope.account_id,binding.platform,binding.easyboss_id):
+                    raise Denied("catalog_sync_store_hidden")
+                dataset=f"products:{body.platform}:{body.status}"
+                result=sync_api.queue(sync_api.RefreshInput(account_id=scope.account_id,dataset=dataset),actor,db)
+                return {"contract":"seller-erp-catalog-sync-v1","shop_id":binding.easyboss_id,
+                        "marketplace_shop_id":binding.marketplace_id,"dataset":dataset,"status":result["status"]}
+            except BrokerError as exc:
+                fail(exc)
+            finally:
+                db.rollback()
 
     @app.post("/v1/automation-rule")
     def automation_rule(body:Automation,authorization:str|None=Header(None)):
