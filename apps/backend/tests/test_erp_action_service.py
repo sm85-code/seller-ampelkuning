@@ -105,3 +105,33 @@ def test_erp_scoped_automation_reuses_existing_rule_and_worker(monkeypatch):
         assert (payload.account_id,payload.store_id,payload.platform,payload.confirm)==("A","T","tiktok",True)
         save.side_effect=Denied("test")
         assert c.post(url,json={**body,"operation":"save"},headers=HEADER).status_code==409
+
+
+def test_erp_catalog_sync_uses_account_queue_and_rejects_wrong_scope(monkeypatch):
+    from seller import sync_api
+    from seller.models import VerifiedStoreDirectory
+    db,scope,_,objects=setup()
+    objects[EasyBossAccount,"A"].owner_id="U"
+    objects[User,"U"]=SimpleNamespace(id="U",role="account_admin",active=True)
+    monkeypatch.setattr(api,"Session",lambda engine:db)
+    db.__enter__.return_value=db
+    monkeypatch.setattr(api,"is_hidden",lambda *a:False)
+    queue=Mock(return_value={"status":"queued"})
+    monkeypatch.setattr(sync_api,"queue",queue)
+    app=FastAPI()
+    api.install(app,None,MagicMock(),scope)
+    body={"platform":"shopee","store_id":"S","marketplace_shop_id":"10","status":"onsale"}
+    with TestClient(app) as c:
+        url="/v1/catalog-sync"
+        assert c.post(url,json=body).status_code==401
+        assert c.post(url,json={**body,"marketplace_shop_id":"99"},headers=HEADER).status_code==409
+        assert c.post(url,json={**body,"status":"orders"},headers=HEADER).status_code==422
+        assert not queue.called
+        result=c.post(url,json=body,headers=HEADER)
+        assert result.status_code==200 and result.json()["dataset"]=="products:shopee:onsale"
+        payload=queue.call_args.args[0]
+        assert payload.account_id=="A" and payload.dataset=="products:shopee:onsale"
+        assert "interval_minutes" not in payload.model_fields_set
+        objects[VerifiedStoreDirectory,("A","shopee")].store_ids=["S","other"]
+        assert c.post(url,json=body,headers=HEADER).status_code==409
+        assert queue.call_count==1

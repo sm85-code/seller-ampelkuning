@@ -289,6 +289,12 @@ def export_snapshot(db, scope, read_stores):
     account(db, scope)
     slots = {key: db.get(SyncDataset, (scope.account_id, key), populate_existing=True) for key in DATASETS}
     shops, shop_names = directory(db, scope, slots, read_stores)
+    # Same directory and manual/automatic visibility policy as the Seller catalog.
+    # Export a separate read-only membership set; retain raw rows and counts for history.
+    from seller.store_visibility import filter_records
+    catalog_shops = sorted(f'{p}:{r["shopId"]}' for p in PLATFORMS for r in
+        filter_records(db, scope.account_id, p, [{"platform": p, "shopId": s["easyboss_id"]}
+            for s in shops if s["platform"] == p]))
     orders, products = [], []
     seen_orders, seen_products = set(), set()
     for p in PLATFORMS:
@@ -340,6 +346,7 @@ def export_snapshot(db, scope, read_stores):
             "submit_platform_queues": submit_queues,
             "seller_active_badges": seller_active_badges,
             "complete_platforms": list(PLATFORMS), "easyboss_shops": shops, "seller_shop_names": shop_names,
+            "seller_catalog_shops": catalog_shops,
             "datasets": {k: slot_metadata(v) for k, v in slots.items()},
             "seller_orders": orders, "seller_products": products, "writes_enabled": False}
     if len(json.dumps(data, ensure_ascii=False).encode()) > MAX_EXPORT:
