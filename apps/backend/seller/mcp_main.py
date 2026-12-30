@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session as DB
 from seller.auth import configure, db_dep, audit
 from seller.models import EasyBossAccount
 from seller.easyboss import BrokerError, Denied
-from seller.mcp_oauth import router, principal, ISSUER, SCOPE, bounded_body, error
+from seller.mcp_oauth import router, principal, ISSUER, SCOPE, INTEGRATION_SCOPE, bounded_body, error
 from seller.mcp_catalog import ShopCategoryPage, CommissionSettings, Args, Empty, Stores, Orders, OrderDetail, Products, Reports, CollectBoxItems, RealTimeDay, WarehouseGoods, DetailedReport, DetailedProductSales, DraftList, DraftCounts, CATALOG, metadata, resolve
-from seller.mcp_read import run_account, list_accounts
+from seller.mcp_read import run_account, list_accounts, account_status
 from seller.order_system_reads import CONFIG_READS
 from seller.product_marketing_reads import PRODUCT_READS
 from seller.remaining_reads import REMAINING_READS
@@ -316,21 +316,57 @@ ROUTES={**{f"easyboss_native_{key}":key for key in REMAINING_READS | PRODUCT_REA
         "easyboss_native_product_sales":"report_product_sales","easyboss_native_store_report":"report_store_sales"}
 VERSIONS=("2025-11-25","2025-06-18","2025-03-26")
 
+# Integration is a distinct opt-in OAuth grant. Existing EasyBoss read/write
+# clients keep their complete account and tool access. The ERP grant reuses
+# only existing, verified marketplace tools; no generic XHR or admin tools.
+INTEGRATION_TOOLS = frozenset({
+    "easyboss_list_accounts", "easyboss_account_status", "easyboss_list_stores",
+    "easyboss_list_orders", "easyboss_get_order_detail", "easyboss_list_products",
+    "easyboss_get_product_detail", "easyboss_search_product_catalog",
+    "easyboss_list_tracking", "easyboss_get_tracking", "easyboss_get_reports",
+    "easyboss_native_finance_detail", "easyboss_native_export_orders",
+    "easyboss_sync_status", "easyboss_native_order_sync_status",
+    "easyboss_native_product_sync_status", "easyboss_native_sync_orders",
+    "easyboss_native_sync_order_numbers", "easyboss_native_sync_products",
+    PRODUCT_DETAIL, PRODUCT_WRITE, PRODUCT_TITLE, PRODUCT_ATTRIBUTE,
+    *ORDER_ACTIONS, *SYNC_TOOLS,
+})
+
+
+def tool_allowed(name, scope):
+    if scope == INTEGRATION_SCOPE:
+        return name in INTEGRATION_TOOLS
+    return name not in WRITE_TOOLS | SYNC_TOOLS or scope == SCOPE
+
+
+def integration_account(db):
+    account_id = os.getenv("SELLER_ERP_MCP_ACCOUNT_ID", "").strip()
+    account = db.get(EasyBossAccount, account_id)
+    if not account_id or not account or account.state != "active" or not account.read_enabled:
+        raise Denied("Akun integrasi tidak tersedia")
+    return account
+
+
 def directory(scope):
     return [{"name":name,"description":desc,"inputSchema":schema.model_json_schema(),
              "annotations":{"readOnlyHint":name not in WRITE_TOOLS | SYNC_TOOLS,"destructiveHint":name in WRITE_TOOLS,"idempotentHint":name not in WRITE_TOOLS | SYNC_TOOLS,"openWorldHint":True},
              "securitySchemes":[{"type":"oauth2","scopes":[scope]}],
              "_meta":{"securitySchemes":[{"type":"oauth2","scopes":[scope]}]}}
-            for name,(schema,desc) in TOOLS.items() if name not in WRITE_TOOLS | SYNC_TOOLS or scope==SCOPE]
+            for name,(schema,desc) in TOOLS.items() if tool_allowed(name, scope)]
 
 def invoke(db,broker,user,name,arguments,scope):
     account_id=None
     outcome="denied"
     operation=name if name in TOOLS else "mcp_unknown_tool"
     try:
-        if not user.active or user.role!="super_admin" or name not in TOOLS or (name in WRITE_TOOLS | SYNC_TOOLS and scope!=SCOPE):
+        if not user.active or user.role!="super_admin" or name not in TOOLS or not tool_allowed(name, scope):
             raise Denied("Tool tidak diizinkan")
         args=TOOLS[name][0].model_validate(arguments)
+        scoped_account = None
+        if scope == INTEGRATION_SCOPE:
+            scoped_account = integration_account(db)
+            if name != "easyboss_list_accounts" and args.account_id != scoped_account.id:
+                raise Denied("Akun di luar integrasi")
         if name in NATIVE_ACTIONS or name in NATIVE_STATUS:
             account_id=args.account_id if db.get(EasyBossAccount,args.account_id) else None
             value=execute_native(db,broker,user,name,args)
@@ -379,7 +415,7 @@ def invoke(db,broker,user,name,arguments,scope):
         elif name in (PRODUCT_DETAIL, PRODUCT_WRITE, PRODUCT_TITLE, PRODUCT_ATTRIBUTE):
             value=execute_product(db,broker,user,args,write=name in (PRODUCT_WRITE,PRODUCT_TITLE,PRODUCT_ATTRIBUTE),channel="mcp")
         elif name=="easyboss_list_accounts":
-            value={"accounts":list_accounts(db)}
+            value={"accounts": [account_status(db, scoped_account)] if scoped_account else list_accounts(db)}
         elif name=="easyboss_catalog_search":
             query=args.query.casefold()
             matches=[metadata(k) for k,b in CATALOG.items() if query in (k+" "+b.path+" "+b.domain+" "+b.description).casefold()]
