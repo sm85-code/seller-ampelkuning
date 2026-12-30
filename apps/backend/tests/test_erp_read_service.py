@@ -276,6 +276,8 @@ def test_submit_platform_queue_and_verified_income_projection():
         assert len(contract.export_snapshot(db, sc, Mock())["submit_platform_queues"]["shopee"]) == 1
     objects[key] = cache([row, row])
     assert contract.export_snapshot(db, sc, Mock())["submit_platform_queues"]["shopee"] is None
+    objects[key] = cache([{**row, "opOrderPackageId": "invalid id"}])
+    assert contract.export_snapshot(db, sc, Mock())["submit_platform_queues"]["shopee"] is None
     objects[key] = cache([])
     assert contract.export_snapshot(db, sc, Mock())["submit_platform_queues"]["shopee"] == []
 
@@ -285,7 +287,7 @@ def test_active_badges_follow_seller_lifecycle_and_newer_queue():
     db, sc, slots, objects = setup()
     old = slots["orders:shopee"]
     old.snapshot[0].update(order_status="to_process", gmtOrderStart="2026-11-01 10:00:00")
-    newer = {**old.snapshot[0], "order_status": "to_ship"}
+    newer = {**old.snapshot[0], "order_status": "to_ship", "gmtPrintWaybill": "2026-12-30 12:00:00"}
     wait = cache([newer])
     wait.synced_at = old.synced_at + timedelta(minutes=1)
     objects[SyncDataset, ("A", "orders:shopee:waitProcess")] = wait
@@ -298,3 +300,17 @@ def test_active_badges_follow_seller_lifecycle_and_newer_queue():
     assert badges["tiktok"]["submit"] is None
     assert badges["lazada"]["lifecycle"][0]["status"] == "shipping"
     assert "private" not in str(badges)
+    row = next(r for r in data["seller_orders"] if r["platform"] == "shopee")
+    assert row["label_printed_at"] == "2026-12-30T04:00:00+00:00"
+
+
+def test_active_badges_verified_empty_marketplace(monkeypatch):
+    from seller import sync_engine
+    db, sc, slots, _ = setup()
+    sc = contract.Scope(sc.account_id, sc.token_sha256, (sc.shops[0],))
+    stamp = now()
+    monkeypatch.setattr(sync_engine, "empty_store_stamp", lambda *_: stamp)
+    badge, submit, merged = contract.seller_order_badges(db, sc, "tiktok", None)
+    assert badge == {"lifecycle": [], "submit": []}
+    assert submit == merged == []
+
