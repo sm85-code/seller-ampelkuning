@@ -94,13 +94,13 @@ def test_provider_native_contract(kind,monkeypatch):
     captured=[]
     def plan(b,c,k,args):
         captured.append((k,args.model_dump()))
-        return {"orders":ORDER_SYNC,"order_numbers":ORDER_NUMBER_SYNC,"products":PRODUCT_SYNC}[k],{}
+        return {"orders":ORDER_SYNC,"order_numbers":ORDER_NUMBER_SYNC,"products":PRODUCT_SYNC}[k],({"rsyncDays":str(args.days)} if k=="orders" else {})
     monkeypatch.setattr(ctx,"plan",plan)
     monkeypatch.setattr(ctx,"store_check",lambda b,c,args: captured.append(("verified_store",args.store_id)))
     path,fields=ctx.provider_plan(None,[],"A",t)
     assert path=={"orders":ORDER_SYNC,"order_numbers":ORDER_NUMBER_SYNC,"products":PRODUCT_SYNC}[kind]
     if kind=="orders":
-        assert captured[-1][1]["days"]==30 and set(fields)=={"gmtStartModified","gmtEndModified"}
+        assert captured[-1][1]["days"]==30 and fields=={"rsyncDays":"30"}
     elif kind=="order_numbers":
         assert captured[-1][1]["order_numbers"]==["N1","N2"]
     else:
@@ -240,3 +240,29 @@ def test_fail_closed_before_dispatch(prepared,monkeypatch,mode):
         d.commit()
         assert ctx.process_one(d,env.broker)
         assert job.status=="failed"
+
+
+def test_targeted_catalog_worker_preserves_account_stamp(prepared, monkeypatch):
+    env,_=prepared
+    ds="products:shopee:onsale"
+    def read(d,b,aid,key,args):
+        if key=="stores":
+            return {"stores":[{"shopId":"A"}],"complete":True,"total":1}
+        return {"products":[{"shopId":"A","itemId":"P","platformItemId":"I",
+                             "status":"onsale","stock_source":"unverified"}],
+                "complete":True,"total":1}
+    monkeypatch.setattr(eng,"run_account",read)
+    with DB(env.db) as d:
+        job=enqueue(d,target("products"))
+        job.state={**job.state,"phase":"local"}
+        job.status="running"
+        eng.enqueue(d,"A",ds)
+        slot=d.get(SyncDataset,("A",ds))
+        old=now()-timedelta(days=1)
+        slot.marketplace_synced_at=old
+        d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        d.refresh(slot)
+        assert slot.status=="failed"
+        assert slot.error_code=="marketplace_stock_unverified"
+        assert mp.utc(slot.marketplace_synced_at)==mp.utc(old)

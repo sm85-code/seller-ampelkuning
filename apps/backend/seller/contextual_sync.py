@@ -177,11 +177,6 @@ def provider_plan(broker, cookies, aid, target):
     if target["kind"] == "products":
         store_check(broker, cookies, args)
     path, fields = plan(broker, cookies, target["kind"], args)
-    if target["kind"] == "orders":
-        from zoneinfo import ZoneInfo
-        end = now().astimezone(ZoneInfo("Asia/Jakarta"))
-        fields.update(gmtStartModified=(end-timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
-                      gmtEndModified=end.strftime("%Y-%m-%d %H:%M:%S"))
     return path, fields
 
 
