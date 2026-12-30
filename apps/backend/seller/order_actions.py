@@ -5,7 +5,7 @@ No generic caller-controlled URL or payload.
 """
 import base64
 from hashlib import sha256
-from seller.shipping_contract import OPTIONS, SAVE, PROVIDERS, SHOPEE_NOT_READY, ShippingInputError, ShippingConflict, ShippingResultError, ShippingPendingError, validate_saved, response_summary, form_fields, shipping_plan, shopee_options, validate_arranged, issue_intent, verify_intent
+from seller.shipping_contract import OPTIONS, SAVE, PROVIDERS, SHOPEE_NOT_READY, ShippingInputError, ShippingConflict, ShippingResultError, ShippingPendingError, ShippingRejectedError, validate_saved, response_summary, result_category, form_fields, shipping_plan, shopee_options, validate_arranged, issue_intent, verify_intent
 import json
 import logging
 import re
@@ -148,7 +148,7 @@ def xhr(broker, cookies, key, order_id, package_id=None, tab="all", params=None)
     if key == "options" and result.get("errors"):
         raise ShippingInputError(SHOPEE_NOT_READY)
     if key in ("save","arrange"):
-        logger.warning("EasyBoss write response stage=%s schema=%s",key,response_summary(result))
+        logger.warning("EasyBoss write response stage=%s category=%s schema=%s",key,result_category(result),response_summary(result))
     if key == "save":
         validate_saved(result)
     elif key!="arrange" and result.get("result") is not True and result.get("result") != "success":
@@ -386,6 +386,8 @@ def _execute_once(db, broker, user, action: Action, target, *, channel, recovery
                             if arranged(row,info) or not confirm_readback(broker,cookies,target,pid,info.get("platform")):
                                 if isinstance(exc,ShippingPendingError):
                                     pending_tracking=True
+                                    raise
+                                if auto_generation is not None and isinstance(exc,ShippingRejectedError):
                                     raise
                                 raise ShippingResultError("Hasil proses EasyBoss belum terverifikasi. Tunggu pemeriksaan status sebelum mencoba ulang.") from None
                         if shared is not None:
