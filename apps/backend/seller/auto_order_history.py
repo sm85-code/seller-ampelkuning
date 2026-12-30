@@ -27,6 +27,9 @@ def history(db, account_id, store_id):
                 continue
             item = result[row.order_id] = dict(order_id=row.order_id, attempts=0,
                 state="failed", reason="interrupted", updated_at=row.created_at, marked=False, observed=False)
+        # A positively verified or cancelled order cannot be reopened by a later stale error.
+        if item["state"] in TERMINAL:
+            continue
         if row.operation == "order_auto_attempt" and auto:
             item.update(attempts=item["attempts"]+1, state="failed", reason="interrupted",
                         updated_at=row.created_at, marked=True)
@@ -53,6 +56,8 @@ def due(item):
     if item["state"] == "review" and not item["observed"]:
         return True
     delay = 60 if item["state"] == "review" else 30 if item["state"] == "waiting_tracking" else BACKOFF[min(max(item["attempts"]-1, 0), MAX_ATTEMPTS-1)]
+    if item["reason"] == "status_unavailable":
+        delay = max(delay, 30)
     return now() >= item["updated_at"].replace(tzinfo=timezone.utc) + timedelta(minutes=delay)
 
 

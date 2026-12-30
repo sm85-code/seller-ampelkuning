@@ -463,6 +463,8 @@ def test_automation_ledger_history_and_identity(rules,monkeypatch):
         assert ledger.due(new)
         ledger.event(d,rule,"NEW","verified","confirmed")
         assert not ledger.due(ledger.history(d,"A","A")["NEW"])
+        ledger.event(d,rule,"NEW","failed","unconfirmed")
+        assert ledger.history(d,"A","A")["NEW"]["state"]=="verified"
         for rows in ([],[candidate(shopId="B")],[candidate(platform="shopee")],
                      [candidate(platformOrderSn="OTHER")],[candidate(),candidate()]):
             with pytest.raises(BrokerError):
@@ -480,7 +482,7 @@ def test_automation_ledger_history_and_identity(rules,monkeypatch):
 @pytest.mark.parametrize("scenario,expected,attempts",[
     ("ready","failed",2),("cancelled","cancelled",1),("processed","verified",1),
     ("capped","review",4),("pending","review",1),("review","review",1),
-    ("unavailable","failed",1),("rate","failed",1),("booked","waiting_tracking",1),
+    ("unavailable","failed",1),("rate","failed",1),("booked","waiting_tracking",1),("queue_missing","failed",1),
 ])
 def test_automation_reconciliation_before_retry(rules,monkeypatch,scenario,expected,attempts):
     from seller import auto_order_history as ledger
@@ -503,6 +505,8 @@ def test_automation_reconciliation_before_retry(rules,monkeypatch,scenario,expec
     monkeypatch.setattr(ao,"run_account",reader)
     monkeypatch.setattr(actions,"execute",execute)
     monkeypatch.setattr(ledger,"now",lambda:now()+timedelta(hours=2))
+    if scenario=="queue_missing":
+        state["orders"]={"total":0,"complete":True,"orders":[]}
     with Session(env.db) as d:
         rule=d.get(AutoOrderRule,("A","A"))
         for _ in range(4 if scenario=="capped" else 1):
@@ -517,6 +521,7 @@ def test_automation_reconciliation_before_retry(rules,monkeypatch,scenario,expec
         assert row["state"]==expected and row["attempts"]==attempts
         assert calls==([("read","ORDER-A"),("write","ORDER-A")] if scenario=="ready" else [("read","ORDER-A")])
         if scenario=="ready": assert row["reason"]=="rejected"
+        if scenario=="queue_missing": assert row["reason"]=="queue_unavailable"
 
 
 def test_automation_pending_response(rules,monkeypatch):

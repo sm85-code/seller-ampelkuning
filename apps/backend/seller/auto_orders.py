@@ -194,6 +194,7 @@ def run_one(db,broker,cache=None,heartbeat=lambda:None):
                 stage="order_scan"
                 ledger=history(db,*key)
                 excluded=set(ledger)
+                ready_for_retry=set()
                 for order,item in ledger.items():
                     if not due(item):
                         continue
@@ -212,9 +213,13 @@ def run_one(db,broker,cache=None,heartbeat=lambda:None):
                             event(db,rule,order,"review","tracking_unconfirmed")
                         else:
                             excluded.discard(order)
+                            ready_for_retry.add(order)
                     else:
                         event(db,rule,order,state,reason)
                 orders,complete=scan(db,broker,rule,cache,heartbeat,excluded)
+                # A stale queue or busy intent must not trigger a fresh read every cycle.
+                for order in ready_for_retry.difference(orders):
+                    event(db,rule,order,"failed","queue_unavailable")
                 result.update(eligible=len(orders),scan_complete=complete)
                 for index,order in enumerate(orders):
                     heartbeat()

@@ -18,6 +18,37 @@ TARGET={"account_id":"A","store_id":"A","order_id":"ORDER-A"}
 PATH="/api/dashboard/order-actions/arrange"
 KEY=("A","A","ORDER-A")
 
+@pytest.mark.parametrize("response,processed,expected",[
+    ({"result":"fail"},False,"rejected"),
+    ({"result":"success"},False,"unknown"),
+    ({"result":"success"},True,"verified"),
+    ({"result":"failure"},True,"verified"),
+])
+def test_auto_bare_acknowledgment_requires_exact_readback(upstream,response,processed,expected):
+    from seller.models import AutoOrderRule,User
+    from seller.order_actions import execute
+    from seller.shipping_contract import ShippingRejectedError
+    env,_,mode,seen=upstream
+    mode["result"]=response
+    mode["after"]=native(processed=True) if processed else None
+    with DB(env.db) as d:
+        d.add(AutoOrderRule(account_id="A",store_id="A",platform="tiktok",enabled=True,
+            actor_id="admin",generation="GEN",start_hour=0,end_hour=24,courier=""))
+        d.commit()
+        user=d.get(User,"admin")
+        target=ArrangeOrder(**TARGET)
+        dry=execute(d,env.broker,user,"arrange",target,channel="system",auto_generation="GEN")
+        confirmed=target.model_copy(update={"dry_run":False,"confirm":True,"intent_token":dry["intent_token"]})
+        if expected=="verified":
+            assert execute(d,env.broker,user,"arrange",confirmed,channel="system",auto_generation="GEN")["arranged"]
+        else:
+            with pytest.raises(ShippingRejectedError if expected=="rejected" else ShippingResultError):
+                execute(d,env.broker,user,"arrange",confirmed,channel="system",auto_generation="GEN")
+        assert d.get(OrderWriteIntent,KEY)
+        assert ("search","all") in seen
+        assert sum(k=="arrange" for k,_ in seen)==1
+
+
 def test_native_result_contract():
     from seller.shipping_contract import result_category,ShippingRejectedError
     assert [result_category(x) for x in ({},{"result":True},{"result":"success"},{"result":False},{"result":"fail"},{"result":"unexpected"})]==["missing","positive","positive","negative","negative","unrecognized"]
