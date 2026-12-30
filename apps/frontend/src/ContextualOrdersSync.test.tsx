@@ -24,7 +24,7 @@ it('queues individual, checked and all orders with explicit confirmation',async(
  }))
  render(<Dashboard account={account} menu="orders" canSync/>)
  await screen.findByText('ONE')
- fireEvent.click(screen.getAllByRole('button',{name:'Sinkronkan',exact:true})[0])
+ fireEvent.click(screen.getAllByRole('button',{name:'Sinkronkan'})[0])
  const confirm=()=>fireEvent.click(within(screen.getByRole('dialog',{name:'Konfirmasi tindakan'})).getByRole('button',{name:'Konfirmasi'}))
  expect(writes).toHaveLength(0);confirm()
  await waitFor(()=>expect(writes).toHaveLength(1))
