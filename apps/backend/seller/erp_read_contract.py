@@ -225,6 +225,56 @@ def project_list(row, platform, scope, *, product=False):
     return result
 
 
+def seller_order_badges(db, scope, p, baseline_slot):
+    """Same complete cached rows, overlay and lifecycle mapping as Seller's badges.
+    Read only: never schedule a refresh from the ERP service.
+    """
+    from seller.order_totals import filter_rows, merged_rows, lifecycle_tab
+    from seller.store_visibility import filter_records
+    from seller.sync_engine import empty_store_stamp
+
+    allowed = {b.easyboss_id for b in scope.shops if b.platform == p}
+    def cached(slot):
+        try:
+            rows = slot_rows(slot)
+            stamp = slot.synced_at
+        except ContractError:
+            # A verified nonempty service directory cannot be an empty marketplace.
+            stamp = empty_store_stamp(db, scope.account_id, p) if not allowed else None
+            rows = [] if stamp is not None else None
+        if rows is not None:
+            rows = filter_rows(filter_records(db, scope.account_id, p, rows), p, allowed, "", None)
+        if rows is not None:
+            try:
+                for row in rows:
+                    for key in ("shopId", "platformOrderSn", "opOrderPackageId"):
+                        identity(row[key])
+            except ContractError:
+                return None, None
+        return rows, stamp
+
+    baseline, stamp = cached(baseline_slot)
+    active = {}
+    for stage in ("waitProcess", "submitPlatform"):
+        slot = db.get(SyncDataset, (scope.account_id, f"orders:{p}:{stage}"), populate_existing=True)
+        part, qstamp = cached(slot)
+        active[stage] = (part, qstamp, False, False)
+    merged = merged_rows(db, scope.account_id, baseline, stamp, active, "all")
+    submit = active["submitPlatform"][0]
+    states = {"waitProcess": "to_process", "waitShip": "to_ship", "waitReceiverConfirm": "shipping"}
+
+    def badge(row, status):
+        return {"shopId": identity(row["shopId"]), "platformOrderSn": identity(row["platformOrderSn"]),
+                "opOrderPackageId": identity(row["opOrderPackageId"]), "status": status,
+                "gmtOrderStart": scalar(row, "gmtOrderStart"), "logisticsCompany": scalar(row, "logisticsCompany"),
+                "logisticsNo": scalar(row, "logisticsNo"), "trackingNo": scalar(row, "trackingNo")}
+
+    lifecycle = None if merged is None else [
+        badge(row, states[stage]) for row in merged if (stage := lifecycle_tab(row)) in states]
+    confirmation = None if submit is None else [badge(row, "submit_platform") for row in submit]
+    return {"lifecycle": lifecycle, "submit": confirmation}, submit, merged
+
+
 def export_snapshot(db, scope, read_stores):
     account(db, scope)
     slots = {key: db.get(SyncDataset, (scope.account_id, key), populate_existing=True) for key in DATASETS}
@@ -253,25 +303,32 @@ def export_snapshot(db, scope, read_stores):
     # Authoritative account/store/order/package-scoped local print receipts.
     # The overlay exports both seller_printed_at and the latest native/Seller
     # label_printed_at; never trust a cached client-supplied Seller receipt.
-    orders = attach_prints(db, scope.account_id, {"orders":orders})["orders"]
     # submitPlatform is a separate EasyBoss queue, not a lifecycle status.
-    # Reuse its already-scheduled snapshots; absence/failure must not become zero.
+    # Reuse its already-scheduled complete snapshots; missing data is unknown.
     submit_queues = {}
+    seller_active_badges = {}
+    native_prints = {}
     for p in PLATFORMS:
-        slot = db.get(SyncDataset, (scope.account_id, f"orders:{p}:submitPlatform"), populate_existing=True)
-        if slot is None or slot.status != "success" or slot.error_code or slot.marketplace_error:
+        seller_active_badges[p], submit, merged = seller_order_badges(db, scope, p, slots[f"orders:{p}"])
+        for row in merged or []:
+            key = (p, identity(row["shopId"]), identity(row["platformOrderSn"]), identity(row["opOrderPackageId"]))
+            native_prints[key] = scalar(row, "gmtPrintWaybill")
+        if submit is None:
             submit_queues[p] = None
             continue
-        try:
-            queue = [project_list(row, p, scope) for row in slot_rows(slot)]
-            keys = [(row["shopId"], row["opOrderPackageId"]) for row in queue]
-            if len(keys) != len(set(keys)):
-                raise ContractError("duplicate_submit_package")
-            submit_queues[p] = attach_prints(db, scope.account_id, {"orders":queue})["orders"]
-        except ContractError:
-            submit_queues[p] = None
+        # Identities and duplicates were validated by the shared cache reader.
+        queue = [project_list(row, p, scope) for row in submit]
+        submit_queues[p] = attach_prints(db, scope.account_id, {"orders":queue})["orders"]
+    # Use the same newer queue overlay as Seller for native print timestamps,
+    # without changing order identities, business data, or write ownership.
+    for row in orders:
+        key = (row["platform"], row["shopId"], row["platformOrderSn"], row["opOrderPackageId"])
+        if key in native_prints:
+            row["gmtPrintWaybill"] = native_prints[key]
+    orders = attach_prints(db, scope.account_id, {"orders":orders})["orders"]
     data = {"contract": "seller-erp-snapshot-v1", "account_id": scope.account_id,
             "submit_platform_queues": submit_queues,
+            "seller_active_badges": seller_active_badges,
             "complete_platforms": list(PLATFORMS), "easyboss_shops": shops,
             "datasets": {k: slot_metadata(v) for k, v in slots.items()},
             "seller_orders": orders, "seller_products": products, "writes_enabled": False}
