@@ -5,7 +5,7 @@ permission is limited to synchronization only. Never dispatch an uncertain
 request a second time. A provider completion and local snapshot publication
 must both be observed before showing success.
 """
-from datetime import timedelta, timezone
+from datetime import timedelta
 from hashlib import sha256
 import json
 from typing import Annotated, Literal
@@ -18,9 +18,9 @@ from seller.easyboss import AccountContext, BrokerError, Denied, RateLimited
 from seller.mcp_oauth import expired
 from seller.models import EasyBossAccount, MarketplacePull, Session, SyncDataset, User, VerifiedStoreDirectory, now
 from seller.native_actions import NativeOrderSync, NativeOrderNumberSync, NativeProductSync, plan, store_check
-from seller.marketplace_pull import order_state, order_finished, product_state, stamp_changed, utc, dispatch_sync, order_baseline, order_advanced, order_end, order_diagnostics
+from seller.marketplace_pull import order_state, order_finished, product_state, stamp_changed, utc, dispatch_sync, order_baseline, order_advanced, order_end, order_diagnostics, order_without_operation_evidence
 from seller.store_visibility import is_hidden
-from seller.sync_engine import DATASETS, PLATFORMS, eligible, enqueue_many
+from seller.sync_engine import DATASETS, PLATFORMS, eligible, enqueue_many, default_interval
 
 ID = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")]
 ACTIVE = ("queued", "running")
@@ -134,19 +134,24 @@ def snapshot_progress(slots, *, marketplace=False, pull=None, manual_active=Fals
                 queued = queued or not running
     stage = "running" if running else "queued" if queued else "failed" if failed else "success" if done == total else None
     reason = ("Waktu Verifikasi Marketplace Habis" if expired_pull else "Sinkronisasi Belum Terverifikasi") if stage == "failed" else None
-    if (marketplace and pull and pull.scope == "orders" and pull.status == "failed"
-            and pull.state.get("no_operation_evidence") and not retrying and not manual_active):
+    if (marketplace and order_without_operation_evidence(pull)
+            and not retrying and not manual_active):
         # Don't call the native attempt successful or move its timestamp.
         # Show a neutral warning only if every local snapshot in scope is
         # complete, recent and free of real read/store errors.
-        cutoff = now() - timedelta(minutes=15)
+        stamp_now = now()
         if (len(present) == len(slots) and present and all(
-                s.status == "success" and not s.error_code and not s.marketplace_failed_stores
+                ((s.status == "success" and not s.error_code)
+                 # Old workers marked a successful local publication failed
+                 # solely because the native operation was unverified.
+                 or (s.status == "failed" and s.error_code == s.marketplace_error == "marketplace_unverified"))
+                and not s.marketplace_failed_stores
                 and s.marketplace_error in (None,"marketplace_pending","marketplace_unverified")
-                and s.synced_at and utc(s.synced_at) > cutoff
+                and s.synced_at and utc(s.synced_at) > stamp_now - timedelta(
+                    minutes=(s.interval_minutes if s.interval_minutes is not None else default_interval(s.dataset)) + 10)
                 for s in present)):
-            local_stamp = min(utc(s.synced_at) for s in present).astimezone(timezone(timedelta(hours=7)))
-            stage, reason = None, "Data Diperbarui " + local_stamp.strftime("%d/%m/%Y %H.%M WIB") + " · Sinkron Marketplace Belum Terverifikasi"
+            # snapshot_at already supplies the separate local data timestamp.
+            stage, reason = None, "Sinkron Marketplace Belum Terverifikasi"
         elif stage not in ACTIVE:
             stage, reason = "failed", "Sinkronisasi Belum Terverifikasi"
     return {"synced": stamp is not None, "synced_at": stamp.isoformat() if stamp else None,

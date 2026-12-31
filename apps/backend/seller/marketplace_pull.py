@@ -240,6 +240,28 @@ def order_finished(before, progress, shops, *, active_observed=False, dispatched
     return True, failures
 
 
+def order_without_operation_evidence(pull):
+    """Recognize new and legacy unverified order pulls, never native success."""
+    if not pull or pull.scope != 'orders' or pull.status != 'failed':
+        return False
+    state = pull.state
+    if state.get('error') != 'marketplace_unverified':
+        return False
+    if 'no_operation_evidence' in state:
+        return state['no_operation_evidence'] is True
+    # Older workers recorded these diagnostics but did not persist the flag.
+    # Require all evidence explicitly; missing or contradictory data is not
+    # sufficient. No migration or modification of the historical pull.
+    observed = state.get('last_observed')
+    return (state.get('dispatch_accepted') is True
+            and state.get('active_observed') is False
+            and isinstance(observed, dict)
+            and observed.get('progress') == 100
+            and observed.get('completion_advanced') == 0
+            and state.get('failed') == [])
+
+
+
 def fixed_order_fields():
     # Use the fixed-day form used by the successful contextual sync.
     # Do not send competing explicit WIB range bounds with a day preset.
@@ -379,6 +401,8 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
             # lightweight checkpoint, independent of dataset due times.
             db.commit()
             return 'pending',None,[],None
+    if domain == 'orders':
+        state.setdefault('no_operation_evidence', False)
     db.commit()
 
     def save(state, status='running'):

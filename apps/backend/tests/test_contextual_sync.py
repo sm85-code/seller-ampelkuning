@@ -575,7 +575,7 @@ def test_order_warning_requires_fresh_local_success_and_no_operation_evidence(pr
                                                   "retryable":mode=="retrying"})
         d.add(pull)
         if mode=="stale":
-            slot.synced_at=t-timedelta(minutes=16)
+            slot.synced_at=t-timedelta(minutes=41)
         elif mode=="local_error":
             slot.status="failed";slot.error_code="upstream_unavailable"
         elif mode=="store_error":
@@ -586,7 +586,7 @@ def test_order_warning_requires_fresh_local_success_and_no_operation_evidence(pr
         result=ctx.snapshot_progress([slot,None] if mode=="missing" else [slot],marketplace=True,pull=pull,manual_active=mode=="active_manual")
         if mode in ("fresh","no_native_stamp"):
             assert result["progress_status"] is None and not result["pending"]
-            assert "Data Diperbarui" in result["reason"] and "Belum Terverifikasi" in result["reason"]
+            assert result["reason"]=="Sinkron Marketplace Belum Terverifikasi"
             assert result["synced"]==(mode=="fresh")
             assert result["progress_done"]<result["progress_total"]
             assert result["snapshot_at"]==ctx.utc(slot.synced_at).isoformat()
@@ -594,7 +594,7 @@ def test_order_warning_requires_fresh_local_success_and_no_operation_evidence(pr
         elif mode=="retrying":
             assert result["progress_status"]=="queued" and result["pending"]
         else:
-            assert result["reason"] is None or "Data Diperbarui" not in result["reason"]
+            assert result["reason"]!="Sinkron Marketplace Belum Terverifikasi"
             if mode in ("stale","local_error","store_error","missing","real_failure"):
                 assert result["progress_status"]=="failed"
 
@@ -616,5 +616,75 @@ def test_historical_manual_success_does_not_hide_fresh_order_warning(prepared,mo
                               finished_at=t,state={"error":"marketplace_unverified","no_operation_evidence":True}))
         d.commit()
         item=ctx.status(d,"A","orders")[0]
-        assert item["progress_status"] is None and "Data Diperbarui" in item["reason"]
+        assert item["progress_status"] is None and item["reason"]=="Sinkron Marketplace Belum Terverifikasi"
         assert item["synced_at"]==old.isoformat() and not item["pending"]
+
+
+@pytest.mark.parametrize("interval,age,warning",[
+    (30,25,True),(30,39,True),(30,40,False),(30,41,False),
+    (5,14,True),(5,16,False),(None,25,True),(None,41,False),
+])
+def test_order_warning_freshness_follows_each_slot_schedule(prepared,monkeypatch,interval,age,warning):
+    env,_=prepared
+    t=now()
+    monkeypatch.setattr(ctx,"now",lambda:t)
+    with DB(env.db) as d:
+        slots=eng.enqueue_many(d,"A",["orders:shopee","orders:tiktok","orders:lazada"])
+        old=t-timedelta(hours=1)
+        for slot in slots:
+            slot.status="success";slot.synced_at=t-timedelta(minutes=2);slot.updated_at=t
+            slot.marketplace_synced_at=old;slot.marketplace_error="marketplace_unverified"
+            slot.snapshot=[];slot.row_count=0
+        slots[1].interval_minutes=interval
+        slots[1].synced_at=t-timedelta(minutes=age)
+        pull=MarketplacePull(account_id="A",scope="orders",status="failed",started_at=old,
+                             finished_at=t,state={"error":"marketplace_unverified","no_operation_evidence":True})
+        d.add(pull);d.commit()
+        for group in (slots,[slots[1]]):
+            view=ctx.snapshot_progress(group,marketplace=True,pull=pull)
+            assert view["progress_status"]==(None if warning else "failed")
+            assert view["reason"]==("Sinkron Marketplace Belum Terverifikasi" if warning else "Sinkronisasi Belum Terverifikasi")
+            assert not view["pending"]
+            assert view["synced_at"]==old.isoformat()
+            assert view["snapshot_at"]==max(ctx.utc(slot.synced_at) for slot in group).isoformat()
+
+
+@pytest.mark.parametrize("variant,warning",[
+    ("legacy",True),("explicit_false",False),("not_accepted",False),("active",False),
+    ("progress",False),("advanced",False),("failed_store",False),("missing_observed",False),
+    ("missing_active",False),("missing_failed",False),("other_error",False),
+    ("local_error",False),("store_error",False),("stale",False),
+])
+def test_legacy_failed_order_snapshot_warning_without_migration(prepared,monkeypatch,variant,warning):
+    env,_=prepared
+    t=now()
+    monkeypatch.setattr(ctx,"now",lambda:t)
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,"A","orders:shopee")
+        slot.status="failed";slot.error_code=slot.marketplace_error="marketplace_unverified"
+        slot.synced_at=t-timedelta(minutes=25);slot.updated_at=t
+        slot.marketplace_synced_at=t-timedelta(hours=1)
+        slot.snapshot=[];slot.row_count=0
+        state={"error":"marketplace_unverified","dispatch_accepted":True,"active_observed":False,
+               "last_observed":{"progress":100,"completion_advanced":0},"failed":[]}
+        if variant=="explicit_false": state["no_operation_evidence"]=False
+        elif variant=="not_accepted": state["dispatch_accepted"]=False
+        elif variant=="active": state["active_observed"]=True
+        elif variant=="progress": state["last_observed"]["progress"]=99
+        elif variant=="advanced": state["last_observed"]["completion_advanced"]=1
+        elif variant=="failed_store": state["failed"]=["A"]
+        elif variant=="missing_observed": state.pop("last_observed")
+        elif variant=="missing_active": state.pop("active_observed")
+        elif variant=="missing_failed": state.pop("failed")
+        elif variant=="other_error": state["error"]="marketplace_store_failed"
+        elif variant=="local_error": slot.error_code="upstream_unavailable"
+        elif variant=="store_error": slot.marketplace_failed_stores=["A"]
+        elif variant=="stale": slot.synced_at=t-timedelta(minutes=41)
+        pull=MarketplacePull(account_id="A",scope="orders",status="failed",started_at=t-timedelta(minutes=25),
+                             finished_at=t-timedelta(minutes=10),state=state)
+        d.add(pull);d.commit()
+        view=ctx.snapshot_progress([slot],marketplace=True,pull=pull)
+        assert view["progress_status"]==(None if warning else "failed")
+        assert view["reason"]==("Sinkron Marketplace Belum Terverifikasi" if warning else "Sinkronisasi Belum Terverifikasi")
+        assert view["snapshot_at"]==ctx.utc(slot.synced_at).isoformat()
+        assert slot.status=="failed" and pull.status=="failed" and pull.state==state

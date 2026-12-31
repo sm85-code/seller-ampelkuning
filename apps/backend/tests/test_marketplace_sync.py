@@ -1035,6 +1035,9 @@ def test_automatic_unverified_retry_has_bounded_dispatch_and_preserves_timestamp
                 assert mp.utc(slot.marketplace_synced_at)==confirmed
                 assert slot.marketplace_error=='marketplace_unverified'
                 assert slot.error_code==('marketplace_unverified' if fail_count else None)
+                if fail_count:
+                    assert pull.state['no_operation_evidence'] is False
+                    assert not mp.order_without_operation_evidence(pull)
                 if not fail_count:
                     assert pull.state['no_operation_evidence']
                     assert eng.fresh_slot(d,'A',slot.dataset) is not None
@@ -1044,7 +1047,7 @@ def test_automatic_unverified_retry_has_bounded_dispatch_and_preserves_timestamp
                     assert metadata['marketplace_synced_at']==slot.marketplace_synced_at.isoformat()
                     view=ctx.snapshot_progress([slot],marketplace=True,pull=pull)
                     assert view['progress_status'] is None and not view['pending']
-                    assert 'Data Diperbarui' in view['reason'] and 'Belum Terverifikasi' in view['reason']
+                    assert view['reason']=='Sinkron Marketplace Belum Terverifikasi'
 
 
 def test_order_poll_honors_rate_limit_from_status_and_snapshot(dashboard,monkeypatch):
@@ -1394,3 +1397,35 @@ def test_snapshot_checkpoint_handles_terminal_or_deferred_pull(dashboard,monkeyp
         else:
             assert slot.status=='failed' and slot.error_code==slot.marketplace_error=='marketplace_store_failed'
             assert slot.marketplace_failed_stores==['S']
+
+
+@pytest.mark.parametrize('legacy_clean',[True,False])
+def test_legacy_order_pull_local_read_preserves_native_stamp(dashboard,monkeypatch,legacy_clean):
+    env,_=dashboard
+    t=now()
+    monkeypatch.setattr(mp,'now',lambda:t)
+    monkeypatch.setattr(eng,'now',lambda:t)
+    monkeypatch.setattr(mp,'request_json',lambda *a:pytest.fail('reuse legacy terminal pull, no native request'))
+    monkeypatch.setattr(eng,'run_account',lambda *a:{'orders':[{'opOrderPackageId':'NEW','shopId':'S'}],'total':1,'complete':True})
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee')
+        slot.priority=eng.AUTOMATIC
+        slot.status='failed'
+        slot.marketplace_error=slot.error_code='marketplace_unverified'
+        old=t-timedelta(hours=1)
+        slot.marketplace_synced_at=old
+        slot.synced_at=t-timedelta(minutes=25)
+        slot.due_at=t
+        pull=MarketplacePull(account_id='A',scope='orders',status='failed',
+                             started_at=t-timedelta(minutes=20),finished_at=t-timedelta(minutes=5),
+                             state={'error':'marketplace_unverified','dispatch_accepted':True,'active_observed':False,
+                                    'last_observed':{'progress':100,'completion_advanced':0 if legacy_clean else 1},'failed':[]})
+        d.add(pull);d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        assert slot.snapshot[0]['opOrderPackageId']=='NEW' and mp.utc(slot.synced_at)==t
+        assert mp.utc(slot.marketplace_synced_at)==old
+        assert slot.marketplace_error=='marketplace_unverified'
+        assert slot.status==('success' if legacy_clean else 'failed')
+        assert slot.error_code==(None if legacy_clean else 'marketplace_unverified')
+        assert pull.status=='failed' and 'no_operation_evidence' not in pull.state
+        assert mp.order_without_operation_evidence(pull)==legacy_clean

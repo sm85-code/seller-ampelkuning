@@ -420,8 +420,8 @@ def refresh_one(db, broker, marketplace=False):
                 # of a new operation. Preserve native error and old stamp;
                 # only the local read is successful in this case.
                 pull = db.get(MarketplacePull,(account_id,'orders')) if domain=='orders' else None
-                if not (pull and pull.status=='failed' and pull.state.get('no_operation_evidence')
-                        and native_error=='marketplace_unverified'):
+                from seller.marketplace_pull import order_without_operation_evidence
+                if not (order_without_operation_evidence(pull) and native_error=='marketplace_unverified'):
                     slot.status='failed'
                     slot.error_code=native_error or 'marketplace_unverified'
         if native_status=='local_only' and slot.marketplace_error in (None, 'marketplace_stock_unverified'):
