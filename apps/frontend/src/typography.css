@@ -321,3 +321,79 @@ body{font-size:var(--type-body);line-height:1.5}
  .content[data-page="orders"] .order-card-grid>.order-card:has(.order-footer>.context-sync-compact){position:relative;padding-bottom:39px}
  .content[data-page="orders"] .order-card-grid .order-footer>.context-sync-status.context-sync-compact{position:absolute;inset-inline:12px;bottom:10px;width:auto;max-width:none;height:auto}
 }
+
+/* Order-list card separation (approved compact preview). Detail sheets and
+   other lists keep their existing styles; no markup or sync behavior changes. */
+.content[data-page="orders"] .order-card-grid{
+ --order-divider:#dde2e8;--order-header:#dce8f8;--order-header-line:#b9cbe3;
+ --order-card-edge:#8a97a8;--order-list-bg:#cdd4dd;--order-card-bg:#fff;
+ gap:28px;background:var(--order-list-bg)
+}
+.dark .content[data-page="orders"] .order-card-grid{
+ --order-divider:var(--line);--order-header:var(--soft);--order-header-line:var(--brand-line);
+ --order-card-edge:var(--line);--order-list-bg:var(--surface);--order-card-bg:var(--panel)
+}
+.content[data-page="orders"] .panel:has(.order-card-grid){background:transparent;border-color:transparent;box-shadow:none}
+.content[data-page="orders"] .order-card-grid>.order-card{
+ --order-inset:8px;position:relative;background:var(--order-card-bg);
+ border:1.5px solid var(--order-card-edge);border-radius:12px;
+ box-shadow:0 2px 6px rgba(15,23,42,.14),0 8px 18px rgba(15,23,42,.08);
+ padding:0 var(--order-inset) 8px
+}
+.content[data-page="orders"] .order-card-grid>.order-card>.order-list-header{
+ margin:0 calc(-1 * var(--order-inset));padding:7px var(--order-inset);row-gap:1px;
+ background:var(--order-header);border:0;border-bottom:1.5px solid var(--order-header-line);
+ border-radius:10.5px 10.5px 0 0
+}
+.content[data-page="orders"] .order-card-grid .order-list-header :is(.order-header-meta,.select-order,.order-header-id){min-height:24px}
+.content[data-page="orders"] .order-card-grid .order-list-header .copy-number .icon-button{height:24px;min-height:24px}
+.content[data-page="orders"] .order-card-grid>.order-card>:is(.order-items,.order-status-line,.order-facts,.order-money){
+ margin:0 calc(-1 * var(--order-inset));border:0
+}
+.content[data-page="orders"] .order-card-grid>.order-card>.order-items{padding:8px var(--order-inset)}
+.content[data-page="orders"] .order-card-grid>.order-card .order-item{padding:0}
+.content[data-page="orders"] .order-card-grid>.order-card .order-item+.order-item{margin-top:8px;padding-top:8px;border-top:1px solid var(--order-divider)}
+.content[data-page="orders"] .order-card-grid>.order-card>.order-status-line{padding:8px var(--order-inset) 0;border-top:1px solid var(--order-divider);row-gap:3px}
+.content[data-page="orders"] .order-card-grid .order-status-line .status-badge{padding-block:4px;line-height:1.25}
+.content[data-page="orders"] .order-card-grid>.order-card>.order-facts{padding:5px var(--order-inset) 8px;row-gap:4px!important}
+.content[data-page="orders"] .order-card-grid .order-facts dd{margin-top:1px}
+.content[data-page="orders"] .order-card-grid>.order-card>.order-money{padding:8px var(--order-inset);background:transparent;border-radius:0;border-top:1px solid var(--order-divider)}
+.content[data-page="orders"] .order-card-grid :is(.order-item strong,.order-item>div>span,.order-item small,.order-facts dt,.order-facts dd,.order-money small,.order-money strong){line-height:1.25}
+.content[data-page="orders"] .order-card-grid :is(.order-item small,.order-item>div>span){margin-top:1px}
+.content[data-page="orders"] .order-card-grid .order-money strong{margin-top:2px}
+.content[data-page="orders"] .order-card-grid .order-money .net-income{border:0;margin-top:3px;padding-top:4px}
+.content[data-page="orders"] .order-card-grid .order-money .net-income strong{line-height:1.15}
+.content[data-page="orders"] .order-card-grid>.order-card>.order-footer{
+ box-sizing:border-box;width:calc(100% + 2 * var(--order-inset));margin:0 calc(-1 * var(--order-inset));
+ padding:8px var(--order-inset) 0;border:0;border-top:1px solid var(--order-divider);background:transparent;row-gap:7px
+}
+.content[data-page="orders"] .order-card-grid>.order-card>.order-footer>button{min-height:42px}
+@media (min-width:850px) and (max-width:1023px){
+ .content[data-page="orders"] .order-card-grid>.order-card:has(.order-footer>.context-sync-compact){padding-bottom:36px}
+}
+@media (min-width:1024px) and (hover:hover) and (pointer:fine){
+ .content[data-page="orders"] .order-card-grid>.order-card{--order-inset:16px;padding:0 16px 8px;gap:0;align-items:stretch}
+ .content[data-page="orders"] .order-card-grid>.order-card:has(.order-footer>.context-sync-compact){padding-bottom:36px}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-list-header{margin:0 0 0 -16px;padding:11px 16px;border-radius:10.5px 0 0 0;align-content:start}
+ .content[data-page="orders"] .order-card-grid .order-list-header :is(.order-header-meta,.order-header-id){min-height:0}
+ .content[data-page="orders"] .order-card-grid .order-list-header .copy-number .icon-button{height:20px;min-height:20px}
+ .content[data-page="orders"] .order-card-grid>.order-card>:is(.order-items,.order-status-line,.order-facts){
+  margin:0;border:0;border-left:1px solid var(--order-divider);padding:11px 16px
+ }
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-status-line{padding-bottom:5px;align-content:start}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-facts{padding-top:0;row-gap:2px!important}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-money{display:contents}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-money>div:first-child{margin:0 0 0 -16px;padding:8px 16px 11px;background:transparent}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-money>div:last-child,
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-footer{width:auto;margin:0;padding:11px 16px;border:0;border-left:1px solid var(--order-divider);border-radius:0;background:transparent;align-self:stretch}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-footer{margin-right:-16px;row-gap:4px}
+ .content[data-page="orders"] .order-card-grid>.order-card>.order-footer>button{min-height:40px}
+ .content[data-page="orders"] .order-card-grid>.order-card .order-money strong{margin-top:1px}
+ .content[data-page="orders"] .order-card-grid>.order-card:has(.order-footer>.context-sync-compact)::after{content:"";position:absolute;inset-inline:0;bottom:35px;border-top:1px solid var(--order-divider);pointer-events:none}
+ .content[data-page="orders"] .order-card-grid .order-footer>.context-sync-status.context-sync-compact{inset-inline:16px;bottom:8px}
+ @container (max-width:899px){
+  .content[data-page="orders"] .order-card-grid>.order-card{column-gap:12px;row-gap:12px;padding-top:12px}
+  .content[data-page="orders"] .order-card-grid>.order-card>.order-list-header{margin:-12px 0 0 -16px}
+  .content[data-page="orders"] .order-card-grid>.order-card>.order-money>div:last-child{border-top:1px solid var(--order-divider)}
+ }
+}
