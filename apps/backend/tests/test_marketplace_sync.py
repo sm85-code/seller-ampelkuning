@@ -76,7 +76,7 @@ def test_native_pull_reserves_and_polls(dashboard,monkeypatch):
     ds='products:shopee:onsale'
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=[REDACTED]
+        aid,key,token=eng.claim(d)
         slot=d.get(SyncDataset,(aid,key))
         requested=slot.requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,requested)
@@ -173,7 +173,7 @@ def test_pull_denied_and_bad_directory(dashboard,monkeypatch):
     ds='products:shopee:onsale'
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=[REDACTED]
+        aid,key,token=eng.claim(d)
         requested=d.get(SyncDataset,(aid,key)).requested_at
         def run(req=requested): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         account=d.get(EasyBossAccount,aid)
@@ -194,7 +194,7 @@ def test_other_platform_active_and_expired(dashboard,monkeypatch):
     with DB(env.db) as d:
         eng.enqueue(d,'A','products:shopee:onsale')
         eng.enqueue(d,'A','products:tiktok:onsale')
-        aid,key,token=[REDACTED]
+        aid,key,token=eng.claim(d)
         assert key=='products:shopee:onsale'
         sibling=MarketplacePull(account_id=aid,scope='products:tiktok',status='running',
                                started_at=now(),state={'phase':'init','failed':[]})
@@ -215,7 +215,7 @@ def test_failed_product_store_is_reported(dashboard,monkeypatch,mode):
     ds='products:shopee:onsale'
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=[REDACTED]
+        aid,key,token=eng.claim(d)
         req=d.get(SyncDataset,(aid,key)).requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         if mode=='session':
@@ -260,7 +260,7 @@ def test_order_native_worker_state_machine(dashboard,monkeypatch,mode):
     ds='orders:shopee'
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=[REDACTED]
+        aid,key,token=eng.claim(d)
         req=d.get(SyncDataset,(aid,key)).requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         state={'progress':100,'end':'2026-12-25 00:00:00','failed':0,'writes':0}
@@ -359,7 +359,7 @@ def test_account_revoked_before_native_lock(dashboard,monkeypatch):
     env,_=dashboard
     with DB(env.db) as d:
         eng.enqueue(d,'A','products:shopee:onsale')
-        aid,key,token=[REDACTED]
+        aid,key,token=eng.claim(d)
         requested=d.get(SyncDataset,(aid,key)).requested_at
         @contextmanager
         def revoked(account_id):
@@ -483,7 +483,7 @@ def test_order_sync_extended_once_while_upstream_active(dashboard,monkeypatch):
     monkeypatch.setattr(mp,'request_json',request)
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=[REDACTED]
+        aid,key,token=eng.claim(d)
         req=d.get(SyncDataset,(aid,key)).requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         assert run()[0]=='pending'
@@ -527,7 +527,7 @@ def test_product_sync_active_queue_grace_is_bounded_and_reset_per_store(dashboar
     monkeypatch.setattr(mp,'request_json',request)
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=[REDACTED]
+        aid,key,token=eng.claim(d)
         req=d.get(SyncDataset,(aid,key)).requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         assert run()[0]=='pending'
@@ -567,7 +567,7 @@ def test_order_sync_same_range_requires_observed_active_transition(dashboard,mon
     monkeypatch.setattr(mp,'request_json',request)
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=[REDACTED]
+        aid,key,token=eng.claim(d)
         req=d.get(SyncDataset,(aid,key)).requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         assert run()[0]=='pending'
