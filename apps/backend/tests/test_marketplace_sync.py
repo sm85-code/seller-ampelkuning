@@ -1429,3 +1429,199 @@ def test_legacy_order_pull_local_read_preserves_native_stamp(dashboard,monkeypat
         assert slot.error_code==(None if legacy_clean else 'marketplace_unverified')
         assert pull.status=='failed' and 'no_operation_evidence' not in pull.state
         assert mp.order_without_operation_evidence(pull)==legacy_clean
+
+
+@pytest.mark.parametrize('phase,previous_failed',[('poll',False),('next',True)])
+def test_failed_product_retry_after_30_minutes_checks_previous_reservation(dashboard,monkeypatch,phase,previous_failed):
+    env,_=dashboard
+    clock=[now()]
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
+    statuses=[];writes=[];busy=[True]
+    monkeypatch.setattr(mp,'xhr',lambda *a:{'complete':True,'total':2,'stores':[{'shopId':'S'},{'shopId':'T'}]})
+    monkeypatch.setattr(mp,'store_check',lambda *a:None)
+    def request(b,c,m,path,args):
+        sid=args['shopIds'][0]
+        if path==mp.PRODUCT_SYNC:
+            writes.append(sid)
+            return {'result':'success'}
+        assert path==mp.PRODUCT_STATUS
+        statuses.append(sid)
+        return {'result':'success','shopFullItemRsycingInfoMap':{sid:{
+            'shopId':sid,'isExistsRsyncQueue':busy[0] and sid=='S','gmtRsyncItemEnd':'2026-12-30 10:00:00'}}}
+    monkeypatch.setattr(mp,'request_json',request)
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','products:shopee:onsale')
+        slot.status='failed';slot.priority=eng.AUTOMATIC
+        slot.error_code='marketplace_deadline_exceeded';slot.due_at=clock[0]+timedelta(hours=3)
+        failed_at=clock[0]
+        pull=MarketplacePull(account_id='A',scope='products:shopee',status='failed',
+            started_at=failed_at-timedelta(minutes=8),finished_at=failed_at,
+            state={'phase':phase,'stores':['S','T'],'index':1 if previous_failed else 0,
+                   'failed':['S'] if previous_failed else [],'error':'marketplace_deadline_exceeded'})
+        d.add(pull);d.commit()
+        mp.expire_pulls(d)
+        assert pull.state['product_retry_scheduled']
+        assert mp.utc(slot.due_at)==failed_at+timedelta(minutes=30)
+        clock[0]+=timedelta(minutes=29)
+        assert eng.claim(d) is None
+        # An ordinary early local read may reuse the failure but not dispatch.
+        slot.due_at=clock[0];d.commit()
+        aid,key,lease=eng.claim(d)
+        def run():
+            return mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)
+        assert run()[0]=='failed' and not statuses and not writes
+        clock[0]+=timedelta(minutes=1)
+        assert run()[0]=='pending'
+        assert pull.status=='running' and pull.state['phase']=='init'
+        assert statuses==['S'] and not writes and pull.state['failed']==['S']
+        assert run()[0]=='pending' and not writes
+        busy[0]=False
+        assert run()[0]=='pending' and pull.state['phase']=='next'
+        assert pull.state['failed']==[]
+        assert run()[0]=='pending' and writes==['S']
+        assert run()[0]=='pending' and writes==['S']
+
+
+def test_successful_product_pull_still_reused_for_three_hours(dashboard,monkeypatch):
+    env,_=dashboard
+    clock=[now()]
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
+    monkeypatch.setattr(mp,'xhr',lambda *a:{'complete':True,'total':0,'stores':[]})
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','products:shopee:onsale')
+        slot.priority=eng.AUTOMATIC;d.commit()
+        aid,key,lease=eng.claim(d)
+        def run():
+            return mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)
+        assert run()[0]=='success'
+        pull=d.get(MarketplacePull,('A','products:shopee'))
+        finished=mp.utc(pull.finished_at)
+        clock[0]=finished+timedelta(hours=2,minutes=59)
+        assert mp.utc(run()[1])==finished
+        clock[0]=finished+timedelta(hours=3)
+        assert mp.utc(run()[1])==clock[0]
+
+
+@pytest.mark.parametrize('case',['resume','hard_limit','previous_failed','rate_limit','disabled'])
+def test_product_next_grace_wakes_once_without_extending_deadline(dashboard,monkeypatch,case):
+    env,_=dashboard
+    t=now();clock=[t]
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
+    writes=[]
+    monkeypatch.setattr(mp,'store_check',lambda *a:None)
+    monkeypatch.setattr(mp,'product_state',lambda *a:(False,'2026-12-30 10:00:00'))
+    monkeypatch.setattr(mp,'dispatch_sync',lambda d,b,c,aid,op,path,fields,**kw:(writes.extend(fields['shopIds']) or ('accepted',{})))
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','products:shopee:offline')
+        slot.status='success';slot.priority=eng.AUTOMATIC;slot.due_at=t+timedelta(hours=3)
+        deadline=(t-timedelta(minutes=4)).timestamp()
+        pull=MarketplacePull(account_id='A',scope='products:shopee',status='running',
+            started_at=t-timedelta(minutes=9),state={'phase':'next','stores':['S','T'],'index':1,
+                'failed':['S'] if case=='previous_failed' else [],'deadline':deadline})
+        d.add(pull)
+        if case=='rate_limit':
+            limit=eng.enqueue(d,'A','orders:shopee')
+            limit.error_code='rate_limited';limit.due_at=t+timedelta(minutes=10)
+        if case=='disabled':
+            slot.interval_minutes=None
+        d.commit()
+        mp.expire_pulls(d)
+        if case in ('previous_failed','disabled'):
+            assert pull.status=='failed' and not writes
+            return
+        assert pull.status=='running' and pull.state['deadline']==deadline
+        if case=='rate_limit':
+            assert mp.utc(slot.due_at)>t and slot.status=='success'
+            return
+        assert slot.status=='queued' and mp.utc(slot.due_at)==t
+        clock[0]+=timedelta(minutes=1)
+        mp.expire_pulls(d)
+        assert pull.state['deadline']==deadline
+        if case=='hard_limit':
+            clock[0]=datetime.fromtimestamp(deadline,timezone.utc)+mp.PRODUCT_NEXT_GRACE
+            mp.expire_pulls(d)
+            assert pull.status=='failed' and pull.state['error']=='marketplace_deadline_exceeded'
+            assert not writes
+            return
+        aid,key,lease=eng.claim(d)
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)[0]=='pending'
+        assert pull.state['phase']=='poll' and pull.state['index']==1 and writes==['T']
+        assert pull.state['deadline']==(clock[0]+mp.PRODUCT_IDLE_TIMEOUT).timestamp()
+
+
+@pytest.mark.parametrize('case',['published','local_failure','rate_limit','disabled','account_disabled','no_eligible','active_lease'])
+def test_product_retry_schedule_survives_publication_and_respects_constraints(dashboard,monkeypatch,case):
+    env,_=dashboard
+    t=now()
+    monkeypatch.setattr(mp,'now',lambda:t)
+    monkeypatch.setattr(eng,'now',lambda:t)
+    def read(*a):
+        if case=='local_failure':
+            raise BrokerError('local read failed')
+        return {'stores':[],'complete':True,'total':0}
+    monkeypatch.setattr(eng,'run_account',read)
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','products:shopee:onsale')
+        slot.priority=eng.AUTOMATIC;slot.interval_minutes=180
+        slot.status='failed';slot.due_at=t
+        failed_at=t-timedelta(minutes=10)
+        pull=MarketplacePull(account_id='A',scope='products:shopee',status='failed',
+            started_at=t-timedelta(minutes=20),finished_at=failed_at,
+            state={'phase':'next','error':'marketplace_deadline_exceeded','failed':[]})
+        d.add(pull);d.commit()
+        if case in ('published','local_failure'):
+            if case=='local_failure':
+                # Reach the terminal local-read failure without changing the
+                # scheduler's normal retry/backoff for the first two attempts.
+                slot.status='queued';slot.attempts=eng.MAX_ATTEMPTS-1;d.commit()
+            assert eng.refresh_one(d,env.broker,True)
+            assert slot.status=='failed'
+            assert mp.utc(slot.due_at)==failed_at+mp.PRODUCT_FAILURE_INTERVAL
+            assert pull.state['product_retry_scheduled']
+            return
+        slot.due_at=t+timedelta(hours=3)
+        if case=='rate_limit':
+            order=MarketplacePull(account_id='A',scope='orders',status='failed',started_at=t,
+                finished_at=t,state={'rate_limit_until':(t+timedelta(minutes=45)).timestamp()})
+            d.add(order)
+            limited=eng.enqueue(d,'A','products:shopee:offline')
+            limited.error_code='rate_limited';limited.due_at=t+timedelta(minutes=50)
+        elif case=='disabled':
+            slot.interval_minutes=None
+        elif case=='account_disabled':
+            d.get(EasyBossAccount,'A').write_enabled=False
+        elif case=='no_eligible':
+            monkeypatch.setattr(eng,'eligible',lambda *a:False)
+        else:
+            slot.status='running';slot.lease_until=t+timedelta(minutes=5)
+        d.commit()
+        mp.expire_pulls(d)
+        if case=='rate_limit':
+            assert mp.utc(slot.due_at)==t+timedelta(minutes=50)
+            assert mp.utc(limited.due_at)==t+timedelta(minutes=50)
+        else:
+            assert mp.utc(slot.due_at)==t+timedelta(hours=3)
+            assert not pull.state.get('product_retry_scheduled')
+
+
+def test_product_retry_preserves_uncertain_store_when_manual_waits(dashboard,monkeypatch):
+    from seller import contextual_sync as ctx
+    env,_=dashboard
+    t=now()
+    monkeypatch.setattr(mp,'now',lambda:t)
+    busy=[True];calls=[]
+    monkeypatch.setattr(mp,'product_state',lambda b,c,sid:(calls.append(sid) or (busy[0],None)))
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','products:shopee:onsale')
+        pull=MarketplacePull(account_id='A',scope='products:shopee',status='running',started_at=t,
+            state={'phase':'init','failed':['S'],'deadline':(t+timedelta(minutes=5)).timestamp()})
+        d.add(pull);d.commit()
+        def run():
+            return mp.step(d,env.broker,'A',slot.dataset,None,eng.AUTOMATIC,t,poll_only=True,yield_to_manual=True)
+        assert run()[0]=='pending' and pull.status=='running'
+        busy[0]=False
+        assert run()[0]=='failed' and pull.state['manual_priority_yield']
+        assert calls==['S','S']

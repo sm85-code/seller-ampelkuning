@@ -17,6 +17,8 @@ from seller.crypto import SecretError
 from seller.store_visibility import visible_rows, is_hidden
 
 PRODUCT_INTERVAL = timedelta(hours=3)
+PRODUCT_FAILURE_INTERVAL = timedelta(minutes=30)
+PRODUCT_NEXT_GRACE = timedelta(minutes=15)
 PRODUCT_IDLE_TIMEOUT = timedelta(minutes=5)
 PRODUCT_ACTIVE_GRACE = timedelta(minutes=15)
 # Conservative dispatch spacing while provider cooldown is unconfirmed.
@@ -38,15 +40,74 @@ def deadline(state):
     return now().timestamp() >= state['deadline']
 
 
+def product_retry_not_before(db, aid, stamp):
+    # Account-wide Retry-After may have postponed sibling slots too.
+    order = db.get(MarketplacePull, (aid, 'orders'))
+    if order and order.state.get('rate_limit_until'):
+        stamp = max(stamp, datetime.fromtimestamp(order.state['rate_limit_until'], timezone.utc))
+    limited = db.scalars(select(SyncDataset).where(
+        SyncDataset.account_id == aid, SyncDataset.error_code == 'rate_limited'))
+    return max([stamp, *(utc(s.due_at) for s in limited)])
+
+
+def schedule_product_retry(db, pull, stamp):
+    """Wake one enabled catalog slot by the failed pull's retry time."""
+    from seller.sync_engine import eligible
+    account = db.get(EasyBossAccount, pull.account_id)
+    if not account or not account.write_enabled:
+        return
+    target = product_retry_not_before(db, pull.account_id,
+        max(stamp, utc(pull.finished_at) + PRODUCT_FAILURE_INTERVAL))
+    slots = db.scalars(select(SyncDataset).where(
+        SyncDataset.account_id == pull.account_id, SyncDataset.dataset.like(pull.scope + ':%'),
+        SyncDataset.status != 'running', SyncDataset.interval_minutes.is_not(None),
+        ((SyncDataset.status != 'queued') | (SyncDataset.attempts == 0))
+    ).order_by(SyncDataset.due_at, SyncDataset.dataset).with_for_update())
+    for slot in slots:
+        if eligible(db, pull.account_id, slot.dataset) and slot.error_code != 'rate_limited':
+            slot.due_at = min(utc(slot.due_at), target)
+            pull.state = {**pull.state, 'product_retry_scheduled': True}
+            break
+
+
+def product_retry_stores(state):
+    """Retain uncertain shop identities across failed/restarted attempts."""
+    stores = list(state.get('failed', []))
+    index = state.get('index', 0)
+    if state.get('phase') == 'poll' and 0 <= index < len(state.get('stores', [])):
+        stores.append(state['stores'][index])
+    return list(dict.fromkeys(stores))
+
+
+def product_next_reconcile(pull, state, stamp, limit):
+    # A completed previous store leaves no new dispatch reserved in next.
+    # Keep the original deadline: repeated sweeps cannot extend this grace.
+    if not pull.scope.startswith('products:') or state.get('phase') != 'next':
+        return False
+    index = state.get('index', 0)
+    stores = state.get('stores', [])
+    return (0 < index < len(stores) and stores[index-1] not in state.get('failed', [])
+            and stamp.timestamp() < limit + PRODUCT_NEXT_GRACE.total_seconds())
+
+
+
 def expire_pulls(db):
     """Expire durable reservations independently of dataset due/lease times.
     Never discard an already published snapshot or dispatch a second request.
     This runs only in the single sync worker, before work and between pages."""
     stamp = now()
     rows = db.scalars(select(MarketplacePull).where(
-        MarketplacePull.status.in_(("running", "queued"))).with_for_update(skip_locked=True))
+        MarketplacePull.status.in_(("running", "queued")) |
+        ((MarketplacePull.status == "failed") & MarketplacePull.scope.like("products:%"))
+    ).with_for_update(skip_locked=True))
     for pull in rows:
         state = dict(pull.state)
+        if pull.status == "failed":
+            # Legacy failures did not have a short retry scheduled. Adopt
+            # them lazily without a migration or resetting their timestamps.
+            if not state.get('product_retry_scheduled'):
+                schedule_product_retry(db, pull, stamp)
+            continue
         limit = state.get("deadline")
         if limit is None:
             limit = (utc(pull.started_at) + (ORDER_IDLE_TIMEOUT if pull.scope == "orders" else PRODUCT_IDLE_TIMEOUT)).timestamp()
@@ -59,14 +120,18 @@ def expire_pulls(db):
             state["progress_at"] = stamp.isoformat()
         else:
             # Give poll reservations a final read by step(), with a hard bound.
-            if state.get("phase") == "poll" and "baseline" in state and stamp.timestamp() < limit + FINAL_RECONCILE_GRACE.total_seconds():
+            if ((state.get("phase") == "poll" and "baseline" in state
+                    and stamp.timestamp() < limit + FINAL_RECONCILE_GRACE.total_seconds())
+                    or product_next_reconcile(pull, state, stamp, limit)):
                 from seller.sync_engine import DATASETS, eligible
                 keys = [key for key in DATASETS if key.startswith("orders:" if pull.scope == "orders" else pull.scope + ":")]
                 slots = [db.get(SyncDataset, (pull.account_id, key)) for key in keys]
                 slot = next((s for s in slots if s and eligible(db, pull.account_id, s.dataset)
                              and (s.status in ("queued", "running") or s.interval_minutes is not None)), None)
                 if slot is not None:
-                    if slot.status != "running" and slot.error_code != "rate_limited":
+                    if (slot.status != "running" and slot.error_code != "rate_limited"
+                            and (state.get('phase') != 'next'
+                                 or product_retry_not_before(db,pull.account_id,stamp) <= stamp)):
                         if slot.status in ("success", "failed"):
                             slot.attempts = 0
                         slot.status = "queued"
@@ -79,6 +144,8 @@ def expire_pulls(db):
                 audit(db,None,"marketplace_order_sync_verification","timeout",account=pull.account_id,
                       channel="system",detail=state.get("last_observed") or {"baseline":state.get("baseline")})
         pull.status, pull.finished_at, pull.state = "failed", stamp, state
+        if pull.scope.startswith('products:'):
+            schedule_product_retry(db, pull, stamp)
     db.commit()
 
 
@@ -348,7 +415,7 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
     if pull and pull.status != 'running':
         # Native requests are account-wide; do not rapidly resubmit an
         # unverified/failed order pull on each local snapshot schedule.
-        reuse_interval = ORDER_FAILURE_INTERVAL if domain == 'orders' and pull.status == 'failed' else interval
+        reuse_interval = (ORDER_FAILURE_INTERVAL if domain == 'orders' else PRODUCT_FAILURE_INTERVAL) if pull.status == 'failed' else interval
         reusable = utc(pull.started_at) >= utc(requested) if manual else utc(pull.finished_at) + reuse_interval > now()
         retry_at = pull.state.get('retry_at') if domain == 'orders' else None
         if pull.status == 'failed' and retry_at is not None and now().timestamp() < retry_at:
@@ -384,6 +451,7 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
             other.status='failed'
             other.finished_at=now()
             other.state={**other.state,'error':'marketplace_unverified'}
+            schedule_product_retry(db, other, utc(other.finished_at))
     if not pull or pull.status != 'running':
         state = {'phase':'init','failed':[], 'deadline':(now()+ (ORDER_IDLE_TIMEOUT if domain=='orders' else PRODUCT_IDLE_TIMEOUT)).timestamp()}
         if domain == 'orders':
@@ -393,6 +461,8 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
                 state['previous_dispatch_at'] = pull.state.get('dispatched_at') or pull.state.get('previous_dispatch_at')
                 state['previous_success_at'] = (utc(pull.finished_at).timestamp() if pull.status=='success'
                                                 else pull.state.get('previous_success_at'))
+        if domain == 'products' and pull and pull.status == 'failed':
+            state['failed'] = product_retry_stores(pull.state)
         if not pull:
             pull = MarketplacePull(account_id=aid,scope=scope,status='running',started_at=now(),state=state)
             db.add(pull)
@@ -420,6 +490,8 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
         row.state, row.status = dict(state), status
         finished = None if status=='running' else now()
         row.finished_at = finished
+        if domain == 'products' and status == 'failed':
+            schedule_product_retry(db, row, finished)
         if domain == 'orders' and status == 'failed' and state.get('retryable'):
             schedule_order_retry(db,aid,finished,datetime.fromtimestamp(state['retry_at'],timezone.utc))
         if domain == 'orders' and status == 'success':
@@ -485,7 +557,8 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
                     and current.login_email==context.login_email and session is not None and session.cookie_ciphertext==cipher)
                 db.commit()
                 return ok
-            if yield_to_manual and state['phase']=='init':
+            if yield_to_manual and state['phase']=='init' and not (
+                    domain=='products' and state.get('failed')):
                 return yield_unverified()
             if domain=='products':
                 if yield_to_manual:
@@ -495,7 +568,7 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
                         busy, _ = product_state(broker,cookies,previous)
                         if busy:
                             return save(state)
-                    if state['phase']=='next':
+                    if state['phase'] in ('init','next'):
                         return yield_unverified()
                 if state['phase']=='init':
                     shops=xhr(broker,cookies,'stores',{'platform':platform})
@@ -507,6 +580,17 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
                     if len(set(ids))!=len(ids):
                         raise BrokerError('duplicate shops')
                     state['stores']=[str(s['shopId']) for s in visible_rows(db,aid,platform,shops['stores']) if not is_hidden(db,aid,platform,s['shopId'])]
+                    # Before restarting a failed pull, check any shop with
+                    # an unresolved reservation. A busy or unavailable status
+                    # cannot authorize another request. Do not contact removed
+                    # or hidden shops, which are excluded from the new run.
+                    for sid in state['failed']:
+                        if sid in state['stores']:
+                            db.commit()
+                            busy, _ = product_state(broker,cookies,sid)
+                            if busy:
+                                return save(state)
+                    state['failed'] = []
                     state['index'], state['phase']=0,'next'
                     state['deadline']=(now()+PRODUCT_IDLE_TIMEOUT).timestamp()
                     return save(state) if state['stores'] else finish()
