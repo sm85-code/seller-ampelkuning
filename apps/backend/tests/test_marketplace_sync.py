@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from datetime import timedelta, datetime, timezone
 from sqlalchemy.orm import Session as DB
 import pytest
@@ -736,7 +737,7 @@ def test_pending_order_snapshot_reuses_confirmed_pull_after_interval(dashboard,m
         slot.requested_at=t-timedelta(minutes=20)
         slot.marketplace_error='marketplace_pending'
         pull=MarketplacePull(account_id='A',scope='orders',status='success',
-                             started_at=t-timedelta(minutes=20),finished_at=t-timedelta(minutes=10),state={'failed':[]})
+                             started_at=t-timedelta(minutes=20),finished_at=t-timedelta(minutes=16),state={'failed':[]})
         d.add(pull);d.commit()
         aid,key,lease=eng.claim(d)
         monkeypatch.setattr(mp,'order_state',lambda *a:pytest.fail('must reuse confirmed pull'))
@@ -811,15 +812,19 @@ def test_automatic_orders_publish_all_nine_datasets_from_one_accepted_dispatch(d
         product.status='failed';product.due_at=t+timedelta(minutes=30)
         d.commit()
         assert eng.refresh_one(d,env.broker,True)  # one native dispatch
+        clock[0]=t+mp.ORDER_POLL_INTERVAL
         assert eng.refresh_one(d,env.broker,True)  # partial marker advance confirms pull
         pull=d.get(MarketplacePull,('A','orders'))
         assert pull.status=='success' and pull.state['dispatch_accepted']
         confirmed=pull.finished_at
-        assert d.get(SyncDataset,('A','orders:shopee')).status=='queued'
-        assert d.get(SyncDataset,('A','orders:shopee')).error_code=='marketplace_unverified'
-        # Delayed sibling reads must reuse this pull even past 5 minutes.
-        clock[0]=t+timedelta(minutes=6)
+        assert any(d.get(SyncDataset,('A',k)).status=='queued' for k in ('orders:shopee','orders:tiktok','orders:lazada'))
+        # Delayed sibling reads must reuse this pull even past native interval.
+        clock[0]=mp.utc(confirmed)+mp.ORDER_INTERVAL+timedelta(seconds=1)
         for _ in range(len(keys)-1):
+            for slot in slots:
+                if slot.marketplace_synced_at==confirmed and slot.status=='success':
+                    slot.due_at=clock[0]+timedelta(hours=1)
+            d.commit()
             assert eng.refresh_one(d,env.broker,True)
         assert writes==[{'rsyncDays':'1'}]
         assert set(reads)=={(p,tab) for p in eng.PLATFORMS for tab in ('all','submitPlatform','waitProcess')}
@@ -834,25 +839,33 @@ def test_automatic_orders_publish_all_nine_datasets_from_one_accepted_dispatch(d
 def test_automatic_dispatch_does_not_accept_old_or_unacknowledged_result(dashboard,monkeypatch,outcome):
     env,_=dashboard
     t=now()
+    clock=[t]
     end=t.astimezone(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
-    monkeypatch.setattr(mp,'now',lambda:t)
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
     monkeypatch.setattr(mp,'order_state',lambda *a:(100,{'S':{'result':'success','percentage':100,'failCount':0,'gmtOpEnd':end}}))
-    monkeypatch.setattr(mp,'dispatch_sync',lambda *a,**k:(outcome,{}))
+    monkeypatch.setattr(mp,'dispatch_sync',lambda *a,**k:(outcome,{'retry_after':90}))
     with DB(env.db) as d:
         eng.enqueue(d,'A','orders:shopee:submitPlatform')
         aid,key,lease=eng.claim(d)
         req=d.get(SyncDataset,(aid,key)).requested_at
-        def run(): return mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,req)
-        result=run()
+        result=mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,req)
         pull=d.get(MarketplacePull,(aid,'orders'))
         assert pull.state['dispatch_outcome']==outcome and pull.state['dispatch_accepted'] is False
-        if outcome in ('rejected','session_expired'):
+        if outcome in ('rejected','session_expired','rate_limited'):
             assert result[0]=='failed'
+            if outcome=='rate_limited':
+                assert pull.state['retry_at']>=t.timestamp()+90
+                assert not mp.poll_due_orders(d,env.broker)
         else:
             assert result[0]=='pending'
-            assert run()[0]=='pending'
+            assert not mp.poll_due_orders(d,env.broker)
+            clock[0]+=mp.ORDER_POLL_INTERVAL
+            assert mp.poll_due_orders(d,env.broker)
+            assert pull.status=='running'
             monkeypatch.setattr(mp,'deadline',lambda state:True)
-            assert run()[0]=='failed'
+            clock[0]+=mp.ORDER_POLL_INTERVAL
+            assert mp.poll_due_orders(d,env.broker)
+            assert pull.status=='failed'
 
 
 def test_order_dispatch_records_response_schema_without_values(monkeypatch):
@@ -923,3 +936,496 @@ def test_confirmed_orders_requeue_preserves_lease_permissions_and_retry_after(da
         assert retry.status=='queued' and mp.utc(retry.due_at)==mp.utc(due)
         assert running.status=='running' and running.lease_token=='existing-lease'
         assert excluded.status=='failed'
+
+
+def test_automatic_poll_checkpoint_observes_brief_reset_without_snapshot_reads(dashboard,monkeypatch):
+    from seller import contextual_sync as ctx
+    env,_=dashboard
+    clock=[now()]
+    old='2026-12-30 12:00:00'
+    calls=[]
+    response=[100,0,100]
+    def request(b,c,m,path,args):
+        calls.append(path)
+        if path==mp.ORDER_SYNC:
+            return {'result':'success'}
+        value=response.pop(0)
+        return {'result':'success','rsyncOpOrderPercentage':value,
+                'shopIdAndRsyncOpOrderResultMap':{} if value==0 else {
+                    'S':{'gmtOpEnd':old,'result':'success','percentage':100,'failCount':0,'platformShopName':'private'}}}
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
+    monkeypatch.setattr(mp,'request_json',request)
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee:submitPlatform')
+        slot.priority=eng.AUTOMATIC
+        slot.marketplace_synced_at=clock[0]-timedelta(minutes=25)
+        d.commit()
+        aid,key,lease=eng.claim(d)
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)[0]=='pending'
+        # Simulate a long unrelated dataset read: polling does not require
+        # the original slot's lease to be released or another snapshot.
+        assert not mp.poll_due_orders(d,env.broker)
+        clock[0]+=mp.ORDER_POLL_INTERVAL
+        assert mp.poll_due_orders(d,env.broker)
+        pull=d.get(MarketplacePull,('A','orders'))
+        assert pull.state['active_observed'] is True
+        assert pull.state['polling']['count']==1
+        assert not mp.poll_due_orders(d,env.broker)
+        clock[0]+=mp.ORDER_POLL_INTERVAL
+        assert mp.poll_due_orders(d,env.broker)
+        assert pull.status=='success' and pull.state['active_observed']
+        diag=pull.state['polling']
+        assert diag['count']==2 and diag['first_at']!=diag['last_at']
+        assert diag['response_fields']==['result','rsyncOpOrderPercentage','shopIdAndRsyncOpOrderResultMap']
+        assert diag['shop_fields']==['failCount','gmtOpEnd','percentage','platformShopName','result']
+        assert 'private' not in str(diag)
+        assert calls.count(mp.ORDER_SYNC)==1 and calls.count(mp.ORDER_STATUS)==3
+        assert slot.status=='running' and slot.lease_token==lease
+        assert ctx.snapshot_progress([slot],marketplace=True,pull=pull)['pending']
+
+
+@pytest.mark.parametrize('fail_count',[0,1])
+def test_automatic_unverified_retry_has_bounded_dispatch_and_preserves_timestamp(dashboard,monkeypatch,fail_count):
+    from seller import contextual_sync as ctx
+    env,_=dashboard
+    clock=[now()]
+    old='2026-12-30 12:00:00'
+    writes=[]
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
+    def request(b,c,m,path,args):
+        if path==mp.ORDER_SYNC:
+            writes.append(clock[0])
+            return {'result':'success'}
+        return {'result':'success','rsyncOpOrderPercentage':100,
+                'shopIdAndRsyncOpOrderResultMap':{'S':{'gmtOpEnd':old,'result':'success','percentage':100,'failCount':fail_count}}}
+    monkeypatch.setattr(mp,'request_json',request)
+    monkeypatch.setattr(eng,'run_account',lambda *a:{'orders':[],'total':0,'complete':True})
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee:submitPlatform')
+        confirmed=clock[0]-timedelta(minutes=30)
+        slot.marketplace_synced_at=confirmed
+        slot.priority=eng.AUTOMATIC
+        d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        for attempt in range(3 if not fail_count else 1):
+            pull=d.get(MarketplacePull,('A','orders'))
+            clock[0]=datetime.fromtimestamp(pull.state['deadline'],timezone.utc)+timedelta(seconds=1)
+            assert mp.poll_due_orders(d,env.broker)
+            assert pull.status=='failed' and pull.state['error']=='marketplace_unverified'
+            assert mp.utc(slot.marketplace_synced_at)==confirmed
+            if attempt<2 and not fail_count:
+                assert pull.state['retryable'] and pull.state['retry_count']==attempt+1
+                retry_at=datetime.fromtimestamp(pull.state['retry_at'],timezone.utc)
+                assert retry_at-clock[0]==mp.ORDER_RETRY_DELAYS[attempt]
+                assert ctx.snapshot_progress([slot],marketplace=True,pull=pull)['pending']
+                assert eng.refresh_one(d,env.broker,True)
+                assert len(writes)==attempt+1
+                clock[0]=retry_at-timedelta(seconds=1)
+                assert not eng.refresh_one(d,env.broker,True)
+                clock[0]=retry_at
+                assert eng.refresh_one(d,env.broker,True)
+                assert len(writes)==attempt+2
+            else:
+                assert not pull.state.get('retryable')
+                assert eng.refresh_one(d,env.broker,True)
+                assert slot.status==('failed' if fail_count else 'success')
+                assert len(writes)==(3 if not fail_count else 1)
+                assert mp.utc(slot.marketplace_synced_at)==confirmed
+                assert slot.marketplace_error=='marketplace_unverified'
+                assert slot.error_code==('marketplace_unverified' if fail_count else None)
+                if fail_count:
+                    assert pull.state['no_operation_evidence'] is False
+                    assert not mp.order_without_operation_evidence(pull)
+                if not fail_count:
+                    assert pull.state['no_operation_evidence']
+                    assert eng.fresh_slot(d,'A',slot.dataset) is not None
+                    from seller.erp_read_contract import slot_metadata
+                    metadata=slot_metadata(slot)
+                    assert metadata['status']=='success' and not metadata['marketplace_verified']
+                    assert metadata['marketplace_synced_at']==slot.marketplace_synced_at.isoformat()
+                    view=ctx.snapshot_progress([slot],marketplace=True,pull=pull)
+                    assert view['progress_status'] is None and not view['pending']
+                    assert view['reason']=='Sinkron Marketplace Belum Terverifikasi'
+
+
+def test_order_poll_honors_rate_limit_from_status_and_snapshot(dashboard,monkeypatch):
+    env,_=dashboard
+    clock=[now()]
+    calls=[]
+    def request(b,c,m,path,args):
+        calls.append(path)
+        if path==mp.ORDER_SYNC:
+            return {'result':'success'}
+        if calls.count(mp.ORDER_STATUS)==2:
+            raise RateLimited(90)
+        return {'result':'success','rsyncOpOrderPercentage':100,
+                'shopIdAndRsyncOpOrderResultMap':{'S':{'gmtOpEnd':'2026-12-30 12:00:00','result':'success','percentage':100,'failCount':0}}}
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
+    monkeypatch.setattr(mp,'request_json',request)
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee:submitPlatform')
+        slot.priority=eng.AUTOMATIC;d.commit()
+        aid,key,lease=eng.claim(d)
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)[0]=='pending'
+        sibling=eng.enqueue(d,'A','orders:tiktok')
+        clock[0]+=mp.ORDER_POLL_INTERVAL
+        assert mp.poll_due_orders(d,env.broker)
+        pull=d.get(MarketplacePull,('A','orders'))
+        until=clock[0]+timedelta(seconds=90)
+        assert pull.state['next_poll_at']==until.timestamp()
+        assert mp.utc(sibling.due_at)>=until
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)[3]=='rate_limited'
+        clock[0]+=timedelta(seconds=60)
+        assert not mp.poll_due_orders(d,env.broker)
+        later=until+timedelta(seconds=30)
+        mp.defer_order_poll(d,aid,later);d.commit()
+        clock[0]=until
+        assert not mp.poll_due_orders(d,env.broker)
+        clock[0]=later
+        assert mp.poll_due_orders(d,env.broker)
+        assert calls.count(mp.ORDER_SYNC)==1
+        assert calls.count(mp.ORDER_STATUS)==3
+
+
+def test_order_poll_confirmed_store_failure_is_not_soft_retry(dashboard,monkeypatch):
+    env,_=dashboard
+    clock=[now()]
+    values=[100,20,100]
+    def request(b,c,m,path,args):
+        if path==mp.ORDER_SYNC:
+            return {'result':'success'}
+        value=values.pop(0)
+        return {'result':'success','rsyncOpOrderPercentage':value,
+                'shopIdAndRsyncOpOrderResultMap':{'S':{'gmtOpEnd':'2026-12-30 12:00:00','result':'success','percentage':100,'failCount':int(not values)}}}
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(mp,'request_json',request)
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee:submitPlatform')
+        aid,key,lease=eng.claim(d)
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)[0]=='pending'
+        for _ in range(2):
+            clock[0]+=mp.ORDER_POLL_INTERVAL
+            assert mp.poll_due_orders(d,env.broker)
+        pull=d.get(MarketplacePull,('A','orders'))
+        assert pull.status=='failed' and pull.state['error']=='marketplace_store_failed'
+        assert pull.state['failed']==['S'] and not pull.state.get('retryable')
+
+
+def test_order_poll_diagnostics_field_names_only():
+    assert mp.safe_fields(['result','taskId','bad key','1','x'*65,None,'ç','a-b','result'])==['result','taskId']
+
+
+def test_automatic_cooldown_keeps_local_orders_fresh_without_new_dispatch(dashboard,monkeypatch):
+    env,_=dashboard
+    clock=[now()]
+    confirmed=clock[0]-timedelta(minutes=7)
+    writes=[]
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
+    def request(b,c,m,path,args):
+        if path==mp.ORDER_SYNC:
+            writes.append(path)
+            return {'result':'success'}
+        return {'result':'success','rsyncOpOrderPercentage':100,
+                'shopIdAndRsyncOpOrderResultMap':{'S':{'gmtOpEnd':'2026-12-30 12:00:00','result':'success','percentage':100,'failCount':0}}}
+    monkeypatch.setattr(mp,'request_json',request)
+    monkeypatch.setattr(eng,'run_account',lambda *a:{'orders':[{'opOrderPackageId':'NEW','shopId':'S'}],'total':1,'complete':True})
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee:submitPlatform')
+        slot.priority=eng.AUTOMATIC
+        slot.marketplace_synced_at=confirmed
+        pull=MarketplacePull(account_id='A',scope='orders',status='success',started_at=confirmed-timedelta(seconds=30),finished_at=confirmed,
+                             state={'failed':[],'dispatched_at':(confirmed-timedelta(seconds=30)).timestamp()})
+        d.add(pull);d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        assert not writes and slot.snapshot[0]['opOrderPackageId']=='NEW'
+        assert mp.utc(slot.marketplace_synced_at)==confirmed
+        clock[0]=confirmed+mp.ORDER_INTERVAL
+        assert eng.refresh_one(d,env.broker,True)
+        assert len(writes)==1
+        assert pull.state['dispatch_gap_seconds']==int(mp.ORDER_INTERVAL.total_seconds())+30
+        assert pull.state['success_gap_seconds']==int(mp.ORDER_INTERVAL.total_seconds())
+
+
+def test_snapshot_checkpoint_republishes_inflight_read_after_confirmation(dashboard,monkeypatch):
+    env,_=dashboard
+    clock=[now()]
+    old='2026-12-30 12:00:00'
+    response=[100,0,100]
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
+    def request(b,c,m,path,args):
+        if path==mp.ORDER_SYNC:
+            return {'result':'success'}
+        value=response.pop(0)
+        return {'result':'success','rsyncOpOrderPercentage':value,
+                'shopIdAndRsyncOpOrderResultMap':{'S':{'gmtOpEnd':old,'result':'success','percentage':100,'failCount':0}}}
+    monkeypatch.setattr(mp,'request_json',request)
+    reads=[]
+    def read(d,b,aid,key,args):
+        reads.append(args['page'])
+        clock[0]+=mp.ORDER_POLL_INTERVAL
+        page=args['page']
+        return {'orders':[{'opOrderPackageId':str(page),'shopId':'S'}],'total':3,'complete':page==3,'next_page':page+1}
+    monkeypatch.setattr(eng,'run_account',read)
+    monkeypatch.setattr(eng,'time',SimpleNamespace(sleep=lambda *a:None))
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee')
+        slot.priority=eng.AUTOMATIC
+        previous=clock[0]-timedelta(minutes=25)
+        slot.marketplace_synced_at=previous
+        d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        pull=d.get(MarketplacePull,('A','orders'))
+        assert pull.status=='success' and slot.status=='queued'
+        assert mp.utc(slot.marketplace_synced_at)==previous
+        assert slot.marketplace_error=='marketplace_pending'
+        assert reads==[1,2,3]
+        assert eng.refresh_one(d,env.broker,True)
+        assert slot.status=='success' and slot.marketplace_synced_at==pull.finished_at
+        assert reads==[1,2,3,1,2,3]
+
+
+def test_sync_engine_respects_poll_retry_after_before_snapshot_read(dashboard,monkeypatch):
+    env,_=dashboard
+    clock=[now()]
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
+    monkeypatch.setattr(mp,'order_state',lambda *a:(100,{'S':{'result':'success','percentage':100,'failCount':0,'gmtOpEnd':'2026-12-30 12:00:00'}}))
+    monkeypatch.setattr(mp,'dispatch_sync',lambda *a,**k:('rate_limited',{'retry_after':90}))
+    monkeypatch.setattr(eng,'run_account',lambda *a:pytest.fail('snapshot must not bypass Retry-After'))
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee')
+        slot.priority=eng.AUTOMATIC
+        d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        pull=d.get(MarketplacePull,('A','orders'))
+        assert slot.error_code=='rate_limited'
+        assert pull.state['rate_limit_until']>=clock[0].timestamp()+90
+        assert mp.utc(slot.due_at)>=clock[0]+timedelta(seconds=90)
+        assert not eng.refresh_one(d,env.broker,True)
+
+
+def test_scheduled_orders_read_snapshot_without_poll_or_second_dispatch(dashboard,monkeypatch):
+    env,_=dashboard
+    t=now()
+    monkeypatch.setattr(mp,'now',lambda:t)
+    monkeypatch.setattr(eng,'now',lambda:t)
+    monkeypatch.setattr(mp,'request_json',lambda *a:pytest.fail('scheduled snapshot must not call native endpoints'))
+    reads=[]
+    def read(d,b,aid,key,args):
+        reads.append((aid,key,args['tab']))
+        return {'orders':[{'opOrderPackageId':'NEW','shopId':'S'}],'total':1,'complete':True}
+    monkeypatch.setattr(eng,'run_account',read)
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee:submitPlatform')
+        slot.priority=eng.AUTOMATIC
+        previous=t-timedelta(minutes=10)
+        slot.marketplace_synced_at=previous
+        pull=MarketplacePull(account_id='A',scope='orders',status='running',started_at=t-timedelta(seconds=10),
+                             state={'automatic':True,'phase':'poll','dispatch_accepted':True,'failed':[],
+                                    'next_poll_at':(t+timedelta(seconds=5)).timestamp(),'deadline':(t+timedelta(minutes=14)).timestamp()})
+        d.add(pull);d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        assert reads==[('A','orders','submitPlatform')]
+        assert slot.status=='success' and slot.marketplace_error=='marketplace_pending'
+        assert slot.snapshot[0]['opOrderPackageId']=='NEW'
+        assert mp.utc(slot.marketplace_synced_at)==previous
+        assert pull.status=='running' and not pull.state.get('polling')
+
+
+def test_stale_poll_candidate_does_not_repeat_request(dashboard,monkeypatch):
+    env,_=dashboard
+    t=now()
+    monkeypatch.setattr(mp,'now',lambda:t)
+    monkeypatch.setattr(mp,'request_json',lambda *a:pytest.fail('poll candidate no longer due'))
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee')
+        pull=MarketplacePull(account_id='A',scope='orders',status='running',started_at=t,
+                             state={'phase':'poll','next_poll_at':(t+timedelta(seconds=5)).timestamp()})
+        d.add(pull);d.commit()
+        assert mp.step(d,env.broker,'A',slot.dataset,None,eng.AUTOMATIC,t,poll_only=True)==('pending',None,[],None)
+        assert pull.status=='running'
+        pull.status='success';pull.finished_at=t;d.commit()
+        assert mp.step(d,env.broker,'A',slot.dataset,None,eng.AUTOMATIC,t,poll_only=True)==('pending',None,[],None)
+
+
+def test_snapshot_read_respects_account_rate_limit_and_defers_siblings(dashboard,monkeypatch):
+    env,_=dashboard
+    t=now()
+    until=t+timedelta(seconds=120)
+    monkeypatch.setattr(mp,'now',lambda:t)
+    monkeypatch.setattr(eng,'now',lambda:t)
+    monkeypatch.setattr(mp,'request_json',lambda *a:pytest.fail('no native HTTP during cooldown'))
+    monkeypatch.setattr(eng,'run_account',lambda *a:pytest.fail('no snapshot HTTP during cooldown'))
+    with DB(env.db) as d:
+        # A directory read has no native step, so it must independently honor Retry-After.
+        store=eng.enqueue(d,'A','stores:shopee')
+        other=eng.enqueue(d,'A','orders:shopee')
+        other.priority=eng.AUTOMATIC
+        other.due_at=t+timedelta(seconds=30)
+        pull=MarketplacePull(account_id='A',scope='orders',status='running',started_at=t,
+                             state={'phase':'poll','automatic':True,'next_poll_at':until.timestamp(),
+                                    'rate_limit_until':until.timestamp(),'deadline':(t+timedelta(minutes=15)).timestamp()})
+        d.add(pull);d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        assert store.error_code=='rate_limited' and store.status=='queued'
+        assert mp.utc(store.due_at)>=until and mp.utc(other.due_at)>=until
+        # Also exercise the non-poll native step directly under a valid lease.
+        other.due_at=t;d.commit()
+        aid,key,lease=eng.claim(d)
+        assert (aid,key)==('A','orders:shopee')
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,other.requested_at)==('pending',None,[],'rate_limited')
+        assert pull.status=='running'
+
+
+@pytest.mark.parametrize('domain',['orders','products'])
+def test_rate_limit_during_native_init_before_dispatch(dashboard,monkeypatch,domain):
+    env,_=dashboard
+    clock=[now()]
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
+    calls=[]
+    def request(b,c,m,path,args):
+        calls.append(path)
+        if len(calls)==1:
+            raise RateLimited(90)
+        if path==mp.ORDER_SYNC:
+            return {'result':'success'}
+        return {'result':'success','rsyncOpOrderPercentage':100,
+                'shopIdAndRsyncOpOrderResultMap':{'S':{'gmtOpEnd':'2026-12-30 12:00:00','result':'success','percentage':100,'failCount':0}}}
+    monkeypatch.setattr(mp,'request_json',request)
+    monkeypatch.setattr(mp,'xhr',lambda *a:request(None,None,None,'stores',{}))
+    monkeypatch.setattr(eng,'run_account',lambda *a:pytest.fail('read during rate limit'))
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee' if domain=='orders' else 'products:shopee:onsale')
+        slot.priority=eng.AUTOMATIC;d.commit()
+        aid,key,lease=eng.claim(d)
+        if domain=='products':
+            with pytest.raises(RateLimited) as err:
+                mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)
+            assert err.value.retry_after==90 and calls==['stores']
+            return
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)==('pending',None,[],'rate_limited')
+        pull=d.get(MarketplacePull,('A','orders'))
+        retry=clock[0]+timedelta(seconds=90)
+        assert pull.status=='failed' and pull.state['error']=='rate_limited'
+        assert pull.state['retry_at']==retry.timestamp() and calls==[mp.ORDER_STATUS]
+        clock[0]=retry-timedelta(seconds=1)
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)==('pending',None,[],'rate_limited')
+        assert calls==[mp.ORDER_STATUS]
+        clock[0]=retry
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)[0]=='pending'
+        assert pull.status=='running' and pull.state['dispatch_accepted']
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)[0]=='pending'
+        assert calls==[mp.ORDER_STATUS,mp.ORDER_STATUS,mp.ORDER_SYNC]
+
+
+@pytest.mark.parametrize('delay',[10,45])
+def test_expired_order_pull_preserves_future_retry_after(dashboard,monkeypatch,delay):
+    env,_=dashboard
+    t=now()
+    monkeypatch.setattr(mp,'now',lambda:t)
+    future=t+timedelta(minutes=delay)
+    with DB(env.db) as d:
+        pull=MarketplacePull(account_id='A',scope='orders',status='running',started_at=t-timedelta(minutes=25),
+                             state={'phase':'poll','baseline':{},'deadline':(t-timedelta(minutes=10)).timestamp(),
+                                    'next_poll_at':future.timestamp()})
+        d.add(pull);d.commit()
+        mp.expire_pulls(d)
+        assert pull.status=='failed' and pull.state['error']=='marketplace_deadline_exceeded'
+        assert pull.state['retry_at']==max(future,t+mp.ORDER_FAILURE_INTERVAL).timestamp()
+
+
+def test_due_order_poll_skips_account_with_write_disabled(dashboard,monkeypatch):
+    env,_=dashboard
+    t=now()
+    monkeypatch.setattr(mp,'now',lambda:t)
+    monkeypatch.setattr(mp,'request_json',lambda *a:pytest.fail('revoked account must not poll'))
+    with DB(env.db) as d:
+        eng.enqueue(d,'A','orders:shopee')
+        account=d.get(EasyBossAccount,'A')
+        account.write_enabled=False
+        pull=MarketplacePull(account_id='A',scope='orders',status='running',started_at=t,
+                             state={'phase':'poll','next_poll_at':t.timestamp()})
+        d.add(pull);d.commit()
+        assert not mp.poll_due_orders(d,env.broker)
+        assert pull.status=='running' and 'polling' not in pull.state
+
+
+@pytest.mark.parametrize('retryable',[False,True])
+def test_snapshot_checkpoint_handles_terminal_or_deferred_pull(dashboard,monkeypatch,retryable):
+    env,_=dashboard
+    clock=[now()]
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'time',SimpleNamespace(sleep=lambda *a:None))
+    calls=[]
+    def request(b,c,m,path,args):
+        calls.append(path)
+        assert path==mp.ORDER_STATUS
+        return {'result':'success','rsyncOpOrderPercentage':100,
+                'shopIdAndRsyncOpOrderResultMap':{'S':{'gmtOpEnd':'2026-12-30 12:00:00','result':'success','percentage':100,
+                                                      'failCount':0 if retryable else 1}}}
+    monkeypatch.setattr(mp,'request_json',request)
+    def read(d,b,aid,key,args):
+        page=args['page']
+        clock[0]+=timedelta(seconds=5)
+        return {'orders':[{'opOrderPackageId':str(page),'shopId':'S'}],'total':2,'complete':page==2,'next_page':page+1}
+    monkeypatch.setattr(eng,'run_account',read)
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee:submitPlatform')
+        slot.priority=eng.AUTOMATIC
+        previous=clock[0]-timedelta(minutes=30)
+        slot.marketplace_synced_at=previous
+        pull=MarketplacePull(account_id='A',scope='orders',status='running',started_at=clock[0]-timedelta(minutes=14),
+                             state={'phase':'poll','automatic':True,'dispatch_accepted':True,'active_observed':not retryable,
+                                    'dispatched_at':(clock[0]-timedelta(minutes=14)).timestamp(),'failed':[],
+                                    'baseline':{'S':'2026-12-30 12:00:00'},'next_poll_at':(clock[0]+timedelta(seconds=5)).timestamp(),
+                                    'deadline':(clock[0]+timedelta(seconds=5)).timestamp()})
+        d.add(pull);d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        assert calls==[mp.ORDER_STATUS] and pull.status=='failed'
+        assert slot.row_count==2 and mp.utc(slot.marketplace_synced_at)==previous
+        if retryable:
+            assert pull.state['retryable']
+            assert slot.status=='success' and slot.error_code is None and slot.marketplace_error=='marketplace_pending'
+            assert mp.utc(slot.due_at).timestamp()<=pull.state['retry_at']
+        else:
+            assert slot.status=='failed' and slot.error_code==slot.marketplace_error=='marketplace_store_failed'
+            assert slot.marketplace_failed_stores==['S']
+
+
+@pytest.mark.parametrize('legacy_clean',[True,False])
+def test_legacy_order_pull_local_read_preserves_native_stamp(dashboard,monkeypatch,legacy_clean):
+    env,_=dashboard
+    t=now()
+    monkeypatch.setattr(mp,'now',lambda:t)
+    monkeypatch.setattr(eng,'now',lambda:t)
+    monkeypatch.setattr(mp,'request_json',lambda *a:pytest.fail('reuse legacy terminal pull, no native request'))
+    monkeypatch.setattr(eng,'run_account',lambda *a:{'orders':[{'opOrderPackageId':'NEW','shopId':'S'}],'total':1,'complete':True})
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','orders:shopee')
+        slot.priority=eng.AUTOMATIC
+        slot.status='failed'
+        slot.marketplace_error=slot.error_code='marketplace_unverified'
+        old=t-timedelta(hours=1)
+        slot.marketplace_synced_at=old
+        slot.synced_at=t-timedelta(minutes=25)
+        slot.due_at=t
+        pull=MarketplacePull(account_id='A',scope='orders',status='failed',
+                             started_at=t-timedelta(minutes=20),finished_at=t-timedelta(minutes=5),
+                             state={'error':'marketplace_unverified','dispatch_accepted':True,'active_observed':False,
+                                    'last_observed':{'progress':100,'completion_advanced':0 if legacy_clean else 1},'failed':[]})
+        d.add(pull);d.commit()
+        assert eng.refresh_one(d,env.broker,True)
+        assert slot.snapshot[0]['opOrderPackageId']=='NEW' and mp.utc(slot.synced_at)==t
+        assert mp.utc(slot.marketplace_synced_at)==old
+        assert slot.marketplace_error=='marketplace_unverified'
+        assert slot.status==('success' if legacy_clean else 'failed')
+        assert slot.error_code==(None if legacy_clean else 'marketplace_unverified')
+        assert pull.status=='failed' and 'no_operation_evidence' not in pull.state
+        assert mp.order_without_operation_evidence(pull)==legacy_clean

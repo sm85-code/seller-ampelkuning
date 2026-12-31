@@ -18,9 +18,9 @@ from seller.easyboss import AccountContext, BrokerError, Denied, RateLimited
 from seller.mcp_oauth import expired
 from seller.models import EasyBossAccount, MarketplacePull, Session, SyncDataset, User, VerifiedStoreDirectory, now
 from seller.native_actions import NativeOrderSync, NativeOrderNumberSync, NativeProductSync, plan, store_check
-from seller.marketplace_pull import order_state, order_finished, product_state, stamp_changed, utc, dispatch_sync, order_baseline, order_advanced, order_end, order_diagnostics
+from seller.marketplace_pull import order_state, order_finished, product_state, stamp_changed, utc, dispatch_sync, order_baseline, order_advanced, order_end, order_diagnostics, order_without_operation_evidence
 from seller.store_visibility import is_hidden
-from seller.sync_engine import DATASETS, PLATFORMS, eligible, enqueue_many
+from seller.sync_engine import DATASETS, PLATFORMS, eligible, enqueue_many, default_interval
 
 ID = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")]
 ACTIVE = ("queued", "running")
@@ -105,15 +105,16 @@ def snapshot_progress(slots, *, marketplace=False, pull=None, manual_active=Fals
     stamp = min(stamps) if len(stamps) == len(slots) and stamps and all(stamps) else None
     awaiting = marketplace and any(s.marketplace_error == "marketplace_pending" for s in present)
     native_running = bool(pull and pull.status == "running")
+    retrying = bool(pull and pull.status == "failed" and pull.state.get("retryable"))
     running = any(s.status == "running" for s in present) or native_running or (awaiting and manual_active)
-    queued = any(s.status == "queued" for s in present)
+    queued = retrying or any(s.status == "queued" for s in present)
     failed = any(s.status == "failed" or (s.error_code and s.status != "queued") for s in present) or (
         awaiting and not running and not queued and bool(pull and pull.status == "failed"))
     # Stale pending metadata after a finished pull is not a running worker.
     queued = queued or (awaiting and not running and not failed)
     expired_pull = bool(pull and pull.status == "failed" and
                         pull.state.get("error") == "marketplace_deadline_exceeded" and not manual_active)
-    if expired_pull:
+    if expired_pull or (pull and pull.scope == "orders" and pull.status == "failed" and pull.state.get("error") == "marketplace_store_failed" and not manual_active):
         running = queued = False
         failed = True
     done = sum(s.status == "success" and not s.error_code and
@@ -132,8 +133,29 @@ def snapshot_progress(slots, *, marketplace=False, pull=None, manual_active=Fals
             if done < total and not failed:
                 queued = queued or not running
     stage = "running" if running else "queued" if queued else "failed" if failed else "success" if done == total else None
+    reason = ("Waktu Verifikasi Marketplace Habis" if expired_pull else "Sinkronisasi Belum Terverifikasi") if stage == "failed" else None
+    if (marketplace and order_without_operation_evidence(pull)
+            and not retrying and not manual_active):
+        # Don't call the native attempt successful or move its timestamp.
+        # Show a neutral warning only if every local snapshot in scope is
+        # complete, recent and free of real read/store errors.
+        stamp_now = now()
+        if (len(present) == len(slots) and present and all(
+                ((s.status == "success" and not s.error_code)
+                 # Old workers marked a successful local publication failed
+                 # solely because the native operation was unverified.
+                 or (s.status == "failed" and s.error_code == s.marketplace_error == "marketplace_unverified"))
+                and not s.marketplace_failed_stores
+                and s.marketplace_error in (None,"marketplace_pending","marketplace_unverified")
+                and s.synced_at and utc(s.synced_at) > stamp_now - timedelta(
+                    minutes=(s.interval_minutes if s.interval_minutes is not None else default_interval(s.dataset)) + 10)
+                for s in present)):
+            # snapshot_at already supplies the separate local data timestamp.
+            stage, reason = None, "Sinkron Marketplace Belum Terverifikasi"
+        elif stage not in ACTIVE:
+            stage, reason = "failed", "Sinkronisasi Belum Terverifikasi"
     return {"synced": stamp is not None, "synced_at": stamp.isoformat() if stamp else None,
-            "pending": stage in ACTIVE, "reason": ("Waktu Verifikasi Marketplace Habis" if expired_pull else "Sinkronisasi Belum Terverifikasi") if stage == "failed" else None,
+            "pending": stage in ACTIVE, "reason": reason,
             "progress_status": stage, "progress_done": done, "progress_total": total, "progress_unit": "Tahap",
             "progress_at": utc(pull.finished_at).isoformat() if expired_pull else max((utc(s.updated_at).isoformat() for s in present), default=None),
             "snapshot_at": max((utc(s.synced_at).isoformat() for s in present if s.synced_at), default=None),
@@ -196,7 +218,9 @@ def status(db, aid, kind):
         if item["kind"] == "orders":
             item["latest_synced_at"] = max(filter(None, (item["synced_at"], base["latest_synced_at"])))
         # A subsequent verified automatic pull supersedes a historical failed attempt.
-        if not item["pending"] and base["synced_at"] > item["progress_at"]:
+        if not item["pending"] and (base["synced_at"] > item["progress_at"]
+                or (item["progress_status"] == "success" and base["progress_status"] is None
+                    and base["reason"] and base["snapshot_at"] and base["snapshot_at"] > item["progress_at"])):
             item.update({k: base[k] for k in ("progress_status", "progress_done", "progress_total", "progress_unit", "progress_at", "pending", "reason")})
     return manual + bases
 
