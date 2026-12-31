@@ -583,3 +583,36 @@ def test_order_sync_same_range_requires_observed_active_transition(dashboard,mon
     assert mp.order_finished({'S':end},100,{'S':{**good,'gmtOpEnd':'2026-12-25 00:00:00'}},active_observed=True)==(False,[])
     assert mp.order_finished({'S':'bad'},100,{'S':{**good,'gmtOpEnd':'bad'}},active_observed=True)==(False,[])
     assert mp.order_finished({'S':end},100,{'S':{**good,'failCount':1}},active_observed=True)==(True,['S'])
+
+
+def test_native_network_calls_do_not_hold_database_transaction(dashboard,monkeypatch):
+    env,_=dashboard
+    with DB(env.db) as d:
+        original=env.broker._identity
+        def checked(*args):
+            assert not d.in_transaction()
+            return original(*args)
+        monkeypatch.setattr(env.broker,"_identity",checked)
+        def request(b,c,m,path,args):
+            assert not d.in_transaction()
+            if path==mp.ORDER_SYNC:
+                return {"result":"success"}
+            return {"result":"success","rsyncOpOrderPercentage":100,
+                    "shopIdAndRsyncOpOrderResultMap":{"S":{"result":"success","percentage":100,"failCount":0,"gmtOpEnd":"2026-12-30 00:00:00"}}}
+        monkeypatch.setattr(mp,"request_json",request)
+        eng.enqueue(d,"A","orders:shopee")
+        aid,key,lease=eng.claim(d)
+        requested=d.get(SyncDataset,(aid,key)).requested_at
+        assert mp.step(d,env.broker,aid,key,lease,eng.MANUAL,requested)[0]=="pending"
+
+
+def test_native_product_skip_hidden_after_reservation(dashboard,monkeypatch):
+    env,_=dashboard
+    monkeypatch.setattr(mp,"xhr",lambda *a:{"complete":True,"total":1,"stores":[{"shopId":"S"}]})
+    with DB(env.db) as d:
+        eng.enqueue(d,"A","products:shopee:onsale")
+        aid,key,lease=eng.claim(d)
+        requested=d.get(SyncDataset,(aid,key)).requested_at
+        assert mp.step(d,env.broker,aid,key,lease,eng.MANUAL,requested)[0]=="pending"
+        monkeypatch.setattr(mp,"is_hidden",lambda *a:True)
+        assert mp.step(d,env.broker,aid,key,lease,eng.MANUAL,requested)[0]=="success"

@@ -34,6 +34,29 @@ def deadline(state):
     return now().timestamp() >= state['deadline']
 
 
+def expire_pulls(db):
+    """Expire durable reservations independently of dataset due/lease times.
+    Never discard an already published snapshot or dispatch a second request.
+    This runs only in the single sync worker, before work and between pages."""
+    stamp = now()
+    rows = db.scalars(select(MarketplacePull).where(
+        MarketplacePull.status.in_(("running", "queued"))).with_for_update(skip_locked=True))
+    for pull in rows:
+        state = dict(pull.state)
+        limit = state.get("deadline")
+        if limit is None:
+            limit = (utc(pull.started_at) + (ORDER_IDLE_TIMEOUT if pull.scope == "orders" else PRODUCT_IDLE_TIMEOUT)).timestamp()
+        if stamp.timestamp() < limit:
+            continue
+        if pull.scope.startswith("ctx:"):
+            state["reason"] = "Waktu Antrean Habis" if state.get("phase") == "init" else "Waktu Verifikasi Habis"
+            state["progress_at"] = stamp.isoformat()
+        else:
+            state["error"] = "marketplace_deadline_exceeded"
+        pull.status, pull.finished_at, pull.state = "failed", stamp, state
+    db.commit()
+
+
 def stamp_changed(old, new):
     try:
         value = datetime.strptime(new, '%Y-%m-%d %H:%M:%S')
@@ -171,7 +194,7 @@ def step(db, broker, aid, dataset, token, priority, requested):
             other.finished_at=now()
             other.state={**other.state,'error':'marketplace_unverified'}
     if not pull or pull.status != 'running':
-        state = {'phase':'init','failed':[]}
+        state = {'phase':'init','failed':[], 'deadline':(now()+ (ORDER_IDLE_TIMEOUT if domain=='orders' else PRODUCT_IDLE_TIMEOUT)).timestamp()}
         if not pull:
             pull = MarketplacePull(account_id=aid,scope=scope,status='running',started_at=now(),state=state)
             db.add(pull)
@@ -187,9 +210,10 @@ def step(db, broker, aid, dataset, token, priority, requested):
         owned_slot(db,aid,dataset,token)
         row = db.get(MarketplacePull,(aid,scope),populate_existing=True)
         row.state, row.status = dict(state), status
-        row.finished_at = None if status=='running' else now()
+        finished = None if status=='running' else now()
+        row.finished_at = finished
         db.commit()
-        return ('pending' if status=='running' else status, row.finished_at if status=='success' else None, state.get('failed',[]),state.get('error'))
+        return ('pending' if status=='running' else status, finished if status=='success' else None, state.get('failed',[]),state.get('error'))
 
     def finish():
         if state['failed']:
@@ -201,6 +225,7 @@ def step(db, broker, aid, dataset, token, priority, requested):
             state['failed'].append(state['stores'][state['index']])
         state['index'] += 1
         state['phase']='next'
+        state['deadline']=(now()+PRODUCT_IDLE_TIMEOUT).timestamp()
         return finish() if state['index']>=len(state['stores']) else save(state)
 
     try:
@@ -214,6 +239,7 @@ def step(db, broker, aid, dataset, token, priority, requested):
             context=AccountContext(aid,account.login_email,account.upstream_id)
             cipher=session.cookie_ciphertext
             cookies=broker._box.open(cipher,purpose='cookie',account_id=aid)
+            db.commit()
             broker._identity(context,cookies,'cookie')
             def still_authorized():
                 owned_slot(db,aid,dataset,token)
@@ -235,10 +261,12 @@ def step(db, broker, aid, dataset, token, priority, requested):
                         raise BrokerError('duplicate shops')
                     state['stores']=[str(s['shopId']) for s in visible_rows(db,aid,platform,shops['stores']) if not is_hidden(db,aid,platform,s['shopId'])]
                     state['index'], state['phase']=0,'next'
+                    state['deadline']=(now()+PRODUCT_IDLE_TIMEOUT).timestamp()
                     return save(state) if state['stores'] else finish()
                 sid=state['stores'][state['index']]
                 if is_hidden(db,aid,platform,sid):
                     return advance()
+                db.commit()
                 if state['phase']=='next':
                     try:
                         store_check(broker,cookies,NativeStore(account_id=aid,platform=platform,store_id=sid))

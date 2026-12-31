@@ -157,3 +157,9 @@ label{display:flex;flex-direction:column;gap:6px;color:var(--text);font-size:0.7
 .content .bulk-resi .bulk-actions{margin-right:auto}
 .content .bulk-resi>.primary{margin-left:0}
 @media(max-width:849px){.content .bulk-resi .bulk-actions{flex-basis:100%}.content .bulk-resi{justify-content:flex-end}}
+
+.content[data-page="stores"] .tracking-update-strip{min-width:0}
+.content[data-page="stores"] .tracking-update-info{flex:1 1 0;min-width:0;overflow-wrap:anywhere}
+.content[data-page="stores"] .tracking-update-info .context-sync-status{min-width:0;max-width:100%}
+.content[data-page="stores"] .tracking-update-info .context-sync-status small{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.content[data-page="stores"] .tracking-sync-button{flex:0 0 auto;white-space:nowrap;overflow-wrap:normal;min-width:max-content}

@@ -1,6 +1,7 @@
 """Account-bound read executor. Bounded session recovery; no raw response or arbitrary URL."""
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import math
 import re
@@ -8,7 +9,7 @@ import time
 import httpx
 from urllib.parse import urlencode
 from sqlalchemy import select, func
-from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, IdentityMismatch, SessionExpired, ORIGIN, MAX_BYTES, session_expired_response, RateLimited, check_rate_limit
+from seller.easyboss import AccountContext, ReadGuard, Denied, BrokerError, IdentityMismatch, SessionExpired, ORIGIN, MAX_BYTES, session_expired_response, RateLimited, check_rate_limit, HTTP_TIMEOUT, network_budget
 from seller.crypto import SecretError
 from seller.models import EasyBossAccount, Session, now
 from seller.mcp_oauth import expired
@@ -335,7 +336,7 @@ def request_json(broker,cookies,method,path,data,*,files=None):
         data=form_fields(data)
     stop=time.monotonic()+DEADLINE
     try:
-        with httpx.Client(cookies=jar,transport=broker._transport,trust_env=False,follow_redirects=False,timeout=20) as client:
+        with network_budget(broker), httpx.Client(cookies=jar,transport=broker._transport,trust_env=False,follow_redirects=False,timeout=HTTP_TIMEOUT) as client:
             with client.stream(method,ORIGIN+path,data=data,files=files,headers={
                 "Accept":"application/json","X-Requested-With":"XMLHttpRequest","User-Agent":"Mozilla/5.0"}) as res:
                 check_rate_limit(status=res.status_code,retry_after=res.headers.get("Retry-After"))
@@ -521,6 +522,32 @@ def _refresh_guard(db, account_id):
             raise BrokerError("Pemulihan sesi akun sedang berlangsung")
 
 
+@contextmanager
+def _worker_refresh_guard(db, account_id):
+    """Same advisory key as the API recovery guard, but without an idle DB
+    transaction during the browser login. Release the session lock explicitly."""
+    db.commit()
+    engine = db.get_bind()
+    if engine.dialect.name != "postgresql":
+        yield
+        return
+    lock_id = int.from_bytes(sha256(("easyboss-relogin:" + account_id).encode()).digest()[:8],
+                             "big", signed=True)
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        if not conn.scalar(select(func.pg_try_advisory_lock(lock_id))):
+            raise BrokerError("Pemulihan sesi akun sedang berlangsung")
+        try:
+            yield
+        finally:
+            conn.scalar(select(func.pg_advisory_unlock(lock_id)))
+
+
+def run_sync_account(db, broker, account_id, key, arguments):
+    # Only the snapshot worker uses this path; auto-accept and API callers keep
+    # their existing recovery and transaction contract.
+    return run_account(db, broker, account_id, key, arguments, sync_worker=True)
+
+
 def invalidate_rejected_read_session(db, account_id, rejected_cookie):
     """Stop repeated logins when a safe retry fails; don't clobber a newer session."""
     a = db.get(EasyBossAccount, account_id, populate_existing=True, with_for_update=True)
@@ -533,7 +560,7 @@ def invalidate_rejected_read_session(db, account_id, rejected_cookie):
     db.commit()
 
 
-def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_REJECTED, dashboard_detail=False):
+def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_REJECTED, dashboard_detail=False, sync_worker=False):
     # Validate arguments before contacting EasyBoss or attempting authentication.
     if key in ("_erp_product_capabilities","_erp_product_edit_plan"):
         from seller.erp_read_contract import Binding, identity
@@ -564,7 +591,7 @@ def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_
         resolve("products_"+arguments["query"]["platform"],arguments["query"])
     elif key not in ("status", "_dashboard_overview", "_dashboard_shopee_active"):
         resolve(key, arguments)
-    with broker._locked(account_id):
+    with broker._locked(account_id), ExitStack() as recovery:
         a = db.get(EasyBossAccount, account_id, populate_existing=True)
         if not a or a.state != "active" or not a.read_enabled or not a.upstream_id:
             raise Denied("Akun tidak tersedia")
@@ -597,20 +624,27 @@ def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_
                 if (not s or (s.expires_at and expired(s))
                         or (rejected_cookie is not _NOT_REJECTED and rejected_cookie == original)):
                     raise SessionExpired("Sesi tidak tersedia")
-                cookies = broker._box.open(original, purpose="cookie", account_id=a.id)
+                cookies = broker._box.open(original, purpose="cookie", account_id=account_id)
+                if sync_worker:
+                    db.commit()
                 broker._identity(context, cookies, "cookie")
                 return _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail)
             except SessionExpired:
-                _refresh_guard(db, account_id)
+                if sync_worker:
+                    recovery.enter_context(_worker_refresh_guard(db, account_id))
+                else:
+                    _refresh_guard(db, account_id)
                 latest = current(lock=False, check_cookie=False)
                 if latest and latest.cookie_ciphertext != original and not (latest.expires_at and expired(latest)):
                     # Another process completed recovery before we acquired the guard.
                     original = latest.cookie_ciphertext
                     db.commit()
-                    cookies = broker._box.open(original, purpose="cookie", account_id=a.id)
+                    cookies = broker._box.open(original, purpose="cookie", account_id=account_id)
                     broker._identity(context, cookies, "cookie")
                     return _read_verified(db, broker, a, latest, cookies, key, arguments, dashboard_detail)
                 original = latest.cookie_ciphertext if latest else None
+                if sync_worker:
+                    db.commit()
                 # Exactly one fresh login using the account-bound encrypted credential.
                 # The outer broker lock is already held (non-reentrant).
                 try:
@@ -633,7 +667,7 @@ def run_account(db, broker, account_id, key, arguments, *, rejected_cookie=_NOT_
                 # Publish the replacement before releasing the per-account lock.
                 db.commit()
                 original = encrypted
-                cookies = broker._box.open(encrypted, purpose="cookie", account_id=a.id)
+                cookies = broker._box.open(encrypted, purpose="cookie", account_id=account_id)
                 # Only read-only operations can be replayed. Never retry recursively.
                 return _read_verified(db, broker, a, s, cookies, key, arguments, dashboard_detail)
         except (IdentityMismatch, SecretError):

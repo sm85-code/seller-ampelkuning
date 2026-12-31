@@ -9,7 +9,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 import httpx
 from seller.easyboss import (SessionBroker, BrokerError, SessionExpired, IdentityMismatch,
-                             VerifiedIdentity, ORIGIN, IDENTITY, MAX_BYTES, session_expired_response)
+                             VerifiedIdentity, ORIGIN, IDENTITY, MAX_BYTES, session_expired_response, network_budget)
 
 MESSAGES = {
     "login_rejected": "Login EasyBoss ditolak. Periksa email dan password.",
@@ -94,8 +94,8 @@ class RealLoginBroker(SessionBroker):
     def _identity(self, context, cookies, source):
         jar = self._jar(cookies)
         try:
-            with httpx.Client(cookies=jar, transport=self._transport, trust_env=False,
-                              follow_redirects=False, timeout=5) as client:
+            with network_budget(self), httpx.Client(cookies=jar, transport=self._transport, trust_env=False,
+                              follow_redirects=False, timeout=httpx.Timeout(5.0, connect=5.0)) as client:
                 with client.stream("POST", ORIGIN + IDENTITY, data={}, headers={
                     "User-Agent": "Mozilla/5.0", "X-Requested-With": "XMLHttpRequest",
                     "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"

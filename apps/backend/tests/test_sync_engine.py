@@ -190,8 +190,10 @@ def test_worker_entrypoint(monkeypatch):
         def __init__(self,engine): pass
         def __enter__(self): return self
         def __exit__(self,*args): pass
-    monkeypatch.setattr(auth,'configure',lambda app:setattr(app,'state',SimpleNamespace(engine=None,broker=None,box=None)))
+    monkeypatch.setattr(auth,'configure',lambda app:setattr(app,'state',SimpleNamespace(engine=None,broker=SimpleNamespace(),box=None)))
     monkeypatch.setattr(contextual,'process_one',lambda *args:False)
+    import seller.marketplace_pull as pulls
+    monkeypatch.setattr(pulls,'expire_pulls',lambda *args:None)
     monkeypatch.setattr(eng,'refresh_one',lambda *args:True)
     monkeypatch.setattr(eng,'seed_schedules',lambda *args:None)
     import sqlalchemy.orm
@@ -201,6 +203,7 @@ def test_worker_entrypoint(monkeypatch):
     monkeypatch.setattr(worker,'configure',auth.configure)
     monkeypatch.setattr(worker,'Session',Session)
     monkeypatch.setattr(worker,'process_one',lambda *args:False)
+    monkeypatch.setattr(worker,'expire_pulls',lambda *args:None)
     monkeypatch.setattr(worker,'refresh_one',lambda *args:False)
     monkeypatch.setattr(worker,'seed_schedules',lambda *args:None)
     monkeypatch.setattr(sys,'argv',['sync_worker'])
@@ -363,3 +366,95 @@ def test_approval_seeds_initial_priority(env):
     with DB(env.db) as d:
         slots=list(d.scalars(select(SyncDataset).where(SyncDataset.account_id==aid)))
         assert len(slots)>0 and all(s.priority==eng.INITIAL and s.status=='queued' for s in slots)
+
+
+@pytest.mark.parametrize("recover",[False,True])
+def test_snapshot_worker_network_has_no_db_transaction(dashboard,monkeypatch,recover):
+    from seller import mcp_read
+    from seller.models import Session
+    env,_=dashboard
+    with DB(env.db) as d:
+        if recover:
+            d.delete(d.get(Session,"A"));d.commit()
+        original=env.broker._identity
+        original_read=mcp_read._read_verified
+        original_login=env.broker._verify_easyboss_login_locked
+        def check_identity(*args,**kwargs):
+            assert not d.in_transaction()
+            return original(*args,**kwargs)
+        def check_login(*args,**kwargs):
+            assert not d.in_transaction()
+            return original_login(*args,**kwargs)
+        def check_read(*args,**kwargs):
+            assert not d.in_transaction()
+            return original_read(*args,**kwargs)
+        monkeypatch.setattr(env.broker,"_identity",check_identity)
+        monkeypatch.setattr(env.broker,"_verify_easyboss_login_locked",check_login)
+        monkeypatch.setattr(mcp_read,"_read_verified",check_read)
+        result=mcp_read.run_sync_account(d,env.broker,"A","stores",{"platform":"shopee"})
+        assert result["stores"] and not d.in_transaction()
+        if recover:
+            assert env.relogins
+
+
+def test_worker_request_budget_timeout_restores_signal():
+    import signal
+    from types import SimpleNamespace
+    from seller.easyboss import network_budget, HTTP_TIMEOUT
+    previous=signal.getsignal(signal.SIGALRM)
+    assert HTTP_TIMEOUT.connect==5 and HTTP_TIMEOUT.read==20
+    with pytest.raises(BrokerError,match="deadline"):
+        with network_budget(SimpleNamespace(sync_worker=True)):
+            signal.raise_signal(signal.SIGALRM)
+    assert signal.getsignal(signal.SIGALRM)==previous
+    assert signal.getitimer(signal.ITIMER_REAL)[0]==0
+
+
+def test_worker_database_error_survives_iteration(monkeypatch):
+    import sys
+    import seller.sync_worker as worker
+    from sqlalchemy.exc import DBAPIError
+    from types import SimpleNamespace
+    calls=[]
+    class FakeSession:
+        def __init__(self,engine): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+    monkeypatch.setattr(worker,"configure",lambda app:setattr(app,"state",SimpleNamespace(engine=None,broker=SimpleNamespace(),box=None)))
+    monkeypatch.setattr(worker,"Session",FakeSession)
+    def sweep(db):
+        calls.append("sweep")
+        if len(calls)==1:
+            raise DBAPIError("test",{},RuntimeError("synthetic connection loss"))
+    monkeypatch.setattr(worker,"expire_pulls",sweep)
+    monkeypatch.setattr(worker,"seed_schedules",lambda *a:None)
+    monkeypatch.setattr(worker,"process_one",lambda *a:False)
+    monkeypatch.setattr(worker,"refresh_one",lambda *a:False)
+    monkeypatch.setattr(worker,"deliver_one",lambda *a:False)
+    monkeypatch.setattr(sys,"argv",["sync_worker"])
+    def sleep(delay):
+        assert delay==5
+        if len(calls)==2: raise KeyboardInterrupt
+    monkeypatch.setattr(worker.time,"sleep",sleep)
+    with pytest.raises(KeyboardInterrupt):
+        worker.main()
+    assert calls==["sweep","sweep"]
+
+
+def test_worker_refresh_guard_respects_other_process(mcp_env):
+    from seller.mcp_read import _refresh_guard, _worker_refresh_guard
+    if mcp_env.db.dialect.name!="postgresql":
+        pytest.skip("PostgreSQL advisory lock")
+    with DB(mcp_env.db) as first, DB(mcp_env.db) as second:
+        _refresh_guard(first,"A")
+        with pytest.raises(BrokerError):
+            with _worker_refresh_guard(second,"A"):
+                pytest.fail("guard must reject concurrent refresh")
+        first.commit()
+        with _worker_refresh_guard(second,"A"):
+            assert not second.in_transaction()
+            with pytest.raises(BrokerError):
+                _refresh_guard(first,"A")
+            first.rollback()
+        _refresh_guard(first,"A")
+        first.commit()
