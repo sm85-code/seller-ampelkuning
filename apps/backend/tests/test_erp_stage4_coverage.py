@@ -137,11 +137,16 @@ def test_fence_invalid_config_and_active_source(tmp_path,monkeypatch):
     with pytest.raises(Denied):
         auto_orders.verify_store(None,None,SimpleNamespace(platform="shopee",account_id="A",store_id="S"))
     assert fence.active_source("B","S")=="easyboss"
-    # Both selected sources are ERP-owned for automation; a stale Seller
-    # rule must never resume merely because the source changes to EasyBoss.
+    # A stale Seller rule must never resume merely because the source changes
+    # to EasyBoss; ERP must explicitly advertise the handover.
     call.return_value={"state":"active","source":"easyboss"}
     with pytest.raises(Denied,match="Dikelola ERP"):
         auto_orders.verify_store(None,None,SimpleNamespace(platform="shopee",account_id="A",store_id="S"))
+    call.return_value={"state":"active","source":"easyboss","automatic_order_owner":"seller"}
+    auto_orders.require_local_executor(SimpleNamespace(platform="shopee",account_id="A",store_id="S"))
+    call.return_value["automatic_order_owner"]="unknown"
+    with pytest.raises(Denied):
+        auto_orders.require_local_executor(SimpleNamespace(platform="shopee",account_id="A",store_id="S"))
     auto_orders.require_local_executor(SimpleNamespace(platform="shopee",account_id="B",store_id="S"))
     auto_orders.require_local_executor(SimpleNamespace(platform="tiktok",account_id="A",store_id="S"))
 

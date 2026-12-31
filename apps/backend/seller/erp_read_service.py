@@ -85,9 +85,12 @@ def create_app(engine, broker, scope):
                         "tracking_number": scalar(row, "logisticsNo"),
                         "courier": scalar(row, "logisticsCompany"),
                         "last_trace_at": scalar(row, "gmtLastTrace"),
+                        "package_number": scalar(row, "appPackageNo"),
+                        "last_trace_message": scalar(row, "lastTraceMessage"),
                     })
                 result = {"contract": "seller-erp-monitor-v1", "account_id": scope.account_id,
-                          "items": items, "datasets": [{k:d[k] for k in ("dataset","status","synced_at","stale")}
+                          "items": items, "datasets": [{**{k:d[k] for k in ("dataset","status","synced_at","stale")},
+                                                      "error_code":"refresh_failed" if d.get("error_code") else None}
                                                      for d in view["datasets"]],
                           "partial": view["partial"], "stale": view["stale"], "writes_enabled": False}
                 from fastapi.encoders import jsonable_encoder

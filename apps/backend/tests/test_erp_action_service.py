@@ -44,6 +44,8 @@ def test_erp_automatic_dispatch_blocks_external_rule_and_wrong_source(monkeypatc
     source=Mock(return_value="shopee_open_api")
     conflict=Mock(return_value=True)
     monkeypatch.setattr(api,"active_source",source)
+    ownership=Mock(return_value="erp")
+    monkeypatch.setattr(api,"automatic_owner",ownership)
     monkeypatch.setattr(api,"native_conflict",conflict)
     planner=Mock(return_value={"order_number":"O","marketplace_shop_id":"10","package_id":"P"})
     execute=Mock(side_effect=[{"intent_token":"T"},{"arranged":True,"package_id":"P","method":"dropOff"}])
@@ -62,6 +64,9 @@ def test_erp_automatic_dispatch_blocks_external_rule_and_wrong_source(monkeypatc
         conflict.return_value=False
         assert c.post("/v1/execute-arrange",json=body,headers=HEADER).json()["arranged"] is True
         assert execute.call_count==2
+        ownership.return_value="seller"
+        assert c.post("/v1/execute-arrange",json=body,headers=HEADER).status_code==409
+        assert execute.call_count==2
 
 def test_erp_scoped_automation_reuses_existing_rule_and_worker(monkeypatch):
     from seller.models import AutoOrderRule
@@ -79,6 +84,8 @@ def test_erp_scoped_automation_reuses_existing_rule_and_worker(monkeypatch):
     preview=Mock(return_value={"eligible":2,"writes":0})
     save=Mock(return_value={"enabled":True})
     monkeypatch.setattr(api,"rule_view",read)
+    monkeypatch.setattr(api.auto_order_api,"public_orders",Mock(return_value=[{"order_id":"O","state":"waiting_tracking"}]))
+    monkeypatch.setattr(api,"managed",lambda *a:True)
     monkeypatch.setattr(api.auto_order_api,"preview_rule",preview)
     monkeypatch.setattr(api.auto_order_api,"save_rule",save)
     app=FastAPI()
@@ -89,7 +96,9 @@ def test_erp_scoped_automation_reuses_existing_rule_and_worker(monkeypatch):
         assert c.post(url,json=body).status_code==401
         for changes in ({"store_id":"X"},{"marketplace_shop_id":"21"}):
             assert c.post(url,json={**body,**changes},headers=HEADER).status_code==409
-        assert c.post(url,json={**body,"platform":"shopee"},headers=HEADER).status_code==422
+        assert c.post(url,json={**body,"platform":"shopee"},headers=HEADER).status_code==409
+        shopee={**body,"platform":"shopee","store_id":"S","marketplace_shop_id":"10"}
+        assert c.post(url,json=shopee,headers=HEADER).json()["result"] is None
         hidden.return_value=True
         assert c.post(url,json=body,headers=HEADER).status_code==409
         hidden.return_value=False
@@ -98,7 +107,7 @@ def test_erp_scoped_automation_reuses_existing_rule_and_worker(monkeypatch):
         objects[AutoOrderRule,("A","T")]=row
         assert c.post(url,json=body,headers=HEADER).status_code==409
         row.platform="tiktok"
-        assert c.post(url,json=body,headers=HEADER).json()["result"]=={"enabled":True}
+        assert c.post(url,json=body,headers=HEADER).json()["result"]=={"enabled":True,"orders":[{"order_id":"O","state":"waiting_tracking"}]}
         assert c.post(url,json={**body,"operation":"preview"},headers=HEADER).json()["result"]["writes"]==0
         assert c.post(url,json={**body,"operation":"save","enabled":True,"confirm":True},headers=HEADER).status_code==200
         payload=save.call_args.args[0]
