@@ -5,7 +5,7 @@ permission is limited to synchronization only. Never dispatch an uncertain
 request a second time. A provider completion and local snapshot publication
 must both be observed before showing success.
 """
-from datetime import timedelta
+from datetime import timedelta, timezone
 from hashlib import sha256
 import json
 from typing import Annotated, Literal
@@ -133,8 +133,24 @@ def snapshot_progress(slots, *, marketplace=False, pull=None, manual_active=Fals
             if done < total and not failed:
                 queued = queued or not running
     stage = "running" if running else "queued" if queued else "failed" if failed else "success" if done == total else None
+    reason = ("Waktu Verifikasi Marketplace Habis" if expired_pull else "Sinkronisasi Belum Terverifikasi") if stage == "failed" else None
+    if (marketplace and pull and pull.scope == "orders" and pull.status == "failed"
+            and pull.state.get("no_operation_evidence") and not retrying and not manual_active):
+        # Don't call the native attempt successful or move its timestamp.
+        # Show a neutral warning only if every local snapshot in scope is
+        # complete, recent and free of real read/store errors.
+        cutoff = now() - timedelta(minutes=15)
+        if (len(present) == len(slots) and present and all(
+                s.status == "success" and not s.error_code and not s.marketplace_failed_stores
+                and s.marketplace_error in (None,"marketplace_pending","marketplace_unverified")
+                and s.synced_at and utc(s.synced_at) > cutoff
+                for s in present)):
+            local_stamp = min(utc(s.synced_at) for s in present).astimezone(timezone(timedelta(hours=7)))
+            stage, reason = None, "Data Diperbarui " + local_stamp.strftime("%d/%m/%Y %H.%M WIB") + " · Sinkron Marketplace Belum Terverifikasi"
+        elif stage not in ACTIVE:
+            stage, reason = "failed", "Sinkronisasi Belum Terverifikasi"
     return {"synced": stamp is not None, "synced_at": stamp.isoformat() if stamp else None,
-            "pending": stage in ACTIVE, "reason": ("Waktu Verifikasi Marketplace Habis" if expired_pull else "Sinkronisasi Belum Terverifikasi") if stage == "failed" else None,
+            "pending": stage in ACTIVE, "reason": reason,
             "progress_status": stage, "progress_done": done, "progress_total": total, "progress_unit": "Tahap",
             "progress_at": utc(pull.finished_at).isoformat() if expired_pull else max((utc(s.updated_at).isoformat() for s in present), default=None),
             "snapshot_at": max((utc(s.synced_at).isoformat() for s in present if s.synced_at), default=None),
@@ -197,7 +213,9 @@ def status(db, aid, kind):
         if item["kind"] == "orders":
             item["latest_synced_at"] = max(filter(None, (item["synced_at"], base["latest_synced_at"])))
         # A subsequent verified automatic pull supersedes a historical failed attempt.
-        if not item["pending"] and base["synced_at"] > item["progress_at"]:
+        if not item["pending"] and (base["synced_at"] > item["progress_at"]
+                or (item["progress_status"] == "success" and base["progress_status"] is None
+                    and base["reason"] and base["snapshot_at"] and base["snapshot_at"] > item["progress_at"])):
             item.update({k: base[k] for k in ("progress_status", "progress_done", "progress_total", "progress_unit", "progress_at", "pending", "reason")})
     return manual + bases
 

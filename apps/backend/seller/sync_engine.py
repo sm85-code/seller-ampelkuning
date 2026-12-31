@@ -415,8 +415,15 @@ def refresh_one(db, broker, marketplace=False):
             if native_stamp is not None:
                 slot.marketplace_synced_at=native_stamp
             if native_status=='failed' or native_error:
-                slot.status='failed'
-                slot.error_code=native_error or 'marketplace_unverified'
+                # A complete local read is independently useful even when
+                # EasyBoss accepted an automatic request without evidence
+                # of a new operation. Preserve native error and old stamp;
+                # only the local read is successful in this case.
+                pull = db.get(MarketplacePull,(account_id,'orders')) if domain=='orders' else None
+                if not (pull and pull.status=='failed' and pull.state.get('no_operation_evidence')
+                        and native_error=='marketplace_unverified'):
+                    slot.status='failed'
+                    slot.error_code=native_error or 'marketplace_unverified'
         if native_status=='local_only' and slot.marketplace_error in (None, 'marketplace_stock_unverified'):
             # Preserve any real native error; stock is only a row-level warning.
             slot.marketplace_error = stock_warning

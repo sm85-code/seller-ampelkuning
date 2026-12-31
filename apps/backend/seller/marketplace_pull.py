@@ -571,10 +571,15 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
                     for r in shops.values())
                 count = state.get('retry_count',0)
                 if (state.get('automatic') and state.get('dispatch_accepted') is True and clean
-                        and not state.get('active_observed') and count < len(ORDER_RETRY_DELAYS)):
-                    state['retryable']=True
-                    state['retry_count']=count+1
-                    state['retry_at']=(now()+ORDER_RETRY_DELAYS[count]).timestamp()
+                        and not state.get('active_observed')):
+                    # Only a clean, accepted, idle result with no evidence
+                    # of a new operation qualifies as a local-data warning.
+                    # The native attempt itself remains failed/unverified.
+                    state['no_operation_evidence']=True
+                    if count < len(ORDER_RETRY_DELAYS):
+                        state['retryable']=True
+                        state['retry_count']=count+1
+                        state['retry_at']=(now()+ORDER_RETRY_DELAYS[count]).timestamp()
                 audit(db,None,'marketplace_order_sync_verification','timeout',account=aid,channel='system',
                       detail={**state['last_observed'],'retry_count':state.get('retry_count',0),
                               'retry_at':state.get('retry_at')})

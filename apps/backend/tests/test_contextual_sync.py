@@ -556,3 +556,65 @@ def test_contextual_all_orders_shares_account_completion_rule(monkeypatch,accept
         assert bool(state.get("active_observed"))==accepted
     response[:]=[100,{"A":{**row,"gmtOpEnd":new if advanced else old},"B":{**row,"failCount":int(failed)}}]
     assert ctx.provider_finished(None,[],t,baseline,state)==expected
+
+
+@pytest.mark.parametrize("mode",["fresh","no_native_stamp","stale","local_error","store_error","missing","active_manual","retrying","real_failure"])
+def test_order_warning_requires_fresh_local_success_and_no_operation_evidence(prepared,monkeypatch,mode):
+    env,_=prepared
+    t=now()
+    monkeypatch.setattr(ctx,"now",lambda:t)
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,"A","orders:shopee")
+        slot.status="success"
+        slot.snapshot=[];slot.row_count=0
+        slot.synced_at=slot.updated_at=t-timedelta(minutes=2)
+        slot.marketplace_synced_at=None if mode=="no_native_stamp" else t-timedelta(hours=1)
+        slot.marketplace_error="marketplace_unverified"
+        pull=MarketplacePull(account_id="A",scope="orders",status="failed",started_at=t-timedelta(minutes=15),
+                             finished_at=t,state={"error":"marketplace_unverified","no_operation_evidence":mode!="real_failure",
+                                                  "retryable":mode=="retrying"})
+        d.add(pull)
+        if mode=="stale":
+            slot.synced_at=t-timedelta(minutes=16)
+        elif mode=="local_error":
+            slot.status="failed";slot.error_code="upstream_unavailable"
+        elif mode=="store_error":
+            slot.status="failed";slot.error_code="marketplace_store_failed";slot.marketplace_failed_stores=["A"]
+        elif mode=="real_failure":
+            slot.status="failed";slot.error_code="marketplace_unverified"
+        d.commit()
+        result=ctx.snapshot_progress([slot,None] if mode=="missing" else [slot],marketplace=True,pull=pull,manual_active=mode=="active_manual")
+        if mode in ("fresh","no_native_stamp"):
+            assert result["progress_status"] is None and not result["pending"]
+            assert "Data Diperbarui" in result["reason"] and "Belum Terverifikasi" in result["reason"]
+            assert result["synced"]==(mode=="fresh")
+            assert result["progress_done"]<result["progress_total"]
+            assert result["snapshot_at"]==ctx.utc(slot.synced_at).isoformat()
+            assert result["synced_at"]==(ctx.utc(slot.marketplace_synced_at).isoformat() if mode=="fresh" else None)
+        elif mode=="retrying":
+            assert result["progress_status"]=="queued" and result["pending"]
+        else:
+            assert result["reason"] is None or "Data Diperbarui" not in result["reason"]
+            if mode in ("stale","local_error","store_error","missing","real_failure"):
+                assert result["progress_status"]=="failed"
+
+
+def test_historical_manual_success_does_not_hide_fresh_order_warning(prepared,monkeypatch):
+    env,_=prepared
+    t=now()
+    monkeypatch.setattr(ctx,"now",lambda:t)
+    with DB(env.db) as d:
+        job=enqueue(d,target("orders"))
+        old=t-timedelta(hours=1)
+        job.status="success";job.finished_at=old
+        job.state={**job.state,"last_success":old.isoformat(),"progress_at":old.isoformat()}
+        for slot in eng.enqueue_many(d,"A",ctx.keys_for(job.state["target"])):
+            slot.status="success";slot.synced_at=t;slot.updated_at=t
+            slot.marketplace_synced_at=old;slot.marketplace_error="marketplace_unverified"
+            slot.snapshot=[];slot.row_count=0
+        d.add(MarketplacePull(account_id="A",scope="orders",status="failed",started_at=t-timedelta(minutes=15),
+                              finished_at=t,state={"error":"marketplace_unverified","no_operation_evidence":True}))
+        d.commit()
+        item=ctx.status(d,"A","orders")[0]
+        assert item["progress_status"] is None and "Data Diperbarui" in item["reason"]
+        assert item["synced_at"]==old.isoformat() and not item["pending"]
