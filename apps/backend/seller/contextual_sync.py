@@ -312,7 +312,7 @@ def provider_finished(broker, cookies, target, baseline, state):
         if 0 < progress < 100:
             state["active_observed"] = True
         done, failures = order_finished(baseline, progress, shops, active_observed=state.get("active_observed", False),
-                                        dispatched_at=state.get("dispatched_at"))
+                                        dispatched_at=state.get("dispatched_at"), dispatch_accepted=state.get("dispatch_accepted",False))
         return done, bool(failures)
     sid = target["store_id"]
     row = shops.get(sid, {})
@@ -322,7 +322,7 @@ def provider_finished(broker, cookies, target, baseline, state):
         if 0 < int(percentage) < 100 and 0 < progress < 100:
             state["target_active_observed"] = True
     end = row.get("gmtOpEnd")
-    advanced = order_advanced(baseline.get(sid), row, state.get("dispatched_at"))
+    advanced = order_advanced(baseline.get(sid), row)
     observed = state.get("target_active_observed") and end == order_end(baseline.get(sid)) and stamp_changed(None, end)
     # Accepted targeted requests can finish without changing the global
     # marker. Require a fresh local snapshot with every exact requested ID.
