@@ -444,6 +444,13 @@ def refresh_one(db, broker, marketplace=False):
             if pull and pull.state.get('retry_at'):
                 slot.due_at=min(slot.due_at,datetime.fromtimestamp(pull.state['retry_at'],timezone.utc))
         slot.lease_token = slot.lease_until = None
+        if marketplace and domain == 'products' and native_status == 'failed':
+            # Publication sets due_at from the local interval (often 3h).
+            # Reapply the native failure retry after the lease is released.
+            from seller.marketplace_pull import schedule_product_retry
+            pull = db.get(MarketplacePull,(account_id,'products:'+platform))
+            if pull and pull.status == 'failed':
+                schedule_product_retry(db,pull,stamp)
         db.commit()
     except (SyncError, BrokerError, Denied) as exc:
         db.rollback()
@@ -476,6 +483,11 @@ def refresh_one(db, broker, marketplace=False):
                 or_(SyncDataset.status == "queued", SyncDataset.interval_minutes.is_not(None)),
             ).values(due_at=retry_at).execution_options(synchronize_session=False))
         slot.lease_token = slot.lease_until = None
+        if marketplace and domain == 'products' and not limited and slot.status == 'failed':
+            from seller.marketplace_pull import schedule_product_retry
+            pull = db.get(MarketplacePull,(account_id,'products:'+platform))
+            if pull and pull.status == 'failed':
+                schedule_product_retry(db,pull,slot.updated_at)
         db.commit()
     return True
 
