@@ -309,7 +309,7 @@ def provider_finished(broker, cookies, target, baseline, state):
     state["provider_diagnostics"] = order_diagnostics(baseline, progress, shops)
     if target["kind"] == "orders":
         state["provider_progress"] = progress
-        if 0 < progress < 100:
+        if state.get("dispatch_accepted") is True and progress < 100:
             state["active_observed"] = True
         done, failures = order_finished(baseline, progress, shops, active_observed=state.get("active_observed", False),
                                         dispatched_at=state.get("dispatched_at"), dispatch_accepted=state.get("dispatch_accepted",False))
