@@ -20,7 +20,7 @@ from seller.models import EasyBossAccount, MarketplacePull, Session, SyncDataset
 from seller.native_actions import NativeOrderSync, NativeOrderNumberSync, NativeProductSync, plan, store_check
 from seller.marketplace_pull import order_state, order_finished, product_state, stamp_changed, utc, dispatch_sync
 from seller.store_visibility import is_hidden
-from seller.sync_engine import DATASETS, eligible, enqueue_many
+from seller.sync_engine import DATASETS, PLATFORMS, eligible, enqueue_many
 
 ID = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")]
 ACTIVE = ("queued", "running")
@@ -89,13 +89,85 @@ def validate_access(db, user, aid, target):
 
 def view(job):
     state = job.state
-    return {**state["target"], "synced": job.status == "success",
+    total = 1 + len(keys_for(state["target"]))
+    done = total if job.status == "success" else state.get("completed", 0)
+    unit = "Tahap"
+    if job.status == "running" and state["phase"] == "poll" and state.get("provider_progress") is not None:
+        done, total, unit = state["provider_progress"], 100, "Persen"
+    return {**state["target"], "synced": bool(state.get("last_success")),
             "pending": job.status in ACTIVE, "synced_at": state.get("last_success"),
-            "reason": state.get("reason")}
+            "reason": state.get("reason"), "progress_status": job.status,
+            "progress_done": done, "progress_total": total, "progress_unit": unit,
+            "progress_at": state.get("progress_at") or utc(job.finished_at or job.started_at).isoformat()}
+
+
+def snapshot_progress(slots, *, marketplace=False):
+    """Keep the last confirmed publication separate from the latest attempt."""
+    present = [s for s in slots if s is not None]
+    stamps = [utc(s.marketplace_synced_at if marketplace else s.synced_at) for s in present]
+    stamp = min(stamps) if len(stamps) == len(slots) and stamps and all(stamps) else None
+    running = any(s.status == "running" or (marketplace and s.marketplace_error == "marketplace_pending") for s in present)
+    queued = any(s.status == "queued" for s in present)
+    failed = any(s.status == "failed" or (s.error_code and s.status != "queued") for s in present)
+    done = sum(s.status == "success" and not s.error_code and
+               (not marketplace or bool(s.marketplace_synced_at and not s.marketplace_error)) for s in present)
+    stage = "running" if running else "queued" if queued else "failed" if failed else "success" if done == len(slots) else None
+    return {"synced": stamp is not None, "synced_at": stamp.isoformat() if stamp else None,
+            "pending": stage in ACTIVE, "reason": "Sinkronisasi Belum Terverifikasi" if stage == "failed" else None,
+            "progress_status": stage, "progress_done": done, "progress_total": len(slots), "progress_unit": "Tahap",
+            "progress_at": max((utc(s.updated_at).isoformat() for s in present), default=None)}
+
+
+def snapshot_baselines(db, aid, kind):
+    # A store directory timestamp is NOT an order or catalog timestamp.
+    # The platform-wide verified pull is the only fallback for visible stores.
+    slots = {s.dataset: s for s in db.scalars(select(SyncDataset).where(SyncDataset.account_id == aid))}
+    baselines = []
+    if kind == "orders":
+        keys = [f"orders:{p}" for p in PLATFORMS]
+        if any(k in slots for k in keys):
+            baselines.append({"kind": "orders", "platform": None, "store_id": None, "order_numbers": [],
+                              "baseline": True, **snapshot_progress([slots.get(k) for k in keys], marketplace=True)})
+    for platform in PLATFORMS:
+        keys = [f"orders:{platform}"] if kind == "orders" else [f"products:{platform}:{v}" for v in ("onsale", "offline")]
+        if not any(k in slots for k in keys):
+            continue
+        directory = db.get(VerifiedStoreDirectory, (aid, platform))
+        if not directory:
+            continue
+        relevant = [slots.get(k) for k in keys]
+        state = snapshot_progress(relevant, marketplace=True)
+        for sid in directory.store_ids:
+            if is_hidden(db, aid, platform, sid):
+                continue
+            item = {"kind": "order_numbers" if kind == "orders" else "products", "platform": platform,
+                    "store_id": sid, "order_numbers": [], "baseline": True, **state}
+            if any(s and sid in (s.marketplace_failed_stores or []) for s in relevant):
+                item.update(synced=False, synced_at=None, progress_status="failed", pending=False,
+                            reason="Sinkronisasi Toko Belum Terverifikasi")
+            baselines.append(item)
+    return baselines
 
 
 def status(db, aid, kind):
-    return [view(j) for j in jobs(db, aid) if domain(j.state["target"]) == kind]
+    manual = [view(j) for j in jobs(db, aid) if domain(j.state["target"]) == kind]
+    bases = snapshot_baselines(db, aid, kind)
+    for item in manual:
+        base = next((b for b in bases if all(b[k] == item[k] for k in ("kind", "platform", "store_id"))), None)
+        if not base or not base["synced_at"]:
+            continue
+        if item["kind"] == "order_numbers":
+            main = db.get(SyncDataset, (aid, "orders:" + item["platform"]))
+            numbers = {str(r.get("platformOrderSn")) for r in (main.snapshot or [])
+                       if str(r.get("shopId")) == item["store_id"]}
+            if not set(item["order_numbers"]).issubset(numbers):
+                continue
+        if not item["synced_at"] or base["synced_at"] > item["synced_at"]:
+            item.update(synced=True, synced_at=base["synced_at"])
+        # A subsequent verified automatic pull supersedes a historical failed attempt.
+        if not item["pending"] and base["synced_at"] > item["progress_at"]:
+            item.update({k: base[k] for k in ("progress_status", "progress_done", "progress_total", "progress_unit", "progress_at", "pending", "reason")})
+    return manual + bases
 
 
 def queue(db, user, aid, targets):
@@ -162,6 +234,9 @@ def gate(db, aid, dataset):
 
 def save(db, job, state, result="running", reason=None, delay=8):
     state = {**state, "due": (now() + timedelta(seconds=delay)).timestamp(), "reason": reason}
+    if (result != job.status or any(state.get(k) != job.state.get(k)
+            for k in ("phase", "completed", "reason", "provider_progress"))):
+        state["progress_at"] = now().isoformat()
     if result == "success":
         state["last_success"] = now().isoformat()
     job.state, job.status = state, result
@@ -188,16 +263,22 @@ def provider_ready(broker, cookies, target):
     return progress in (0, 100), {sid: r.get("gmtOpEnd") for sid, r in shops.items()}
 
 
-def provider_finished(broker, cookies, target, baseline):
+def provider_finished(broker, cookies, target, baseline, state):
     if target["kind"] == "products":
         busy, end = product_state(broker, cookies, target["store_id"])
         return not busy and stamp_changed(baseline, end), False
     progress, shops = order_state(broker, cookies)
     if target["kind"] == "orders":
-        done, failures = order_finished(baseline, progress, shops)
+        state["provider_progress"] = progress
+        if 0 < progress < 100:
+            state["active_observed"] = True
+        done, failures = order_finished(baseline, progress, shops, active_observed=state.get("active_observed", False))
         return done, bool(failures)
     sid = target["store_id"]
     row = shops.get(sid, {})
+    percentage = str(row.get("percentage", ""))
+    if percentage.isdecimal() and 0 <= int(percentage) <= 100:
+        state["provider_progress"] = int(percentage)
     if progress != 100 or not stamp_changed(baseline.get(sid), row.get("gmtOpEnd")):
         return False, False
     count = str(row.get("successCount", ""))
@@ -234,7 +315,7 @@ def process_one(db, broker):
     state = dict(job.state)
     aid, target = job.account_id, state["target"]
     if now().timestamp() >= state["deadline"]:
-        return save(db, job, state, "failed", "Waktu Verifikasi Habis")
+        return save(db, job, state, "failed", "Waktu Antrean Habis" if state["phase"] == "init" else "Waktu Verifikasi Habis")
     try:
         actor = db.get(User, state["actor_id"], populate_existing=True)
         if not actor or not actor.active:
@@ -244,6 +325,10 @@ def process_one(db, broker):
             done, failed = local_done(db, job, state)
             if done:
                 return save(db, job, state, "failed" if failed else "success", "Pesanan Belum Terverifikasi" if failed else None)
+            state["completed"] = 1 + sum(
+                bool(s and s.synced_at and utc(s.synced_at).timestamp() >= state["local_since"]
+                     and s.status == "success" and not s.error_code)
+                for s in (db.get(SyncDataset, (aid, key)) for key in keys_for(target)))
             return save(db, job, state)
         if state["phase"] == "init":
             existing = db.scalar(select(MarketplacePull).where(MarketplacePull.account_id == aid,
@@ -263,7 +348,7 @@ def process_one(db, broker):
                 if not ready:
                     return save(db, job, state, "queued")
                 path, fields = provider_plan(broker, cookies, aid, target)
-                state.update(phase="poll", baseline=baseline)
+                state.update(phase="poll", baseline=baseline, deadline=(now() + WAIT).timestamp())
                 cipher = session.cookie_ciphertext
                 save(db, job, state)  # durable reservation before any dispatch
                 actor = db.get(User, state["actor_id"], populate_existing=True)
@@ -283,12 +368,13 @@ def process_one(db, broker):
                         SyncDataset.status != "running", SyncDataset.due_at < retry_at).values(due_at=retry_at))
                     return save(db, job, state, reason="Batas Permintaan Marketplace", delay=delay)
                 return True
-            done, failed = provider_finished(broker, cookies, target, state["baseline"])
+            done, failed = provider_finished(broker, cookies, target, state["baseline"], state)
             if not done:
                 return save(db, job, state)
             if failed:
                 return save(db, job, state, "failed", "Sinkronisasi Marketplace Gagal")
-            state.update(phase="local", local_since=now().timestamp())
+            state.update(phase="local", local_since=now().timestamp(), completed=1)
+            state["progress_at"] = now().isoformat()
             job.state = state
             enqueue_many(db, aid, keys_for(target))
             return save(db, job, state)

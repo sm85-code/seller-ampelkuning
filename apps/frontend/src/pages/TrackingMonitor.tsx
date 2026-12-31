@@ -34,7 +34,7 @@ export function TrackingMonitor({account,superAdmin=false}:{account:Account;supe
  const stamps=(data?.datasets??[]).map(d=>d.synced_at).filter((v):v is string=>!!v).sort()
  const pending=data?.sync?.pending??(data?.datasets?.some(d=>d.status==='queued'||d.status==='running')===true)
  const failed=data?.datasets?.some(d=>!!d.error_code)===true
- const details=(data?.datasets??[]).map(d=>(d.dataset==='tracking:normal'?'Pelacakan Aktif':'Pelacakan Terhenti')+' · '+(d.synced_at?'Diperbaharui di Seller · '+formatWib(d.synced_at):'Belum Diperbarui')+' · '+(d.error_code?'Pembaruan Gagal':d.status==='queued'?'Menunggu Pembaruan':d.status==='running'?'Sedang Diperbarui':d.stale?'Perlu Diperbarui':'Sudah Diperbarui')).join('\n')
+ const details=(data?.datasets??[]).map(d=>(d.dataset==='tracking:normal'?'Pelacakan Aktif':'Pelacakan Terhenti')+' · '+(d.synced_at?'Diperbarui di Seller · '+formatWib(d.synced_at):'Belum Diperbarui')+' · '+(d.error_code?'Pembaruan Gagal':d.status==='queued'?'Menunggu Pembaruan':d.status==='running'?'Sedang Diperbarui':d.stale?'Perlu Diperbarui':'Sudah Diperbarui')).join('\n')
  return <><MarketplaceTabs value={platform} onChange={v=>{setStore('');update(setPlatform,v)}}/>
  <section className="tracking-update-strip" aria-label="Pembaruan Pelacakan">
   <div className="tracking-update-info" title={superAdmin?details||undefined:undefined}>

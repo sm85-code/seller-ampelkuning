@@ -37,7 +37,7 @@ it('automatically uses the catalog endpoint fallback and keeps filters',async()=
  render(<Dashboard account={account} menu="products"/>)
  expect(await screen.findByText('Terakhir: 25 Des 2026, 19:00 WIB')).toBeInTheDocument()
  expect(screen.getByText('Belum Tersinkron')).toBeInTheDocument()
- expect(screen.queryByText('Diperbaharui di EasyBoss · Belum Terverifikasi')).not.toBeInTheDocument()
+ expect(screen.queryByText('Diperbarui di EasyBoss · Belum Terverifikasi')).not.toBeInTheDocument()
  expect(screen.queryByLabelText('Sumber Katalog')).not.toBeInTheDocument()
  expect(screen.queryByText('EasyBoss live')).not.toBeInTheDocument()
  fireEvent.change(screen.getByLabelText('Cari Berdasarkan'),{target:{value:'sku'}})

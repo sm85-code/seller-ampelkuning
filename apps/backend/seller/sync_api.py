@@ -122,15 +122,14 @@ def store_keys(db, account, user, platform):
 
 def store_sync_view(db, account, keys):
     slots = [db.get(SyncDataset, (account.id, key)) for key in keys]
-    stamps = [slot.synced_at for slot in slots if slot and slot.synced_at]
+    result = contextual_sync.snapshot_progress(slots)
     pending = any(slot and (slot.status == "running" or
                   (slot.status == "queued" and slot.priority >= MANUAL and not slot.error_code))
                   for slot in slots)
     failed = any(slot and slot.error_code for slot in slots)
-    return {"synced": len(stamps) == len(keys) and not failed and not pending,
-            "synced_at": min(stamps) if len(stamps) == len(keys) else None,
-            "pending": pending,
-            "reason": "Pembaruan Daftar Toko Gagal" if failed else None}
+    result["pending"] = pending
+    result["reason"] = "Pembaruan Daftar Toko Gagal" if failed else None
+    return result
 
 
 @router.get("/stores")

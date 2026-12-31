@@ -10,7 +10,8 @@ def test_store_sync_is_scoped_and_aggregated(dashboard):
     a, b, s, st = (session(x) for x in ('admin','other','super','staff'))
     path = '/api/sync/stores'
     params = {'account_id':'A','platform':'shopee'}
-    assert a.get(path,params=params).json() == {'synced':False,'synced_at':None,'pending':False,'reason':None}
+    initial=a.get(path,params=params).json()
+    assert not initial['synced'] and initial['progress_status'] is None and initial['progress_done']==0
     for client in (b, st):
         assert client.get(path,params=params).status_code == 403
         assert client.post(path,json=params).status_code == 403
@@ -29,7 +30,7 @@ def test_store_sync_is_scoped_and_aggregated(dashboard):
         slot=d.get(SyncDataset,('A','stores:shopee'))
         slot.status='failed';slot.error_code='upstream_unavailable';d.commit()
     result = a.get(path,params=params).json()
-    assert not result['synced'] and result['reason']=='Pembaruan Daftar Toko Gagal'
+    assert result['synced'] and result['reason']=='Pembaruan Daftar Toko Gagal' and result['progress_status']=='failed'
     assert a.post(path,json={'account_id':'A'}).status_code == 202
     with DB(env.db) as d:
         assert d.get(SyncDataset,('A','stores:tiktok'))

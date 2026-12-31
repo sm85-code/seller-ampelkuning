@@ -4,8 +4,8 @@ import {formatWib} from '../format'
 import {ConfirmDialog,useOnline} from './Feedback'
 
 export type Target={kind:'orders'|'order_numbers'|'products';platform?:string;store_id?:string;order_numbers?:string[]}
-export type SyncState={synced:boolean;pending:boolean;synced_at:string|null;reason:string|null}
-export type SyncJob=Target&SyncState
+export type SyncState={synced:boolean;pending:boolean;synced_at:string|null;reason:string|null;progress_status?:string|null;progress_done?:number;progress_total?:number;progress_at?:string|null;progress_unit?:string;baseline?:boolean}
+export type SyncJob=Target&SyncState&{baseline?:boolean}
 export const notSynced:SyncState={synced:false,pending:false,synced_at:null,reason:null}
 export const canSyncRow=(r:Row)=>['shopee','tiktok','lazada'].includes(String(r.platform))&&/^[A-Za-z0-9_-]{1,100}$/.test(String(r.shopId??''))&&/^[A-Za-z0-9_-]{1,100}$/.test(String(r.platformOrderSn??''))
 export function groupOrders(rows:Row[]):Target[]{
@@ -21,11 +21,13 @@ export function groupOrders(rows:Row[]):Target[]{
 }
 export function jobStatus(jobs:SyncJob[],target:Target):SyncState{
  const matching=jobs.filter(j=>j.kind===target.kind&&(target.kind==='orders'||(j.platform===target.platform&&j.store_id===target.store_id))&&
-  (target.kind!=='order_numbers'||target.order_numbers?.every(n=>j.order_numbers?.includes(n))))
- return matching[0]??notSynced
+  (target.kind!=='order_numbers'||j.baseline||target.order_numbers?.every(n=>j.order_numbers?.includes(n))))
+ return matching.find(j=>!j.baseline)??matching[0]??notSynced
 }
 export function SyncBadge({state}:{state:SyncState}){
- return <span className="context-sync-status"><strong className={'status-badge status-'+(state.synced?'ok':'pending')}>{state.synced?'Tersinkron':'Belum Tersinkron'}</strong><small className="muted">Terakhir: {formatWib(state.synced_at)}</small>{(state.pending||state.reason)&&<small role="status">{state.reason||'Sedang Menyinkronkan'}</small>}</span>
+ const progress=state.progress_status
+ const label=progress==='queued'?'Antre':progress==='running'?'Berjalan '+(state.progress_done??0)+'/'+(state.progress_total??0)+' '+(state.progress_unit??'Tahap'):progress==='success'?'Selesai':progress==='failed'?'Gagal':state.pending?'Antre':null
+ return <span className="context-sync-status"><strong className={'status-badge status-'+(state.synced?'ok':'pending')}>{state.synced?'Tersinkron':'Belum Tersinkron'}</strong><small>Terakhir: {formatWib(state.synced_at)}</small>{(label||state.reason)&&<small role="status">{[label,state.progress_at?formatWib(state.progress_at):null,state.reason].filter(Boolean).join(' · ')}</small>}</span>
 }
 export function useContextSync({accountId,domain,enabled,onSynced}:{accountId:string;domain:'orders'|'products';enabled:boolean;onSynced:()=>void}){
  const online=useOnline(),[jobs,setJobs]=useState<SyncJob[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[version,setVersion]=useState(0)
