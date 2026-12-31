@@ -778,3 +778,17 @@ def test_same_account_second_call_fails_fast_when_busy(mcp_env,monkeypatch):
     mcp_env.mode.pop("gate")
     with DB(mcp_env.db) as d:
         assert "failed" in [r.outcome for r in d.scalars(select(AuditLog).where(AuditLog.operation=="easyboss_list_stores"))]
+
+def test_stage8_preserves_full_easyboss_grant(mcp_env):
+    c = mcp_env.client
+    for path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"):
+        assert c.get(path).json()["scopes_supported"] == [SCOPE]
+    assert authorize(c, register(c), scope="easyboss:integration").status_code == 400
+    _, value = login(c)
+    access = value["access_token"]
+    tools = rpc(c, access, "tools/list").json()["result"]["tools"]
+    assert {tool["name"] for tool in tools} == set(TOOLS)
+    assert [a["id"] for a in call(c, access, "easyboss_list_accounts", {})["structuredContent"]["accounts"]] == ["A", "B"]
+    for account in ("A", "B"):
+        data = call(c, access, "easyboss_list_stores", {"account_id": account})
+        assert data["structuredContent"]["stores"][0]["shopId"] == account
