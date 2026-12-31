@@ -303,3 +303,14 @@ body{font-size:var(--type-body);line-height:1.5}
   width:100%;max-width:100%;min-width:0;overflow-x:auto;flex-wrap:nowrap
  }
 }
+
+/* Compact list status: keep timestamp and badge visible; only long reasons may truncate. */
+.context-sync-status.context-sync-compact{display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;max-width:100%;white-space:nowrap}
+.context-sync-status.context-sync-compact>.status-badge{flex:none;font-size:11px;padding:3px 6px;white-space:nowrap}
+.context-sync-status.context-sync-compact>small{font-size:11px;line-height:1.35;white-space:nowrap;overflow-wrap:normal}
+.context-sync-status.context-sync-compact>.sync-time{flex:none}
+.context-sync-status.context-sync-compact>.sync-progress{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:849px){
+ .content[data-page="orders"] .order-card-grid .order-footer>.context-sync-status.context-sync-compact{flex-direction:row;align-items:center;flex-wrap:nowrap;gap:4px;white-space:nowrap;padding:0}
+ .content[data-page="orders"] .order-card-grid .order-footer>.context-sync-status.context-sync-compact small{white-space:nowrap;overflow-wrap:normal}
+}

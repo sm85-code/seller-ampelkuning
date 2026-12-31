@@ -1,7 +1,7 @@
 import {render,screen,fireEvent,within,waitFor,cleanup} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import {Dashboard} from './Pages'
-import {groupOrders,jobStatus,notSynced} from './ui/ContextSync'
+import {groupOrders,jobStatus,notSynced,SyncBadge} from './ui/ContextSync'
 import type {Account} from './api'
 const account:Account={id:'A',account_label:'Uji',state:'active',session_status:'verified',read_enabled:true,write_enabled:true,store_ids:null,permissions:{orders:['read','write']}}
 const orders=[{platform:'shopee',shopId:'S',platformOrderSn:'ONE',opOrderPackageId:'P1',order_status:'closed'},{platform:'shopee',shopId:'S',platformOrderSn:'TWO',opOrderPackageId:'P2',order_status:'closed'},{platform:'lazada',shopId:'L',platformOrderSn:'THREE',opOrderPackageId:'P3',order_status:'closed'}]
@@ -48,4 +48,24 @@ it('uses verified store fallback but prefers an explicit order attempt',()=>{
  expect(jobStatus([base],t)).toBe(base)
  expect(jobStatus([base,manual],t)).toBe(manual)
  expect(jobStatus([base],{...t,store_id:'L'})).toBe(notSynced)
+})
+
+it('shows one compact marketplace timestamp and only current progress',()=>{
+ const base={...notSynced,synced:true,synced_at:'2026-12-30T11:00:00Z',latest_synced_at:'2026-12-31T11:11:00Z',snapshot_at:'2026-12-31T11:13:00Z',progress_at:'2026-12-31T11:15:00Z'}
+ const {rerender,container}=render(<SyncBadge compact state={{...base,pending:true,progress_status:'running',progress_done:1,progress_total:10}}/>)
+ expect(screen.getByText('Tersinkron')).toBeInTheDocument()
+ expect(screen.getByText('18.11 WIB')).toBeInTheDocument()
+ expect(screen.getByText('· Berjalan 1/10 Tahap')).toBeInTheDocument()
+ expect(container.querySelectorAll('.context-sync-compact')).toHaveLength(1)
+ expect(container.textContent).not.toMatch(/Sinkron Marketplace Terakhir|Data Diperbarui|Cakupan Tertua|18:13|18:15/)
+ rerender(<SyncBadge compact state={{...base,progress_status:'queued',pending:true}}/>)
+ expect(screen.getByText('· Antre')).toBeInTheDocument()
+ rerender(<SyncBadge compact state={{...base,progress_status:'failed',reason:'Waktu Verifikasi Habis'}}/>)
+ expect(screen.getByText('· Gagal: Waktu Verifikasi Habis')).toBeInTheDocument()
+ rerender(<SyncBadge compact state={{...base,progress_status:'success'}}/>)
+ expect(container.querySelector('.sync-progress')).toBeNull()
+ expect(screen.getByText('18.11 WIB')).toBeInTheDocument()
+ rerender(<SyncBadge compact state={notSynced}/>)
+ expect(screen.getByText('Belum Tersinkron')).toBeInTheDocument()
+ expect(screen.getByText('—')).toBeInTheDocument()
 })
