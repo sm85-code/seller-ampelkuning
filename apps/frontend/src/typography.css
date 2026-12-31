@@ -397,3 +397,14 @@ body{font-size:var(--type-body);line-height:1.5}
   .content[data-page="orders"] .order-card-grid>.order-card>.order-money>div:last-child{border-top:1px solid var(--order-divider)}
  }
 }
+
+/* v9: mobile horizontal spacing only; the v8 section rules share this inset. */
+@media (max-width:849px){
+ .content[data-page="orders"]{padding-inline:max(16px,env(safe-area-inset-left)) max(16px,env(safe-area-inset-right))}
+ .content[data-page="orders"] .panel:has(.order-card-grid){padding-inline:0;border-inline-width:0}
+ .content[data-page="orders"] .order-card-grid>.order-card{--order-inset:16px;margin-inline:0}
+}
+@media (max-width:340px){
+ .content[data-page="orders"]{padding-inline:max(14px,env(safe-area-inset-left)) max(14px,env(safe-area-inset-right))}
+ .content[data-page="orders"] .order-card-grid>.order-card{--order-inset:13px}
+}
