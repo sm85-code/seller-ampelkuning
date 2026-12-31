@@ -24,8 +24,7 @@ ISSUER = "https://easyboss-mcp.ampelkuning.com"
 RESOURCE = ISSUER + "/mcp"
 SCOPE = "easyboss:read_write"
 LEGACY_SCOPE = "easyboss:read"
-INTEGRATION_SCOPE = "easyboss:integration"
-VALID_SCOPES = (SCOPE, LEGACY_SCOPE, INTEGRATION_SCOPE)
+VALID_SCOPES = (SCOPE, LEGACY_SCOPE)
 MAX_CLIENTS = 1000
 MAX_FLOWS = 256
 MAX_ATTEMPTS = 10
@@ -68,7 +67,7 @@ async def form(request):
 @router.get("/.well-known/oauth-protected-resource")
 @router.get("/.well-known/oauth-protected-resource/mcp")
 def resource_metadata():
-    return {"resource":RESOURCE,"authorization_servers":[ISSUER],"scopes_supported":[SCOPE, INTEGRATION_SCOPE],"bearer_methods_supported":["header"]}
+    return {"resource":RESOURCE,"authorization_servers":[ISSUER],"scopes_supported":[SCOPE],"bearer_methods_supported":["header"]}
 
 @router.get("/.well-known/oauth-authorization-server")
 def server_metadata():
@@ -77,7 +76,7 @@ def server_metadata():
             "revocation_endpoint":ISSUER+"/oauth/revoke","response_types_supported":["code"],
             "grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],
             "token_endpoint_auth_methods_supported":["none"],"revocation_endpoint_auth_methods_supported":["none"],
-            "scopes_supported":[SCOPE, INTEGRATION_SCOPE]}
+            "scopes_supported":[SCOPE]}
 
 @router.post("/oauth/register")
 async def register(request: Request, db: DB = Depends(db_dep)):
@@ -132,9 +131,6 @@ def authorize(request: Request, db: DB = Depends(db_dep)):
     explanation = ("Akses baca akun aktif dan aksi tulis pesanan terbatas jika diaktifkan per akun, dengan konfirmasi eksplisit."
                    if write_scope else "Akses baca akun aktif; tidak ada akses tulis.")
     consent_label = "Izinkan akses baca dan tulis terbatas" if write_scope else "Izinkan akses baca"
-    if p.get("scope") == INTEGRATION_SCOPE:
-        explanation = "Akses integrasi marketplace pada akun yang dikonfigurasi untuk ERP; tindakan tetap memakai izin akun dan konfirmasi yang sama."
-        consent_label = "Izinkan akses integrasi marketplace"
     response=HTMLResponse('<!doctype html><html lang="id"><meta charset="utf-8"><title>Persetujuan EasyBoss</title>'
         f'<h1>Hubungkan ChatGPT ke EasyBoss</h1><p>Hanya Super Admin. {explanation}</p>'
         '<form method="post" action="/oauth/authorize">'

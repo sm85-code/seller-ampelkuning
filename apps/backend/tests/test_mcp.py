@@ -779,50 +779,16 @@ def test_same_account_second_call_fails_fast_when_busy(mcp_env,monkeypatch):
     with DB(mcp_env.db) as d:
         assert "failed" in [r.outcome for r in d.scalars(select(AuditLog).where(AuditLog.operation=="easyboss_list_stores"))]
 
-
-def test_integration_scope_is_opt_in_and_account_bound(mcp_env, monkeypatch):
-    from seller.mcp_oauth import INTEGRATION_SCOPE
-    from seller.mcp_main import INTEGRATION_TOOLS
-
+def test_stage8_preserves_full_easyboss_grant(mcp_env):
     c = mcp_env.client
-    cid = register(c)
-    r = authorize(c, cid, scope=INTEGRATION_SCOPE)
-    assert r.status_code == 200 and "Izinkan akses integrasi marketplace" in r.text
-    flow = re.search('name="flow" value="([^"]+)"', r.text)[1]
-    csrf = re.search('name="csrf" value="([^"]+)"', r.text)[1]
-    r = c.post("/oauth/authorize", data={"flow": flow, "csrf": csrf, "email": "super@example.invalid", "password": PW},
-               headers={"Origin": ISSUER}, follow_redirects=False)
-    assert r.status_code == 303
-    value = exchange(c, cid, parse_qs(urlsplit(r.headers["location"]).query)["code"][0], scope=INTEGRATION_SCOPE).json()
-    assert value["scope"] == INTEGRATION_SCOPE
-    assert INTEGRATION_SCOPE in c.get("/.well-known/oauth-protected-resource").json()["scopes_supported"]
+    for path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"):
+        assert c.get(path).json()["scopes_supported"] == [SCOPE]
+    assert authorize(c, register(c), scope="easyboss:integration").status_code == 400
+    _, value = login(c)
     access = value["access_token"]
-    names = {x["name"] for x in rpc(c, access, "tools/list").json()["result"]["tools"]}
-    assert names == INTEGRATION_TOOLS and names < set(TOOLS)
-    assert not names.intersection({"easyboss_readonly_xhr_query", "easyboss_native_create_stocktake"})
-    monkeypatch.delenv("SELLER_ERP_MCP_ACCOUNT_ID", raising=False)
-    assert call(c, access, "easyboss_list_accounts", {})["isError"]
-    monkeypatch.setenv("SELLER_ERP_MCP_ACCOUNT_ID", "unknown")
-    assert call(c, access, "easyboss_list_accounts", {})["isError"]
-    monkeypatch.setenv("SELLER_ERP_MCP_ACCOUNT_ID", "A")
-    assert [a["id"] for a in call(c, access, "easyboss_list_accounts", {})["structuredContent"]["accounts"]] == ["A"]
-    before = len(mcp_env.seen)
-    assert call(c, access, "easyboss_list_orders", {"account_id": "B"})["isError"]
-    assert call(c, access, "easyboss_readonly_xhr_query", {"account_id": "A", "endpoint_id": "stores"})["isError"]
-    assert len(mcp_env.seen) == before
-    assert call(c, access, "easyboss_list_stores", {"account_id": "A"})["structuredContent"]["stores"][0]["shopId"] == "A"
-    assert refresh(c, cid, value["refresh_token"], scope=SCOPE).status_code == 400
-    rotated = refresh(c, cid, value["refresh_token"], scope=INTEGRATION_SCOPE).json()
-    assert rotated["scope"] == INTEGRATION_SCOPE
-    _, full = login(c)
-    assert [a["id"] for a in call(c, full["access_token"], "easyboss_list_accounts", {})["structuredContent"]["accounts"]] == ["A", "B"]
-    with DB(mcp_env.db) as d:
-        d.get(EasyBossAccount, "A").read_enabled = False
-        d.commit()
-    assert call(c, rotated["access_token"], "easyboss_list_accounts", {})["isError"]
-    with DB(mcp_env.db) as d:
-        account = d.get(EasyBossAccount, "A")
-        account.read_enabled = True
-        account.state = "revoked"
-        d.commit()
-    assert call(c, rotated["access_token"], "easyboss_list_accounts", {})["isError"]
+    tools = rpc(c, access, "tools/list").json()["result"]["tools"]
+    assert {tool["name"] for tool in tools} == set(TOOLS)
+    assert [a["id"] for a in call(c, access, "easyboss_list_accounts", {})["structuredContent"]["accounts"]] == ["A", "B"]
+    for account in ("A", "B"):
+        data = call(c, access, "easyboss_list_stores", {"account_id": account})
+        assert data["structuredContent"]["stores"][0]["shopId"] == account
