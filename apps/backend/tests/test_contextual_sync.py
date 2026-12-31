@@ -928,3 +928,79 @@ def test_manual_priority_yields_idle_previous_failed_product_store_without_certi
         assert ctx.process_one(d,env.broker)
         assert job.status=="running" and calls==["A","manual"]
         assert pull.status=="failed" and pull.state["error"]=="marketplace_store_failed"
+
+
+@pytest.mark.parametrize("skip", ["account_already_attempted", "future_due", "account_running"])
+def test_process_one_skips_ineligible_manual_jobs_and_runs_other_account(prepared, monkeypatch, skip):
+    env, _ = prepared
+    t = now()
+    monkeypatch.setattr(ctx, "now", lambda: t)
+    calls = []
+    monkeypatch.setattr(ctx, "provider_ready", lambda *a: (True, {}))
+    monkeypatch.setattr(ctx, "provider_plan", lambda *a: ("/manual", {}))
+    monkeypatch.setattr(ctx, "dispatch_sync",
+                        lambda d,b,c,aid,*a,**k: (calls.append(aid) or ("accepted", {})))
+    with DB(env.db) as d:
+        first = enqueue(d)
+        first.started_at = t - timedelta(seconds=20)
+        first.state = {**first.state, "due": t.timestamp()}
+        skipped = first
+        if skip == "account_already_attempted":
+            # First job actually encounters a blocked native reservation.
+            # A second ready job on A must not get another attempt this cycle.
+            skipped = enqueue(d, target(numbers=("N3",)))
+            skipped.started_at = t - timedelta(seconds=10)
+            skipped.state = {**skipped.state, "due": t.timestamp()}
+            d.add(MarketplacePull(account_id="A", scope="orders", status="running",
+                                  started_at=t, state={}))
+        elif skip == "future_due":
+            first.state = {**first.state, "due": (t + timedelta(seconds=60)).timestamp()}
+        else:
+            running = enqueue(d, target(numbers=("N3",)))
+            running.status = "running"
+            running.started_at = t - timedelta(seconds=10)
+            running.state = {**running.state, "phase":"poll", "due": (t + timedelta(seconds=60)).timestamp()}
+        d.add(VerifiedStoreDirectory(account_id="B", platform="shopee", store_ids=["B"],
+                                     removed_ids=[], verified_at=t))
+        d.commit()
+        ctx.queue(d, d.get(User,"super"), "B", [target(store_id="B")])
+        other = ctx.jobs(d,"B",True)[0]
+        before = dict(skipped.state)
+        assert ctx.process_one(d, env.broker)
+        assert calls == ["B"] and other.status == "running"
+        assert skipped.status == "queued" and skipped.state == before
+        if skip == "account_already_attempted":
+            assert first.status == "queued" and first.state["reason"] == ctx.WAITING_AUTOMATIC
+            assert first.state["due"] > t.timestamp()
+        if skip == "account_running":
+            assert running.status == "running" and running.state["due"] > t.timestamp()
+
+
+@pytest.mark.parametrize("kind", ["orders", "order_numbers"])
+@pytest.mark.parametrize("handoff", [False, True])
+def test_manual_progress_zero_is_idle_except_order_handoff(prepared, monkeypatch, kind, handoff):
+    env, _ = prepared
+    t = now()
+    monkeypatch.setattr(ctx, "now", lambda: t)
+    calls = []
+    monkeypatch.setattr(ctx, "order_state", lambda *a: (0, {}))
+    monkeypatch.setattr(ctx, "provider_plan", lambda *a: ("/manual", {}))
+    monkeypatch.setattr(ctx, "dispatch_sync",
+                        lambda d,b,c,aid,*a,**k: (calls.append(aid) or ("accepted", {})))
+    with DB(env.db) as d:
+        job = enqueue(d, target(kind))
+        if handoff:
+            # Auto already yielded; the final readiness read must still
+            # reject 0 after a previously running order reservation.
+            d.add(MarketplacePull(account_id="A", scope="orders", status="failed",
+                                  started_at=t-timedelta(minutes=5), finished_at=t,
+                                  state={"manual_priority_yield":True}))
+            job.state = {**job.state, "waiting_native":["orders"]}
+        d.commit()
+        assert ctx.process_one(d, env.broker)
+        if handoff:
+            assert job.status == "queued" and job.state["reason"] == ctx.WAITING_AUTOMATIC
+            assert not calls
+        else:
+            assert job.status == "running" and job.state["dispatch_accepted"] is True
+            assert calls == ["A"]

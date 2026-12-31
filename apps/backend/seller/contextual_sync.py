@@ -376,12 +376,12 @@ def provider_plan(broker, cookies, aid, target):
     return path, fields
 
 
-def provider_ready(broker, cookies, target):
+def provider_ready(broker, cookies, target, require_idle_100=False):
     if target["kind"] == "products":
         busy, old = product_state(broker, cookies, target["store_id"])
         return not busy, old
     progress, shops = order_state(broker, cookies)
-    return progress == 100, order_baseline(shops)
+    return (progress == 100 if require_idle_100 else progress in (0, 100)), order_baseline(shops)
 
 
 def provider_finished(broker, cookies, target, baseline, state):
@@ -514,7 +514,7 @@ def process_job(db, broker, job):
                 if not prior_native_idle(db, broker, cookies, aid, state):
                     save(db, job, state, "queued", WAITING_AUTOMATIC)
                     return None
-                ready, baseline = provider_ready(broker, cookies, target)
+                ready, baseline = provider_ready(broker, cookies, target, "orders" in state["waiting_native"])
                 if not ready:
                     save(db, job, state, "queued", WAITING_AUTOMATIC if state["waiting_native"] else None)
                     return None

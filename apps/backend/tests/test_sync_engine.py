@@ -458,3 +458,40 @@ def test_worker_refresh_guard_respects_other_process(mcp_env):
             first.rollback()
         _refresh_guard(first,"A")
         first.commit()
+
+
+def test_claim_prioritizes_due_order_snapshots_across_accounts(dashboard, monkeypatch):
+    env,_ = dashboard
+    t = now()
+    monkeypatch.setattr(eng,"now",lambda:t)
+    with DB(env.db) as d:
+        # Even older/higher-priority non-order work cannot delay a due order
+        # publication. Within orders, explicit requests and FIFO still win.
+        products = eng.enqueue(d,"B","products:tiktok:offline")
+        stores = eng.enqueue(d,"B","stores:shopee")
+        tracking = eng.enqueue(d,"B","tracking:normal")
+        for slot in (products,stores,tracking):
+            slot.priority = eng.WRITE
+            slot.due_at = t-timedelta(hours=1)
+        recent = eng.enqueue(d,"A","orders:shopee")
+        earlier = eng.enqueue(d,"A","orders:tiktok:submitPlatform")
+        manual = eng.enqueue(d,"B","orders:lazada")
+        future = eng.enqueue(d,"A","orders:lazada")
+        recent.priority = earlier.priority = eng.AUTOMATIC
+        manual.priority = eng.MANUAL
+        future.priority = eng.WRITE
+        recent.due_at = t
+        earlier.due_at = t-timedelta(minutes=2)
+        manual.due_at = t
+        future.due_at = t+timedelta(minutes=1)
+        d.commit()
+        assert eng.claim(d)[:2] == ("B","orders:lazada")
+        assert eng.claim(d)[:2] == ("A","orders:tiktok:submitPlatform")
+        assert eng.claim(d)[:2] == ("A","orders:shopee")
+        # Due orders are exhausted. Non-orders still run; future orders
+        # and actively leased orders must not be reclaimed.
+        assert eng.claim(d)[:2] == ("B","products:tiktok:offline")
+        assert eng.claim(d)[:2] == ("B","stores:shopee")
+        assert eng.claim(d)[:2] == ("B","tracking:normal")
+        assert eng.claim(d) is None
+        assert future.status == "queued"
