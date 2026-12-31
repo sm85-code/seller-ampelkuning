@@ -266,8 +266,7 @@ def test_order_native_worker_state_machine(dashboard,monkeypatch,mode):
         state={'progress':100,'end':'2026-12-25 00:00:00','failed':0,'writes':0}
         def request(b,c,m,path,args):
             if path==mp.ORDER_SYNC:
-                assert args['rsyncDays']=='1' and set(args)=={'rsyncDays','gmtStartModified','gmtEndModified'}
-                assert datetime.fromisoformat(args['gmtEndModified'])-datetime.fromisoformat(args['gmtStartModified'])==timedelta(days=1)
+                assert args=={'rsyncDays':'1'}
                 state['writes']+=1
                 if mode=='uncertain':
                     raise BrokerError('uncertain')
@@ -439,9 +438,8 @@ def test_lazada_omitted_stock_requires_matching_batch_item(monkeypatch):
     assert len(calls)==2
 
 
-def test_fixed_order_fields_jakarta(monkeypatch):
-    monkeypatch.setattr(mp,'now',lambda:datetime(2026,12,27,18,30,tzinfo=timezone.utc))
-    assert mp.fixed_order_fields()=={'rsyncDays':'1','gmtStartModified':'2026-12-27 01:30:00','gmtEndModified':'2026-12-28 01:30:00'}
+def test_fixed_order_fields_match_successful_contextual_preset_shape():
+    assert mp.fixed_order_fields()=={'rsyncDays':'1'}
 
 
 @pytest.mark.parametrize('response,outcome,detail',[
@@ -619,17 +617,19 @@ def test_native_product_skip_hidden_after_reservation(dashboard,monkeypatch):
         assert mp.step(d,env.broker,aid,key,lease,eng.MANUAL,requested)[0]=="success"
 
 
-def test_fast_order_operation_start_and_final_poll(dashboard, monkeypatch):
+def test_fast_order_range_end_and_final_poll(dashboard, monkeypatch):
     env,_=dashboard
-    end='2026-12-25 00:00:00'
-    state={'start':end,'writes':0}
+    # Production shape: 30-day range, not an operation-start timestamp.
+    t=datetime(2026,12,31,11,23,27,tzinfo=timezone.utc)
+    monkeypatch.setattr(mp,'now',lambda:t)
+    state={'end':'2026-12-31 19:11:13','writes':0}
     def request(b,c,m,path,args):
         if path==mp.ORDER_SYNC:
             state['writes']+=1
             return {'result':'success'}
         return {'result':'success','rsyncOpOrderPercentage':100,
                 'shopIdAndRsyncOpOrderResultMap':{'S':{'result':'success','percentage':100,
-                    'failCount':0,'gmtOpEnd':end,'gmtOpStart':state['start']}}}
+                    'failCount':0,'gmtOpEnd':state['end'],'gmtOpStart':'2026-12-01 19:11:13'}}}
     monkeypatch.setattr(mp,'request_json',request)
     with DB(env.db) as d:
         eng.enqueue(d,'A','orders:shopee')
@@ -637,10 +637,11 @@ def test_fast_order_operation_start_and_final_poll(dashboard, monkeypatch):
         req=d.get(SyncDataset,(aid,key)).requested_at
         def run(): return mp.step(d,env.broker,aid,key,lease,eng.MANUAL,req)
         assert run()[0]=='pending'
-        assert run()[0]=='pending'
+        assert run()[0]=='pending'  # actual production stale marker
         pull=d.get(MarketplacePull,(aid,'orders'))
-        state['start']=datetime.fromtimestamp(pull.state['dispatched_at']+1,timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
-        pull.state={**pull.state,'deadline':now().timestamp()-1}
+        assert pull.state['dispatch_accepted'] is True
+        state['end']='2026-12-31 19:23:28'
+        pull.state={**pull.state,'deadline':t.timestamp()-1}
         for platform in ('tiktok','lazada'):
             slot=eng.enqueue(d,aid,'orders:'+platform)
             slot.status='success';slot.marketplace_error='marketplace_pending'
@@ -667,16 +668,30 @@ def test_expired_poll_wakes_slot_then_hard_expires(dashboard):
         assert pull.status=='failed' and pull.state['error']=='marketplace_deadline_exceeded'
 
 
-def test_new_order_start_must_not_precede_dispatch():
-    old='2026-12-25 00:00:00'
-    baseline={'S':{'gmtOpStart':old,'gmtOpEnd':old}}
-    row={'gmtOpStart':'2026-12-25 00:01:00','gmtOpEnd':old,'result':'success','percentage':100,'failCount':0}
-    dispatch=datetime(2026,12,25,0,2,tzinfo=timezone(timedelta(hours=8))).timestamp()
-    assert mp.order_finished(baseline,100,{'S':row},dispatched_at=dispatch)==(False,[])
-    row['gmtOpStart']='2026-12-25 00:02:01'
-    assert mp.order_finished(baseline,100,{'S':row},dispatched_at=dispatch)==(True,[])
-    row['failCount']=1
-    assert mp.order_finished(baseline,100,{'S':row},dispatched_at=dispatch)==(True,['S'])
+@pytest.mark.parametrize("end,accepted,progress,result,percentage,fail_count,expected",[
+    ("2026-12-31 19:11:13",True,100,"success",100,0,(False,[])),
+    ("2026-12-31 19:23:27",True,100,"success",100,0,(True,[])),
+    ("2026-12-31 19:23:28",True,100,"success",100,0,(True,[])),
+    ("2026-12-31 19:23:28",False,100,"success",100,0,(False,[])),
+    ("2026-12-31 19:23:28",True,99,"success",100,0,(False,[])),
+    ("2026-12-31 19:23:28",True,100,"fail",100,0,(True,["S"])),
+    ("2026-12-31 19:23:28",True,100,"success",99,0,(True,["S"])),
+    ("2026-12-31 19:23:28",True,100,"success",100,1,(True,["S"])),
+    ("invalid",True,100,"success",100,0,(False,[])),
+])
+def test_unchanged_order_end_requires_accepted_fresh_range(end,accepted,progress,result,percentage,fail_count,expected):
+    baseline={'S':{'gmtOpStart':'2026-12-01 19:11:13','gmtOpEnd':end}}
+    row={'gmtOpStart':'2026-12-02 19:11:13','gmtOpEnd':end,'result':result,'percentage':percentage,'failCount':fail_count}
+    dispatch=datetime(2026,12,31,11,23,27,tzinfo=timezone.utc).timestamp()
+    assert mp.order_finished(baseline,progress,{'S':row},dispatched_at=dispatch,dispatch_accepted=accepted)==expected
+
+
+def test_range_start_is_never_operation_evidence():
+    end='2026-12-31 19:11:13'
+    row={'gmtOpStart':'2026-12-31 19:23:28','gmtOpEnd':end,'result':'success','percentage':100,'failCount':0}
+    baseline={'S':{'gmtOpStart':'2026-12-01 19:11:13','gmtOpEnd':end}}
+    dispatch=datetime(2026,12,31,11,23,27,tzinfo=timezone.utc).timestamp()
+    assert mp.order_finished(baseline,100,{'S':row},dispatched_at=dispatch,dispatch_accepted=True)==(False,[])
 
 
 def test_pending_order_snapshot_reuses_confirmed_pull_after_interval(dashboard,monkeypatch):
@@ -713,3 +728,79 @@ def test_partial_stock_snapshot_keeps_verified_rows(dashboard,monkeypatch):
         assert slot.marketplace_error=='marketplace_stock_unverified' and slot.marketplace_failed_stores==[]
         assert slot.row_count==2 and slot.snapshot[0]['stock']==0 and slot.snapshot[1]['stock'] is None
         assert all(s['stock'] is None for s in slot.snapshot[1]['skus'])
+
+
+def test_automatic_orders_publish_all_nine_datasets_from_one_accepted_dispatch(dashboard,monkeypatch):
+    env,_=dashboard
+    t=now()
+    provider_time=t.astimezone(timezone(timedelta(hours=8)))
+    end=provider_time.strftime('%Y-%m-%d %H:%M:%S')
+    start=(provider_time-timedelta(days=30)).strftime('%Y-%m-%d %H:%M:%S')
+    monkeypatch.setattr(mp,'now',lambda:t)
+    writes=[]
+    reads=[]
+    def request(b,c,m,path,args):
+        if path==mp.ORDER_SYNC:
+            writes.append(args)
+            return {'result':'success'}
+        assert path==mp.ORDER_STATUS
+        return {'result':'success','rsyncOpOrderPercentage':100,
+                'shopIdAndRsyncOpOrderResultMap':{'S':{'result':'success','percentage':100,
+                    'failCount':0,'gmtOpStart':start,'gmtOpEnd':end}}}
+    def read(d,b,aid,key,args):
+        assert key=='orders'
+        reads.append((args['platform'],args['tab']))
+        return {'orders':[],'total':0,'complete':True}
+    monkeypatch.setattr(mp,'request_json',request)
+    monkeypatch.setattr(eng,'run_account',read)
+    with DB(env.db) as d:
+        keys=[key for key in eng.DATASETS if key.startswith('orders:')]
+        for slot in eng.enqueue_many(d,'A',keys):
+            slot.priority=eng.AUTOMATIC
+        d.commit()
+        for _ in range(len(keys)+1):
+            assert eng.refresh_one(d,env.broker,True)
+        pull=d.get(MarketplacePull,('A','orders'))
+        assert pull.status=='success' and pull.state['dispatch_accepted']
+        assert writes==[{'rsyncDays':'1'}]
+        assert set(reads)=={(p,tab) for p in eng.PLATFORMS for tab in ('all','submitPlatform','waitProcess')}
+        for key in keys:
+            slot=d.get(SyncDataset,('A',key))
+            assert slot.status=='success' and slot.error_code is None
+            assert slot.marketplace_error is None and slot.marketplace_synced_at
+
+
+@pytest.mark.parametrize('outcome', ['rejected','session_expired','unknown','rate_limited'])
+def test_automatic_dispatch_does_not_accept_old_or_unacknowledged_result(dashboard,monkeypatch,outcome):
+    env,_=dashboard
+    t=now()
+    end=t.astimezone(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
+    monkeypatch.setattr(mp,'now',lambda:t)
+    monkeypatch.setattr(mp,'order_state',lambda *a:(100,{'S':{'result':'success','percentage':100,'failCount':0,'gmtOpEnd':end}}))
+    monkeypatch.setattr(mp,'dispatch_sync',lambda *a,**k:(outcome,{}))
+    with DB(env.db) as d:
+        eng.enqueue(d,'A','orders:shopee:submitPlatform')
+        aid,key,lease=eng.claim(d)
+        req=d.get(SyncDataset,(aid,key)).requested_at
+        def run(): return mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,req)
+        result=run()
+        pull=d.get(MarketplacePull,(aid,'orders'))
+        assert pull.state['dispatch_outcome']==outcome and pull.state['dispatch_accepted'] is False
+        if outcome in ('rejected','session_expired'):
+            assert result[0]=='failed'
+        else:
+            assert result[0]=='pending'
+            assert run()[0]=='pending'
+            monkeypatch.setattr(mp,'deadline',lambda state:True)
+            assert run()[0]=='failed'
+
+
+def test_order_dispatch_records_response_schema_without_values(monkeypatch):
+    from unittest.mock import Mock
+    db=Mock()
+    audit=Mock()
+    monkeypatch.setattr(mp,'audit',audit)
+    monkeypatch.setattr(mp,'request_json',lambda *a:{'result':'success','message':'private response value'})
+    outcome,detail=mp.dispatch_sync(db,None,[],'A','marketplace_order_sync',mp.ORDER_SYNC,{'rsyncDays':'1'})
+    assert outcome=='accepted' and detail=={'response_fields':['message','result']}
+    assert 'private response value' not in str(audit.call_args)

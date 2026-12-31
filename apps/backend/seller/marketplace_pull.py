@@ -5,7 +5,6 @@ entitlement. This is not a general native-write or MCP permission. Persist a
 reservation before dispatch and never retry an uncertain request in the same run.
 """
 from datetime import timedelta, timezone, datetime
-from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from seller.models import MarketplacePull, EasyBossAccount, Session, SyncDataset, now
 from seller.easyboss import AccountContext, BrokerError, Denied, RateLimited, SessionExpired
@@ -113,16 +112,20 @@ def order_end(before):
     return before.get('gmtOpEnd') if isinstance(before, dict) else before
 
 
-def order_advanced(before, row, dispatched_at=None):
-    if stamp_changed(order_end(before), row.get('gmtOpEnd')):
-        return True
-    old = before if isinstance(before, dict) else {'gmtOpEnd': before}
-    start = row.get('gmtOpStart')
-    if dispatched_at is None or not stamp_changed(old.get('gmtOpStart') or old.get('gmtOpEnd'), start):
+def order_advanced(before, row):
+    # Both gmtOpStart and gmtOpEnd describe the requested date range;
+    # gmtOpStart is NOT an operation start timestamp.
+    return stamp_changed(order_end(before), row.get('gmtOpEnd'))
+
+
+def order_covers_dispatch(before, row, dispatched_at, dispatch_accepted):
+    end = row.get('gmtOpEnd')
+    if not dispatch_accepted or dispatched_at is None or end != order_end(before) or not stamp_changed(None, end):
         return False
-    # Provider wall clock is UTC+8; compare at second-level resolution.
+    # Provider wall clock is UTC+8. Compare the same instant at the
+    # provider's second-level precision, never WIB against UTC+8 directly.
     dispatch = datetime.fromtimestamp(dispatched_at, timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
-    return start >= dispatch
+    return end >= dispatch
 
 
 def order_diagnostics(baseline, progress, shops):
@@ -133,12 +136,12 @@ def order_diagnostics(baseline, progress, shops):
                                        for sid, row in shops.items())}
 
 
-def order_finished(before, progress, shops, *, active_observed=False, dispatched_at=None):
+def order_finished(before, progress, shops, *, active_observed=False, dispatched_at=None, dispatch_accepted=False):
     if progress != 100 or not shops or not set(before).issubset(shops):
         return False, []
     for sid, row in shops.items():
         end = row.get('gmtOpEnd')
-        if order_advanced(before.get(sid), row, dispatched_at):
+        if order_advanced(before.get(sid), row) or order_covers_dispatch(before.get(sid), row, dispatched_at, dispatch_accepted):
             continue
         # An already-running native job can publish its range before it
         # finishes. A directly observed active-to-100 transition proves
@@ -151,10 +154,10 @@ def order_finished(before, progress, shops, *, active_observed=False, dispatched
 
 
 def fixed_order_fields():
-    # Match the observed native UI and the confirmed native_actions contract.
-    end=now().astimezone(ZoneInfo('Asia/Jakarta'))
-    return {'rsyncDays':'1','gmtStartModified':(end-timedelta(days=1)).strftime('%Y-%m-%d %H:%M:%S'),
-            'gmtEndModified':end.strftime('%Y-%m-%d %H:%M:%S')}
+    # Use the fixed-day form used by the successful contextual sync.
+    # Do not send competing explicit WIB range bounds with a day preset.
+    # Keep the existing one-day automatic lookback.
+    return {'rsyncDays':'1'}
 
 
 def rejection_category(response):
@@ -180,6 +183,10 @@ def dispatch_sync(db,broker,cookies,aid,operation,path,fields,*,store_id=None):
         try:
             ensure_success(response)
             outcome='accepted'
+            if path == ORDER_SYNC:
+                # Safe schema diagnostics only; do not persist raw response
+                # values or assume an undocumented field identifies a task.
+                detail['response_fields'] = sorted(k for k in response if isinstance(k, str))[:30]
         except BrokerError:
             outcome='rejected'
             detail['reason_category']=rejection_category(response)
@@ -354,21 +361,31 @@ def step(db, broker, aid, dataset, token, priority, requested):
             # local operational snapshots while the native request is pending.
             progress, shops=order_state(broker,cookies)
             if state['phase']=='init':
-                state.update(phase='poll', baseline=order_baseline(shops), dispatched_at=now().timestamp(),
+                state.update(phase='poll', baseline=order_baseline(shops),
                              active_observed=0 < progress < 100, deadline=(now()+ORDER_IDLE_TIMEOUT).timestamp())
                 save(state)
                 if progress in (0,100):
                     if not still_authorized():
                         state['error']='marketplace_access_disabled';return save(state,'failed')
                     fields=fixed_order_fields()
+                    state['dispatched_at']=now().timestamp()
+                    save(state)  # durable timestamp before the actual dispatch
                     audit(db,None,'marketplace_order_sync','started',account=aid,channel='system');db.commit()
-                    dispatch_sync(db,broker,cookies,aid,'marketplace_order_sync',ORDER_SYNC,fields)
+                    outcome, detail = dispatch_sync(db,broker,cookies,aid,'marketplace_order_sync',ORDER_SYNC,fields)
+                    state['dispatch_accepted'] = outcome == 'accepted'
+                    state['dispatch_outcome'] = outcome
+                    if outcome in ('rejected', 'session_expired'):
+                        state['error']='marketplace_unverified'
+                        return save(state,'failed')
+                    return save(state)
                 return 'pending',None,[],None
             if 0 < progress < 100:
                 state['active_observed']=True
             state['last_observed']=order_diagnostics(state['baseline'],progress,shops)
+            state['last_observed'].update(dispatched_at=state.get('dispatched_at'),
+                                          dispatch_outcome=state.get('dispatch_outcome'))
             done, failed=order_finished(state['baseline'],progress,shops,active_observed=state.get('active_observed',False),
-                                       dispatched_at=state.get('dispatched_at'))
+                                       dispatched_at=state.get('dispatched_at'), dispatch_accepted=state.get('dispatch_accepted',False))
             if done:
                 state['failed']=failed
                 # Publish pending operational snapshots promptly after confirmation.
