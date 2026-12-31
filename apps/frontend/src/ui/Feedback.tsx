@@ -6,7 +6,7 @@ export function Toast(){
  const [notice,setNotice]=useState<Notice|null>(null)
  useEffect(()=>{const receive=(e:Event)=>setNotice((e as CustomEvent<Notice>).detail);window.addEventListener('seller-toast',receive);return()=>window.removeEventListener('seller-toast',receive)},[])
  useEffect(()=>{if(!notice||notice.reload)return;const timer=setTimeout(()=>setNotice(null),5000);return()=>clearTimeout(timer)},[notice])
- return notice&&<div className={'toast '+(notice.failed?'toast-error':'toast-success')} role="status" aria-live="polite">{notice.message}{notice.reload&&<button className="quiet" onClick={()=>location.reload()}>Muat ulang</button>}<button className="quiet" aria-label="Tutup pemberitahuan" onClick={()=>setNotice(null)}>Tutup</button></div>
+ return notice&&<div className={'toast '+(notice.failed?'toast-error':'toast-success')} role="status" aria-live="polite">{notice.message}{notice.reload&&<button className="quiet" onClick={()=>location.reload()}>Muat Ulang</button>}<button className="quiet" aria-label="Tutup pemberitahuan" onClick={()=>setNotice(null)}>Tutup</button></div>
 }
 export function ConfirmDialog({message,confirm,cancel}:{message:string;confirm:()=>void;cancel:()=>void}){
  const ref=useRef<HTMLButtonElement>(null)

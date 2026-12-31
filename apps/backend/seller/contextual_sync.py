@@ -91,31 +91,35 @@ def view(job):
     state = job.state
     total = 1 + len(keys_for(state["target"]))
     done = total if job.status == "success" else state.get("completed", 0)
-    unit = "Tahap"
-    if job.status == "running" and state["phase"] == "poll" and state.get("provider_progress") is not None:
-        done, total, unit = state["provider_progress"], 100, "Persen"
     return {**state["target"], "synced": bool(state.get("last_success")),
             "pending": job.status in ACTIVE, "synced_at": state.get("last_success"),
             "reason": state.get("reason"), "progress_status": job.status,
-            "progress_done": done, "progress_total": total, "progress_unit": unit,
+            "progress_done": done, "progress_total": total, "progress_unit": "Tahap",
             "progress_at": state.get("progress_at") or utc(job.finished_at or job.started_at).isoformat()}
 
 
-def snapshot_progress(slots, *, marketplace=False):
+def snapshot_progress(slots, *, marketplace=False, pull=None, manual_active=False):
     """Keep the last confirmed publication separate from the latest attempt."""
     present = [s for s in slots if s is not None]
     stamps = [utc(s.marketplace_synced_at if marketplace else s.synced_at) for s in present]
     stamp = min(stamps) if len(stamps) == len(slots) and stamps and all(stamps) else None
-    running = any(s.status == "running" or (marketplace and s.marketplace_error == "marketplace_pending") for s in present)
+    awaiting = marketplace and any(s.marketplace_error == "marketplace_pending" for s in present)
+    native_running = bool(pull and pull.status == "running")
+    running = any(s.status == "running" for s in present) or native_running or (awaiting and manual_active)
     queued = any(s.status == "queued" for s in present)
-    failed = any(s.status == "failed" or (s.error_code and s.status != "queued") for s in present)
+    failed = any(s.status == "failed" or (s.error_code and s.status != "queued") for s in present) or (
+        awaiting and not running and not queued and bool(pull and pull.status == "failed"))
+    # Stale pending metadata after a finished pull is not a running worker.
+    queued = queued or (awaiting and not running and not failed)
     done = sum(s.status == "success" and not s.error_code and
                (not marketplace or bool(s.marketplace_synced_at and not s.marketplace_error)) for s in present)
     stage = "running" if running else "queued" if queued else "failed" if failed else "success" if done == len(slots) else None
     return {"synced": stamp is not None, "synced_at": stamp.isoformat() if stamp else None,
             "pending": stage in ACTIVE, "reason": "Sinkronisasi Belum Terverifikasi" if stage == "failed" else None,
             "progress_status": stage, "progress_done": done, "progress_total": len(slots), "progress_unit": "Tahap",
-            "progress_at": max((utc(s.updated_at).isoformat() for s in present), default=None)}
+            "progress_at": max((utc(s.updated_at).isoformat() for s in present), default=None),
+            "snapshot_at": max((utc(s.synced_at).isoformat() for s in present if s.synced_at), default=None),
+            "latest_synced_at": max((t.isoformat() for t in stamps if t), default=None)}
 
 
 def snapshot_baselines(db, aid, kind):
@@ -123,11 +127,13 @@ def snapshot_baselines(db, aid, kind):
     # The platform-wide verified pull is the only fallback for visible stores.
     slots = {s.dataset: s for s in db.scalars(select(SyncDataset).where(SyncDataset.account_id == aid))}
     baselines = []
+    active = any(domain(j.state["target"]) == kind for j in jobs(db, aid, active_only=True))
     if kind == "orders":
         keys = [f"orders:{p}" for p in PLATFORMS]
         if any(k in slots for k in keys):
             baselines.append({"kind": "orders", "platform": None, "store_id": None, "order_numbers": [],
-                              "baseline": True, **snapshot_progress([slots.get(k) for k in keys], marketplace=True)})
+                              "baseline": True, **snapshot_progress([slots.get(k) for k in keys], marketplace=True,
+                                  pull=db.get(MarketplacePull, (aid, "orders")), manual_active=active)})
     for platform in PLATFORMS:
         keys = [f"orders:{platform}"] if kind == "orders" else [f"products:{platform}:{v}" for v in ("onsale", "offline")]
         if not any(k in slots for k in keys):
@@ -136,14 +142,16 @@ def snapshot_baselines(db, aid, kind):
         if not directory:
             continue
         relevant = [slots.get(k) for k in keys]
-        state = snapshot_progress(relevant, marketplace=True)
+        state = snapshot_progress(relevant, marketplace=True,
+                                  pull=db.get(MarketplacePull, (aid, "orders" if kind == "orders" else "products:" + platform)),
+                                  manual_active=active)
         for sid in directory.store_ids:
             if is_hidden(db, aid, platform, sid):
                 continue
             item = {"kind": "order_numbers" if kind == "orders" else "products", "platform": platform,
                     "store_id": sid, "order_numbers": [], "baseline": True, **state}
             if any(s and sid in (s.marketplace_failed_stores or []) for s in relevant):
-                item.update(synced=False, synced_at=None, progress_status="failed", pending=False,
+                item.update(synced=False, synced_at=None, latest_synced_at=None, progress_status="failed", pending=False,
                             reason="Sinkronisasi Toko Belum Terverifikasi")
             baselines.append(item)
     return baselines
@@ -154,7 +162,10 @@ def status(db, aid, kind):
     bases = snapshot_baselines(db, aid, kind)
     for item in manual:
         base = next((b for b in bases if all(b[k] == item[k] for k in ("kind", "platform", "store_id"))), None)
-        if not base or not base["synced_at"]:
+        if not base:
+            continue
+        item["snapshot_at"] = base["snapshot_at"]
+        if not base["synced_at"]:
             continue
         if item["kind"] == "order_numbers":
             main = db.get(SyncDataset, (aid, "orders:" + item["platform"]))
@@ -164,6 +175,8 @@ def status(db, aid, kind):
                 continue
         if not item["synced_at"] or base["synced_at"] > item["synced_at"]:
             item.update(synced=True, synced_at=base["synced_at"])
+        if item["kind"] == "orders":
+            item["latest_synced_at"] = max(filter(None, (item["synced_at"], base["latest_synced_at"])))
         # A subsequent verified automatic pull supersedes a historical failed attempt.
         if not item["pending"] and base["synced_at"] > item["progress_at"]:
             item.update({k: base[k] for k in ("progress_status", "progress_done", "progress_total", "progress_unit", "progress_at", "pending", "reason")})
@@ -268,6 +281,10 @@ def provider_finished(broker, cookies, target, baseline, state):
         busy, end = product_state(broker, cookies, target["store_id"])
         return not busy and stamp_changed(baseline, end), False
     progress, shops = order_state(broker, cookies)
+    if progress == 100:
+        state.setdefault("idle_since", now().timestamp())
+    else:
+        state.pop("idle_since", None)
     if target["kind"] == "orders":
         state["provider_progress"] = progress
         if 0 < progress < 100:
@@ -279,7 +296,12 @@ def provider_finished(broker, cookies, target, baseline, state):
     percentage = str(row.get("percentage", ""))
     if percentage.isdecimal() and 0 <= int(percentage) <= 100:
         state["provider_progress"] = int(percentage)
-    if progress != 100 or not stamp_changed(baseline.get(sid), row.get("gmtOpEnd")):
+        if 0 < int(percentage) < 100 and 0 < progress < 100:
+            state["target_active_observed"] = True
+    end = row.get("gmtOpEnd")
+    advanced = stamp_changed(baseline.get(sid), end)
+    observed = state.get("target_active_observed") and end == baseline.get(sid) and stamp_changed(None, end)
+    if progress != 100 or not (advanced or observed):
         return False, False
     count = str(row.get("successCount", ""))
     failed = (row.get("result") != "success" or str(row.get("percentage")) != "100"
@@ -370,6 +392,11 @@ def process_one(db, broker):
                 return True
             done, failed = provider_finished(broker, cookies, target, state["baseline"], state)
             if not done:
+                idle = state.get("idle_since")
+                if idle is not None:
+                    if now().timestamp() - idle >= 120:
+                        return save(db, job, state, "failed", "Marketplace Tidak Mengonfirmasi Sinkronisasi")
+                    return save(db, job, state, reason="Menunggu Verifikasi Marketplace")
                 return save(db, job, state)
             if failed:
                 return save(db, job, state, "failed", "Sinkronisasi Marketplace Gagal")

@@ -271,3 +271,35 @@ body{font-size:var(--type-body);line-height:1.5}
  }
 }
 
+
+/* Order footer: reserve its own row for synchronization text; action buttons
+   never compete with the status for width on a narrow screen. */
+@media(max-width:849px){
+ .content[data-page="orders"] .order-card-grid .order-footer{
+  display:flex;flex-wrap:wrap;align-items:stretch;gap:5px;min-width:0;width:100%
+ }
+ .content[data-page="orders"] .order-card-grid .order-footer>.context-sync-status{
+  order:-1;display:flex;flex:0 0 100%;flex-direction:column;align-items:flex-start;
+  width:100%;max-width:100%;min-width:0;gap:3px;padding:0 0 5px;
+  white-space:normal;overflow-wrap:anywhere
+ }
+ .content[data-page="orders"] .order-card-grid .order-footer>.context-sync-status small{
+  flex-basis:auto;max-width:100%;white-space:normal;overflow-wrap:anywhere
+ }
+ .content[data-page="orders"] .order-card-grid .order-footer>button{
+  flex:1 1 auto;min-width:max-content;max-width:100%;min-height:44px;padding:6px 4px;font-size:.75rem;
+  white-space:nowrap;overflow-wrap:normal
+ }
+ .content[data-page="orders"] .bulk-resi{display:flex;flex-wrap:wrap;justify-content:flex-end;min-width:0;gap:5px}
+ .content[data-page="orders"] .bulk-resi .bulk-actions{
+  flex:0 0 100%;width:100%;min-width:0;flex-direction:row;flex-wrap:wrap;align-items:center;gap:5px 8px;margin:0
+ }
+ .content[data-page="orders"] .bulk-resi .bulk-actions .bulk-select{flex:0 1 auto;white-space:nowrap}
+ .content[data-page="orders"] .bulk-resi .bulk-actions .bulk-select span{white-space:nowrap}
+ .content[data-page="orders"] .bulk-resi button.bulk-all{margin-left:0}
+ .content[data-page="orders"] .bulk-resi>button{flex:0 0 auto;max-width:100%}
+ .content[data-page="orders"] .compact-order-summary,.content[data-page="orders"] .panel:has(.order-card-grid){min-width:0;max-width:100%;width:100%}
+ .content[data-page="orders"] .compact-order-summary .order-status-strip{
+  width:100%;max-width:100%;min-width:0;overflow-x:auto;flex-wrap:nowrap
+ }
+}

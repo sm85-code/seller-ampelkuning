@@ -307,7 +307,7 @@ def test_verified_snapshot_status_and_previous_manual_failure(prepared):
         prod.status="queued";d.commit()
         assert ctx.status(d,"A","products")[0]["progress_status"]=="queued"
         prod.status="success";prod.marketplace_error="marketplace_pending";d.commit()
-        assert ctx.status(d,"A","products")[0]["progress_status"]=="running"
+        assert ctx.status(d,"A","products")[0]["progress_status"]=="queued"
         prod.marketplace_error=None
         d.delete(d.get(VerifiedStoreDirectory,("A","shopee")));d.commit()
         assert ctx.status(d,"A","products")==[]
@@ -322,12 +322,12 @@ def test_manual_progress_is_observed_not_poll_timestamp(prepared,monkeypatch):
         state.update(phase="poll",provider_progress=35)
         ctx.save(d,job,state)
         before=ctx.view(job)
-        assert (before["progress_done"],before["progress_total"],before["progress_unit"])==(35,100,"Persen")
+        assert (before["progress_done"],before["progress_total"],before["progress_unit"])==(0,1+len(ctx.keys_for(job.state["target"])),"Tahap")
         ctx.save(d,job,dict(job.state))
         assert ctx.view(job)["progress_at"]==before["progress_at"]
         state=dict(job.state);state["provider_progress"]=50
         ctx.save(d,job,state)
-        assert ctx.view(job)["progress_done"]==50
+        assert ctx.view(job)["progress_done"]==0
     old="2026-12-25 10:00:00"
     row={"gmtOpEnd":old,"result":"success","percentage":100,"failCount":0,"successCount":2}
     response=[40,{"A":row}]
@@ -339,3 +339,75 @@ def test_manual_progress_is_observed_not_poll_timestamp(prepared,monkeypatch):
     assert ctx.provider_finished(None,[],target("orders").model_dump(),{"A":old},state)==(True,False)
     row["percentage"]="unknown"
     assert ctx.provider_finished(None,[],target().model_dump(),{"A":old},{})==(False,False)
+
+
+def test_idle_provider_result_does_not_claim_completion(prepared, monkeypatch):
+    env,_=prepared
+    old="2026-12-25 10:00:00"
+    row={"gmtOpEnd":old,"result":"success","percentage":100,"failCount":0,"successCount":2}
+    response=[100,{"A":row}]
+    monkeypatch.setattr(ctx,"order_state",lambda *a:tuple(response))
+    with DB(env.db) as d:
+        job=enqueue(d)
+        job.status="running"
+        job.state={**job.state,"phase":"poll","baseline":{"A":old},"due":0}
+        d.commit()
+        assert ctx.process_one(d,env.broker)
+        assert job.status=="running" and job.state["reason"]=="Menunggu Verifikasi Marketplace"
+        assert ctx.view(job)["progress_done"]==0
+        job.state={**job.state,"idle_since":now().timestamp()-121,"due":0}
+        d.commit()
+        assert ctx.process_one(d,env.broker)
+        assert job.status=="failed" and job.state["reason"]=="Marketplace Tidak Mengonfirmasi Sinkronisasi"
+    state={}
+    row["percentage"]=50
+    response[0]=50
+    assert ctx.provider_finished(None,[],target().model_dump(),{"A":old},state)==(False,False)
+    row["percentage"]=100
+    response[0]=100
+    assert ctx.provider_finished(None,[],target().model_dump(),{"A":old},state)==(True,False)
+    response[0]=50
+    assert ctx.provider_finished(None,[],target().model_dump(),{"A":old},state)==(False,False)
+    assert "idle_since" not in state
+
+
+def test_native_status_not_left_running_by_old_pending_snapshot(prepared):
+    env,_=prepared
+    with DB(env.db) as d:
+        t=now()
+        slot=SyncDataset(account_id="A",dataset="orders:shopee",status="success",
+                         synced_at=t,marketplace_synced_at=t-timedelta(hours=2),
+                         marketplace_error="marketplace_pending",updated_at=t)
+        d.add(slot)
+        pull=MarketplacePull(account_id="A",scope="orders",status="failed",started_at=t,
+                             finished_at=t,state={})
+        d.add(pull);d.commit()
+        state=ctx.snapshot_progress([slot],marketplace=True,pull=pull)
+        assert state["progress_status"]=="failed" and not state["pending"]
+        assert state["snapshot_at"]>state["synced_at"]
+        pull.status="running";d.commit()
+        assert ctx.snapshot_progress([slot],marketplace=True,pull=pull)["progress_status"]=="running"
+
+
+def test_global_progress_preserves_latest_and_oldest_verified_scope(prepared):
+    env,_=prepared
+    with DB(env.db) as d:
+        job=enqueue(d,target("orders"))
+        t=now()
+        eng.enqueue_many(d,"A",["orders:shopee","orders:tiktok","orders:lazada"])
+        for platform in ("shopee","tiktok","lazada"):
+            slot=d.get(SyncDataset,("A","orders:"+platform))
+            slot.status="success"
+            slot.synced_at=t
+            slot.updated_at=t
+            slot.marketplace_synced_at=None if platform=="lazada" else t
+        d.commit()
+        first=ctx.status(d,"A","orders")[0]
+        assert not first["synced"] and first["snapshot_at"]==ctx.utc(t).isoformat()
+        slot=d.get(SyncDataset,("A","orders:lazada"))
+        slot.marketplace_synced_at=t-timedelta(hours=7)
+        d.commit()
+        second=ctx.status(d,"A","orders")[0]
+        assert second["synced"] and second["latest_synced_at"]>second["synced_at"]
+        assert second["snapshot_at"]==ctx.utc(t).isoformat()
+        assert second["progress_status"]=="queued"

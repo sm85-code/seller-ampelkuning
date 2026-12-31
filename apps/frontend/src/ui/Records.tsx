@@ -7,7 +7,7 @@ import {columnLabel} from '../i18n'
 import {display,formatField,formatChange} from '../format'
 export function Detail({row}:{row:Row}){return <dl className="detail">{Object.entries(row).map(([k,v])=><div key={k}><dt>{columnLabel(k)}</dt><dd><FieldValue name={k} value={v} currency={row.currency} kind={row.kind}/></dd></div>)}</dl>}
 function FieldValue({name,value,currency,kind}:{name:string;value:unknown;currency?:unknown;kind?:unknown}){
- if(name==='grants'&&Array.isArray(value))return <ul>{value.map((g,i)=><li key={i}>{String(g.account_label||g.easyboss_account_id)} · {g.store_ids===null?'Semua toko':(g.store_ids||[]).join(', ')} · {g.access_level==='baca_tulis'?'Baca & Tulis':'Baca saja'}</li>)}</ul>
+ if(name==='grants'&&Array.isArray(value))return <ul>{value.map((g,i)=><li key={i}>{String(g.account_label||g.easyboss_account_id)} · {g.store_ids===null?'Semua Toko':(g.store_ids||[]).join(', ')} · {g.access_level==='baca_tulis'?'Baca & Tulis':'Baca saja'}</li>)}</ul>
  if(name==='platform')return <Marketplace platform={value}/>
  if(name==='picUrl')return <ProductPhoto key={String(value)} src={value} title="Foto produk"/>
  if(['before','after'].includes(name))return <>{formatChange(kind,value)}</>
