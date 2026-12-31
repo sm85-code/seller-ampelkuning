@@ -89,11 +89,13 @@ def test_export_no_raw_payloads_and_retains_freshness():
     slots["orders:lazada"].status="failed"
     slots["orders:lazada"].marketplace_error="marketplace_unverified"
     slots["products:shopee:onsale"].snapshot[0]["stock_source"]="unverified"
+    slots["products:shopee:onsale"].marketplace_error="marketplace_stock_unverified"
     slots["stores:tiktok"].snapshot[0]["operational_status"]="inactive"
     r=contract.export_snapshot(db,sc,Mock(side_effect=AssertionError))
     assert r["writes_enabled"] is False and len(r["seller_orders"])==3 and len(r["seller_products"])==3
     assert r["datasets"]["orders:lazada"]["marketplace_verified"] is False
     assert r["datasets"]["orders:shopee"]["marketplace_verified"] is True
+    assert r["datasets"]["products:shopee:onsale"]["marketplace_verified"] is True
     assert "private" not in str(r)
     assert r["seller_orders"][0]["paymentMethod"] is None
     row = slots["orders:shopee"].snapshot[0]

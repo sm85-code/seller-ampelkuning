@@ -24,6 +24,7 @@ ORDER_INTERVAL = timedelta(minutes=5)
 ORDER_FAILURE_INTERVAL = timedelta(minutes=30)
 ORDER_IDLE_TIMEOUT = timedelta(minutes=15)
 ORDER_ACTIVE_GRACE = timedelta(minutes=30)
+FINAL_RECONCILE_GRACE = timedelta(minutes=5)
 
 
 def utc(stamp):
@@ -52,7 +53,24 @@ def expire_pulls(db):
             state["reason"] = "Waktu Antrean Habis" if state.get("phase") == "init" else "Waktu Verifikasi Habis"
             state["progress_at"] = stamp.isoformat()
         else:
+            # Give poll reservations a final read by step(), with a hard bound.
+            if state.get("phase") == "poll" and "baseline" in state and stamp.timestamp() < limit + FINAL_RECONCILE_GRACE.total_seconds():
+                from seller.sync_engine import DATASETS, eligible
+                keys = [key for key in DATASETS if key.startswith("orders:" if pull.scope == "orders" else pull.scope + ":")]
+                slots = [db.get(SyncDataset, (pull.account_id, key)) for key in keys]
+                slot = next((s for s in slots if s and eligible(db, pull.account_id, s.dataset)
+                             and (s.status in ("queued", "running") or s.interval_minutes is not None)), None)
+                if slot is not None:
+                    if slot.status != "running" and slot.error_code != "rate_limited":
+                        if slot.status in ("success", "failed"):
+                            slot.attempts = 0
+                        slot.status = "queued"
+                        slot.due_at = stamp
+                    continue
             state["error"] = "marketplace_deadline_exceeded"
+            if pull.scope == "orders" and state.get("phase") == "poll":
+                audit(db,None,"marketplace_order_sync_verification","timeout",account=pull.account_id,
+                      channel="system",detail=state.get("last_observed") or {"baseline":state.get("baseline")})
         pull.status, pull.finished_at, pull.state = "failed", stamp, state
     db.commit()
 
@@ -86,17 +104,46 @@ def order_state(broker, cookies):
     return progress, shops
 
 
-def order_finished(before, progress, shops, *, active_observed=False):
+def order_baseline(shops):
+    return {sid: {key: row.get(key) if stamp_changed(None, row.get(key)) else None
+                  for key in ('gmtOpStart', 'gmtOpEnd')} for sid, row in shops.items()}
+
+
+def order_end(before):
+    return before.get('gmtOpEnd') if isinstance(before, dict) else before
+
+
+def order_advanced(before, row, dispatched_at=None):
+    if stamp_changed(order_end(before), row.get('gmtOpEnd')):
+        return True
+    old = before if isinstance(before, dict) else {'gmtOpEnd': before}
+    start = row.get('gmtOpStart')
+    if dispatched_at is None or not stamp_changed(old.get('gmtOpStart') or old.get('gmtOpEnd'), start):
+        return False
+    # Provider wall clock is UTC+8; compare at second-level resolution.
+    dispatch = datetime.fromtimestamp(dispatched_at, timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
+    return start >= dispatch
+
+
+def order_diagnostics(baseline, progress, shops):
+    return {'progress': progress, 'shops': len(shops),
+            'baseline': {sid: order_end(old) for sid, old in baseline.items()},
+            'gmtOpEnd': {sid: order_end(row) for sid, row in order_baseline(shops).items()},
+            'completion_advanced': sum(stamp_changed(order_end(baseline.get(sid)), row.get('gmtOpEnd'))
+                                       for sid, row in shops.items())}
+
+
+def order_finished(before, progress, shops, *, active_observed=False, dispatched_at=None):
     if progress != 100 or not shops or not set(before).issubset(shops):
         return False, []
     for sid, row in shops.items():
         end = row.get('gmtOpEnd')
-        if stamp_changed(before.get(sid), end):
+        if order_advanced(before.get(sid), row, dispatched_at):
             continue
         # An already-running native job can publish its range before it
         # finishes. A directly observed active-to-100 transition proves
         # completion without requiring that range to change a second time.
-        if active_observed and end == before.get(sid) and stamp_changed(None, end):
+        if active_observed and end == order_end(before.get(sid)) and stamp_changed(None, end):
             continue
         return False, []
     failures = [str(sid) for sid,row in shops.items() if row.get('result') != 'success' or str(row.get('percentage')) != '100' or str(row.get('failCount')) != '0']
@@ -160,7 +207,7 @@ def step(db, broker, aid, dataset, token, priority, requested):
     # Claim creation and state selection under the account row lock. The sync
     # worker is single-instance; the slot lease fences a stale worker.
     account = db.get(EasyBossAccount, aid, with_for_update=True, populate_existing=True)
-    owned_slot(db, aid, dataset, token)
+    slot = owned_slot(db, aid, dataset, token)
     if not eligible(db, aid, dataset) or not account.write_enabled:
         db.rollback()
         return 'failed', None, [], 'marketplace_access_disabled'
@@ -175,6 +222,12 @@ def step(db, broker, aid, dataset, token, priority, requested):
         # unverified/failed order pull on each local snapshot schedule.
         reuse_interval = ORDER_FAILURE_INTERVAL if domain == 'orders' and pull.status == 'failed' else interval
         reusable = utc(pull.started_at) >= utc(requested) if manual else utc(pull.finished_at) + reuse_interval > now()
+        # A queued pending snapshot belongs to this confirmed pull even
+        # if a long catalog read delayed publication past ORDER_INTERVAL.
+        if (domain == "orders" and pull.status == "success" and not manual
+                and slot.marketplace_error == "marketplace_pending"
+                and utc(requested) <= utc(pull.finished_at)):
+            reusable = True
         if reusable:
             result = (pull.status, pull.finished_at if pull.status=='success' else None, pull.state.get('failed',[]), pull.state.get('error'))
             db.commit()
@@ -301,7 +354,7 @@ def step(db, broker, aid, dataset, token, priority, requested):
             # local operational snapshots while the native request is pending.
             progress, shops=order_state(broker,cookies)
             if state['phase']=='init':
-                state.update(phase='poll', baseline={sid:r.get('gmtOpEnd') for sid,r in shops.items()},
+                state.update(phase='poll', baseline=order_baseline(shops), dispatched_at=now().timestamp(),
                              active_observed=0 < progress < 100, deadline=(now()+ORDER_IDLE_TIMEOUT).timestamp())
                 save(state)
                 if progress in (0,100):
@@ -313,9 +366,17 @@ def step(db, broker, aid, dataset, token, priority, requested):
                 return 'pending',None,[],None
             if 0 < progress < 100:
                 state['active_observed']=True
-            done, failed=order_finished(state['baseline'],progress,shops,active_observed=state.get('active_observed',False))
+            state['last_observed']=order_diagnostics(state['baseline'],progress,shops)
+            done, failed=order_finished(state['baseline'],progress,shops,active_observed=state.get('active_observed',False),
+                                       dispatched_at=state.get('dispatched_at'))
             if done:
                 state['failed']=failed
+                # Publish pending operational snapshots promptly after confirmation.
+                if not failed:
+                    for pending in db.scalars(select(SyncDataset).where(
+                            SyncDataset.account_id == aid, SyncDataset.dataset.like('orders:%'),
+                            SyncDataset.status == 'success', SyncDataset.marketplace_error == 'marketplace_pending')):
+                        pending.status, pending.due_at, pending.attempts = 'queued', now(), 0
                 return finish()
             if deadline(state):
                 # Real native runs can still be progressing at the normal
@@ -326,8 +387,7 @@ def step(db, broker, aid, dataset, token, priority, requested):
                     state['deadline'] += ORDER_ACTIVE_GRACE.total_seconds()
                     return save(state)
                 audit(db,None,'marketplace_order_sync_verification','timeout',account=aid,channel='system',
-                      detail={'progress':progress,'shops':len(shops),
-                              'completion_advanced':sum(stamp_changed(state['baseline'].get(sid),r.get('gmtOpEnd')) for sid,r in shops.items())})
+                      detail=state['last_observed'])
                 state['error']='marketplace_unverified';return save(state,'failed')
             return save(state)
     except (BrokerError,SecretError):

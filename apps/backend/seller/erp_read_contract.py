@@ -147,7 +147,7 @@ def slot_metadata(slot):
             "marketplace_synced_at": iso(slot.marketplace_synced_at),
             "error_code": slot.error_code, "marketplace_error": slot.marketplace_error,
             "marketplace_verified": bool(slot.status == "success" and slot.marketplace_synced_at
-                                         and not slot.marketplace_error and not slot.error_code)}
+                                         and slot.marketplace_error in (None, "marketplace_stock_unverified") and not slot.error_code)}
 
 
 def directory(db, scope, slots, read_stores):

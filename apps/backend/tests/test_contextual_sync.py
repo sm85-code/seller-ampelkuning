@@ -119,7 +119,7 @@ def test_provider_progress_must_advance(monkeypatch):
     row={"gmtOpEnd":old,"result":"success","percentage":100,"failCount":0,"successCount":2}
     progress=[100,{"A":row}]
     monkeypatch.setattr(ctx,"order_state",lambda *x:tuple(progress))
-    assert ctx.provider_ready(None,[],n)==(True,{"A":old})
+    assert ctx.provider_ready(None,[],n)==(True,{"A":{"gmtOpStart":None,"gmtOpEnd":old}})
     assert ctx.provider_finished(None,[],n,{"A":old},{})==(False,False)
     row["gmtOpEnd"]=new;progress[0]=50
     assert ctx.provider_ready(None,[],n)[0] is False
@@ -264,8 +264,10 @@ def test_targeted_catalog_worker_preserves_account_stamp(prepared, monkeypatch):
         d.commit()
         assert eng.refresh_one(d,env.broker,True)
         d.refresh(slot)
-        assert slot.status=="failed"
-        assert slot.error_code=="marketplace_stock_unverified"
+        assert slot.status=="success"
+        assert slot.error_code is None
+        assert slot.marketplace_error=="marketplace_stock_unverified"
+        assert slot.marketplace_failed_stores==[]
         assert mp.utc(slot.marketplace_synced_at)==mp.utc(old)
 
 
@@ -468,3 +470,65 @@ def test_native_publication_progress_counts_verified_current_run(prepared):
             p=ctx.snapshot_progress(slots,marketplace=True,pull=pull)
             assert p["progress_done"]==2+i
         assert p["progress_status"]=="success"
+
+
+@pytest.mark.parametrize("error,reason",[
+    ("marketplace_stock_unverified","Stok Produk Belum Terverifikasi"),
+    ("upstream_unavailable","Pembacaan Data Lokal Gagal"),
+])
+def test_local_terminal_failure_releases_other_platform(prepared,error,reason):
+    env,_=prepared
+    with DB(env.db) as d:
+        job=enqueue(d,target("products"))
+        job.status="running"
+        job.state={**job.state,"phase":"local","local_since":now().timestamp(),"completed":2}
+        eng.enqueue_many(d,"A",ctx.keys_for(job.state["target"]))
+        slot=d.get(SyncDataset,("A","products:shopee:onsale"))
+        slot.status="failed";slot.error_code=error
+        slot.updated_at=now()-timedelta(minutes=1)
+        d.commit()
+        assert ctx.gate(d,"A","products:tiktok:onsale") is None
+        assert ctx.process_one(d,env.broker) and job.status=="running"
+        slot.updated_at=now();d.commit();due(d,job)
+        assert ctx.process_one(d,env.broker) and job.status=="failed"
+        assert job.state["reason"]==reason
+        assert ctx.gate(d,"A","products:shopee:onsale") is None
+
+
+@pytest.mark.parametrize("accepted,missing",[ (True,False),(True,True),(False,False)])
+def test_idle_targeted_order_fallback_requires_accepted_dispatch_and_fresh_exact_snapshot(prepared,monkeypatch,accepted,missing):
+    env,_=prepared
+    old="2026-12-25 10:00:00"
+    row={"gmtOpEnd":old,"result":"success","percentage":100,"failCount":0,"successCount":2}
+    monkeypatch.setattr(ctx,"order_state",lambda *a:(100,{"A":row}))
+    with DB(env.db) as d:
+        job=enqueue(d)
+        job.status="running"
+        job.state={**job.state,"phase":"poll","baseline":{"A":old},"due":0,
+                   "dispatch_accepted":accepted,"idle_since":now().timestamp()-121}
+        d.commit()
+        assert ctx.process_one(d,env.broker)
+        if not accepted:
+            assert job.status=="failed"
+            return
+        assert job.state["phase"]=="local" and job.status=="running"
+        publish(d,job,[{"shopId":"A","platformOrderSn":"N1"},{"shopId":"B" if missing else "A","platformOrderSn":"N2"}])
+        due(d,job);assert ctx.process_one(d,env.broker)
+        assert job.status==("failed" if missing else "success")
+
+
+def test_partial_stock_warning_does_not_block_contextual_success(prepared):
+    env,_=prepared
+    with DB(env.db) as d:
+        job=enqueue(d,target("products"))
+        job.status="running"
+        job.state={**job.state,"phase":"local","local_since":now().timestamp()}
+        eng.enqueue_many(d,"A",ctx.keys_for(job.state["target"]))
+        publish(d,job)
+        slots=[d.get(SyncDataset,("A",key)) for key in ctx.keys_for(job.state["target"])]
+        for slot in slots:
+            slot.marketplace_synced_at=now()
+        slots[0].marketplace_error="marketplace_stock_unverified"
+        d.commit()
+        assert ctx.snapshot_progress(slots,marketplace=True)["progress_status"]=="success"
+        assert ctx.process_one(d,env.broker) and job.status=="success"
