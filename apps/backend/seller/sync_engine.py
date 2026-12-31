@@ -173,8 +173,13 @@ def claim(db):
               and_(SyncDataset.status == "running", SyncDataset.lease_until <= stamp),
               and_(SyncDataset.status.in_(("success","failed")), SyncDataset.interval_minutes.is_not(None),
                    SyncDataset.due_at <= stamp))
-    slot = db.scalar(select(SyncDataset).where(due).order_by(SyncDataset.priority.desc(), SyncDataset.due_at, SyncDataset.account_id,
-        SyncDataset.dataset).limit(1).with_for_update(skip_locked=True))
+    # Pick due order snapshots before other domains, including publication
+    # queued by a confirmed native pull. Keep existing priority and FIFO
+    # within each group; never interrupt an already leased snapshot.
+    slot = db.scalar(select(SyncDataset).where(due).order_by(
+        SyncDataset.dataset.like("orders:%").desc(), SyncDataset.priority.desc(),
+        SyncDataset.due_at, SyncDataset.account_id, SyncDataset.dataset
+    ).limit(1).with_for_update(skip_locked=True))
     if slot is None:
         db.commit()
         return None

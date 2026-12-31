@@ -30,7 +30,7 @@ export function SyncBadge({state,compact=false}:{state:SyncState;compact?:boolea
   const time=stamp.replace(/^.*?, (\d{2}):(\d{2}) WIB$/, '$1.$2 WIB')
   const reason=state.reason?.trim().replace(/\s+/g,' ')
   const progress=state.progress_status
-  const label=progress==='success'?null:progress==='failed'?(reason?'Gagal: '+reason:'Gagal'):progress==='running'?'Berjalan '+(state.progress_done??0)+'/'+(state.progress_total??0)+' '+(state.progress_unit??'Tahap'):progress==='queued'||state.pending?'Antre':reason||null
+  const label=progress==='success'?null:progress==='failed'?(reason?'Gagal: '+reason:'Gagal'):progress==='running'?'Berjalan '+(state.progress_done??0)+'/'+(state.progress_total??0)+' '+(state.progress_unit??'Tahap'):progress==='queued'||state.pending?('Antre'+(reason?' · '+reason:'')):reason||null
   return <span className="context-sync-status context-sync-compact" role="status"><strong className={'status-badge status-'+(state.synced?'ok':'pending')}>{state.synced?'Tersinkron':'Belum Tersinkron'}</strong><small className="sync-time" title={stamp}>{time}</small>{label&&<small className="sync-progress" title={label}>· {label}</small>}</span>
  }
  const progress=state.progress_status
