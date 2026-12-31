@@ -40,3 +40,12 @@ it('queues individual, checked and all orders with explicit confirmation',async(
  await waitFor(()=>expect(writes).toHaveLength(3))
  expect(writes[2]).toEqual({account_id:'A',targets:[{kind:'orders'}]})
 })
+
+it('uses verified store fallback but prefers an explicit order attempt',()=>{
+ const base={...notSynced,kind:'order_numbers' as const,platform:'shopee',store_id:'S',order_numbers:[],baseline:true,synced:true,synced_at:'2026-12-31T00:00:00Z'}
+ const t={kind:'order_numbers' as const,platform:'shopee',store_id:'S',order_numbers:['ONE']}
+ const manual={...base,baseline:false,order_numbers:['ONE'],pending:true,progress_status:'running'}
+ expect(jobStatus([base],t)).toBe(base)
+ expect(jobStatus([base,manual],t)).toBe(manual)
+ expect(jobStatus([base],{...t,store_id:'L'})).toBe(notSynced)
+})

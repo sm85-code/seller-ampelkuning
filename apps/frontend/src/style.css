@@ -144,3 +144,16 @@ label{display:flex;flex-direction:column;gap:6px;color:var(--text);font-size:0.7
 .context-sync-status small{font-size:11px;overflow-wrap:anywhere}
 .context-sync-button{white-space:nowrap}
 @media(max-width:849px){.context-sync-status{align-items:flex-start;flex-direction:column}.bulk-resi{flex-wrap:wrap}}
+
+/* Contextual status and actions use the same spacing on Toko and Pesanan. */
+.context-sync-status{color:var(--text);gap:5px 9px}
+.context-sync-status strong{white-space:nowrap}
+.context-sync-status small{color:inherit;font-weight:500}
+.context-sync-status small[role="status"]{flex-basis:100%}
+.content[data-page="stores"] .tracking-update-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;margin-bottom:8px}
+.content .bulk-resi>.primary{margin-left:auto}
+.content .bulk-resi>button{white-space:nowrap}
+
+.content .bulk-resi .bulk-actions{margin-right:auto}
+.content .bulk-resi>.primary{margin-left:0}
+@media(max-width:849px){.content .bulk-resi .bulk-actions{flex-basis:100%}.content .bulk-resi{justify-content:flex-end}}

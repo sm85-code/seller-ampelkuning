@@ -1,9 +1,7 @@
 import {useEffect,useState} from 'react'
 import {api,err,query,type Account} from '../api'
-import {formatWib} from '../format'
+import {SyncBadge,notSynced,type SyncState} from './ContextSync'
 import {useOnline} from './Feedback'
-
-type SyncState={synced:boolean;synced_at:string|null;pending:boolean;reason:string|null}
 
 export function StoreSync({account,platform,onSynced}:{account:Account;platform:string;onSynced:()=>void}){
  const [state,setState]=useState<SyncState|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
@@ -22,7 +20,7 @@ export function StoreSync({account,platform,onSynced}:{account:Account;platform:
     setState(result);setError('')
     if(wasPending&&result.synced)onSynced()
     wasPending=result.pending
-    if(result.pending)timer=setTimeout(load,5000)
+    timer=setTimeout(load,result.pending?5000:30000)
    }catch(e){if(!controller.signal.aborted)setError(err(e))}
   }
   if(online)void load()
@@ -38,9 +36,8 @@ export function StoreSync({account,platform,onSynced}:{account:Account;platform:
  }
  return <section className="tracking-update-strip" aria-label="Sinkronisasi Toko">
   <div className="tracking-update-info">
-   <strong>{state?.synced?'Tersinkron':'Belum Tersinkron'}</strong>
-   <small>{state?.synced_at?'Terakhir: '+formatWib(state.synced_at):'Terakhir: —'}</small>
-   {(error||state?.reason)&&<small role="status">{error||state?.reason}</small>}
+   <SyncBadge state={state??notSynced}/>
+   {error&&<small role="status">{error}</small>}
   </div>
   <button type="button" className="quiet tracking-sync-button" disabled={!online||busy||state?.pending||!state} onClick={()=>void sync()}>{busy||state?.pending?'Menyinkronkan…':'Sinkronkan'}</button>
  </section>

@@ -112,26 +112,26 @@ def test_provider_progress_must_advance(monkeypatch):
     product=[False,old]
     monkeypatch.setattr(ctx,"product_state",lambda *x:tuple(product))
     assert ctx.provider_ready(None,[],p)==(True,old)
-    assert ctx.provider_finished(None,[],p,old)==(False,False)
+    assert ctx.provider_finished(None,[],p,old,{})==(False,False)
     product[:]=[True,new];assert ctx.provider_ready(None,[],p)==(False,new)
-    assert ctx.provider_finished(None,[],p,old)==(False,False)
-    product[0]=False;assert ctx.provider_finished(None,[],p,old)==(True,False)
+    assert ctx.provider_finished(None,[],p,old,{})==(False,False)
+    product[0]=False;assert ctx.provider_finished(None,[],p,old,{})==(True,False)
     row={"gmtOpEnd":old,"result":"success","percentage":100,"failCount":0,"successCount":2}
     progress=[100,{"A":row}]
     monkeypatch.setattr(ctx,"order_state",lambda *x:tuple(progress))
     assert ctx.provider_ready(None,[],n)==(True,{"A":old})
-    assert ctx.provider_finished(None,[],n,{"A":old})==(False,False)
+    assert ctx.provider_finished(None,[],n,{"A":old},{})==(False,False)
     row["gmtOpEnd"]=new;progress[0]=50
     assert ctx.provider_ready(None,[],n)[0] is False
-    assert ctx.provider_finished(None,[],n,{"A":old})==(False,False)
+    assert ctx.provider_finished(None,[],n,{"A":old},{})==(False,False)
     progress[0]=100
-    assert ctx.provider_finished(None,[],n,{"A":old})==(True,False)
-    assert ctx.provider_finished(None,[],a,{"A":old})==(True,False)
+    assert ctx.provider_finished(None,[],n,{"A":old},{})==(True,False)
+    assert ctx.provider_finished(None,[],a,{"A":old},{})==(True,False)
     row["failCount"]=1
-    assert ctx.provider_finished(None,[],n,{"A":old})==(True,True)
-    assert ctx.provider_finished(None,[],a,{"A":old})==(True,True)
+    assert ctx.provider_finished(None,[],n,{"A":old},{})==(True,True)
+    assert ctx.provider_finished(None,[],a,{"A":old},{})==(True,True)
     row["failCount"]=0;row["successCount"]=1
-    assert ctx.provider_finished(None,[],n,{"A":old})==(True,True)
+    assert ctx.provider_finished(None,[],n,{"A":old},{})==(True,True)
 
 @pytest.mark.parametrize("kind,missing", [("order_numbers",False),("order_numbers",True),("orders",False),("products",False)])
 def test_worker_reserves_dispatch_polls_and_publishes(prepared,monkeypatch,kind,missing):
@@ -266,3 +266,76 @@ def test_targeted_catalog_worker_preserves_account_stamp(prepared, monkeypatch):
         assert slot.status=="failed"
         assert slot.error_code=="marketplace_stock_unverified"
         assert mp.utc(slot.marketplace_synced_at)==mp.utc(old)
+
+
+def test_verified_snapshot_status_and_previous_manual_failure(prepared):
+    env,_=prepared
+    with DB(env.db) as d:
+        job=enqueue(d)
+        ctx.save(d,job,job.state,"failed","Waktu Verifikasi Habis")
+        old=now()-timedelta(hours=1)
+        new=now()+timedelta(seconds=1)
+        eng.enqueue_many(d,"A",["orders:shopee","orders:tiktok","orders:lazada",
+                               "products:shopee:onsale","products:shopee:offline"])
+        for key in ("orders:shopee","orders:tiktok","orders:lazada","products:shopee:onsale","products:shopee:offline"):
+            slot=d.get(SyncDataset,("A",key))
+            slot.status="success";slot.synced_at=new;slot.marketplace_synced_at=old
+            slot.updated_at=new;slot.snapshot=[];slot.row_count=0
+        slot=d.get(SyncDataset,("A","orders:shopee"))
+        slot.snapshot=[{"shopId":"A","platformOrderSn":"N1"},{"shopId":"A","platformOrderSn":"N2"}]
+        slot.row_count=2
+        d.commit()
+        items=ctx.status(d,"A","orders")
+        assert items[0]["synced"] and items[0]["progress_status"]=="failed"
+        assert items[0]["reason"]=="Waktu Verifikasi Habis"
+        assert any(x.get("baseline") and x["kind"]=="orders" and x["synced"] for x in items)
+        assert any(x.get("baseline") and x["store_id"]=="A" and x["synced"] for x in items)
+        slot.marketplace_synced_at=new;d.commit()
+        assert ctx.status(d,"A","orders")[0]["progress_status"]=="success"
+        slot.snapshot=[];slot.row_count=0;d.commit()
+        assert not ctx.status(d,"A","orders")[0]["synced"]
+        d.add(StoreVisibility(account_id="A",platform="shopee",store_id="B",hidden=True))
+        prod=d.get(SyncDataset,("A","products:shopee:onsale"))
+        prod.marketplace_failed_stores=["A"];prod.status="failed";prod.error_code="marketplace_stock_unverified"
+        d.commit()
+        states=ctx.status(d,"A","products")
+        assert len(states)==1 and states[0]["store_id"]=="A"
+        assert not states[0]["synced"] and states[0]["progress_status"]=="failed"
+        prod.marketplace_failed_stores=[];prod.status="running";prod.error_code=None
+        d.commit()
+        assert ctx.status(d,"A","products")[0]["progress_status"]=="running"
+        prod.status="queued";d.commit()
+        assert ctx.status(d,"A","products")[0]["progress_status"]=="queued"
+        prod.status="success";prod.marketplace_error="marketplace_pending";d.commit()
+        assert ctx.status(d,"A","products")[0]["progress_status"]=="running"
+        prod.marketplace_error=None
+        d.delete(d.get(VerifiedStoreDirectory,("A","shopee")));d.commit()
+        assert ctx.status(d,"A","products")==[]
+
+
+def test_manual_progress_is_observed_not_poll_timestamp(prepared,monkeypatch):
+    env,_=prepared
+    with DB(env.db) as d:
+        job=enqueue(d,target("orders"))
+        assert ctx.view(job)["progress_status"]=="queued"
+        state=dict(job.state)
+        state.update(phase="poll",provider_progress=35)
+        ctx.save(d,job,state)
+        before=ctx.view(job)
+        assert (before["progress_done"],before["progress_total"],before["progress_unit"])==(35,100,"Persen")
+        ctx.save(d,job,dict(job.state))
+        assert ctx.view(job)["progress_at"]==before["progress_at"]
+        state=dict(job.state);state["provider_progress"]=50
+        ctx.save(d,job,state)
+        assert ctx.view(job)["progress_done"]==50
+    old="2026-12-25 10:00:00"
+    row={"gmtOpEnd":old,"result":"success","percentage":100,"failCount":0,"successCount":2}
+    response=[40,{"A":row}]
+    monkeypatch.setattr(ctx,"order_state",lambda *a:tuple(response))
+    state={}
+    assert ctx.provider_finished(None,[],target("orders").model_dump(),{"A":old},state)==(False,False)
+    assert state["provider_progress"]==40 and state["active_observed"]
+    response[0]=100
+    assert ctx.provider_finished(None,[],target("orders").model_dump(),{"A":old},state)==(True,False)
+    row["percentage"]="unknown"
+    assert ctx.provider_finished(None,[],target().model_dump(),{"A":old},{})==(False,False)
