@@ -96,10 +96,11 @@ def test_native_pull_reserves_and_polls(dashboard,monkeypatch):
 def test_native_order_status_validation(monkeypatch):
     good={'result':'success','percentage':100,'failCount':'0','gmtOpEnd':'2026-12-26 00:00:00'}
     before={'S':'2026-12-25 00:00:00'}
-    assert mp.order_finished(before,50,{'S':good})==(False,[])
-    assert mp.order_finished(before,100,{'S':{**good,'gmtOpEnd':before['S']}})==(False,[])
-    assert mp.order_finished(before,100,{'S':good})==(True,[])
-    assert mp.order_finished(before,100,{'S':{**good,'failCount':1}})==(True,['S'])
+    proof={'dispatch_accepted':True,'dispatched_at':datetime(2026,12,25,15,59,tzinfo=timezone.utc).timestamp()}
+    assert mp.order_finished(before,50,{'S':good},**proof)==(False,[])
+    assert mp.order_finished(before,100,{'S':{**good,'gmtOpEnd':before['S']}},**proof)==(False,[])
+    assert mp.order_finished(before,100,{'S':good},**proof)==(True,[])
+    assert mp.order_finished(before,100,{'S':{**good,'failCount':1}},**proof)==(True,['S'])
     assert mp.stamp_changed(None,'invalid') is False
     monkeypatch.setattr(mp,'request_json',lambda *a:{'result':'success','rsyncOpOrderPercentage':100,'shopIdAndRsyncOpOrderResultMap':{'S':good}})
     assert mp.order_state(None,[])==(100,{'S':good})
@@ -258,6 +259,7 @@ def test_failed_product_store_is_reported(dashboard,monkeypatch,mode):
 def test_order_native_worker_state_machine(dashboard,monkeypatch,mode):
     env,_=dashboard
     ds='orders:shopee'
+    monkeypatch.setattr(mp,'now',lambda:datetime(2026,12,25,16,0,tzinfo=timezone.utc))
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
         aid,key,token=eng.claim(d)
@@ -282,7 +284,10 @@ def test_order_native_worker_state_machine(dashboard,monkeypatch,mode):
             return
         assert outcome[0]=='pending' and state['writes']==1
         assert run()[0]=='pending'
-        if mode=='timeout':
+        if mode in ('timeout','uncertain'):
+            if mode=='uncertain':
+                state['end']='2026-12-26 00:00:00'
+                assert run()[0]=='pending'  # fresh marker without acceptance is insufficient
             monkeypatch.setattr(mp,'deadline',lambda state:True)
             assert run()[3]=='marketplace_unverified'
         else:
@@ -550,8 +555,8 @@ def test_product_sync_active_queue_grace_is_bounded_and_reset_per_store(dashboar
         assert d.get(MarketplacePull,(aid,'products:shopee')).state['failed']==['T']
 
 
-@pytest.mark.parametrize('initial_progress',[44,100])
-def test_order_sync_same_range_requires_observed_active_transition(dashboard,monkeypatch,initial_progress):
+@pytest.mark.parametrize('initial_progress,observed_progress',[(44,44),(100,0),(100,44),(100,100),(0,100)])
+def test_order_sync_same_range_requires_accepted_post_dispatch_transition(dashboard,monkeypatch,initial_progress,observed_progress):
     env,_=dashboard
     ds='orders:shopee'
     state={'progress':initial_progress,'writes':0}
@@ -565,23 +570,18 @@ def test_order_sync_same_range_requires_observed_active_transition(dashboard,mon
     monkeypatch.setattr(mp,'request_json',request)
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=eng.claim(d)
+        aid,key,lease=eng.claim(d)
         req=d.get(SyncDataset,(aid,key)).requested_at
-        def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
+        def run(): return mp.step(d,env.broker,aid,key,lease,eng.MANUAL,req)
         assert run()[0]=='pending'
-        if initial_progress==100:
-            assert run()[0]=='pending'  # idle stale 100 never proves new completion
-            state['progress']=44
-            assert run()[0]=='pending'
+        state['progress']=observed_progress
+        assert run()[0]=='pending'
         state['progress']=100
-        assert run()[0]=='success'
-        assert state['writes']==int(initial_progress==100)
-    good={'result':'success','percentage':100,'failCount':0,'gmtOpEnd':end}
-    assert mp.order_finished({'S':end},100,{'S':good})==(False,[])
-    assert mp.order_finished({'S':end},100,{'S':good},active_observed=True)==(True,[])
-    assert mp.order_finished({'S':end},100,{'S':{**good,'gmtOpEnd':'2026-12-25 00:00:00'}},active_observed=True)==(False,[])
-    assert mp.order_finished({'S':'bad'},100,{'S':{**good,'gmtOpEnd':'bad'}},active_observed=True)==(False,[])
-    assert mp.order_finished({'S':end},100,{'S':{**good,'failCount':1}},active_observed=True)==(True,['S'])
+        proven=initial_progress==100 and observed_progress<100
+        if not proven:
+            monkeypatch.setattr(mp,'deadline',lambda state:True)
+        assert run()[0]==('success' if proven else 'failed')
+        assert state['writes']==int(initial_progress in (0,100))
 
 
 def test_native_network_calls_do_not_hold_database_transaction(dashboard,monkeypatch):
@@ -668,22 +668,55 @@ def test_expired_poll_wakes_slot_then_hard_expires(dashboard):
         assert pull.status=='failed' and pull.state['error']=='marketplace_deadline_exceeded'
 
 
-@pytest.mark.parametrize("end,accepted,progress,result,percentage,fail_count,expected",[
-    ("2026-12-31 19:11:13",True,100,"success",100,0,(False,[])),
-    ("2026-12-31 19:23:27",True,100,"success",100,0,(True,[])),
-    ("2026-12-31 19:23:28",True,100,"success",100,0,(True,[])),
-    ("2026-12-31 19:23:28",False,100,"success",100,0,(False,[])),
-    ("2026-12-31 19:23:28",True,99,"success",100,0,(False,[])),
-    ("2026-12-31 19:23:28",True,100,"fail",100,0,(True,["S"])),
-    ("2026-12-31 19:23:28",True,100,"success",99,0,(True,["S"])),
-    ("2026-12-31 19:23:28",True,100,"success",100,1,(True,["S"])),
-    ("invalid",True,100,"success",100,0,(False,[])),
+@pytest.mark.parametrize("advanced,accepted,progress,observed,defect,expected",[
+    (17,True,100,False,None,(True,[])),
+    (1,True,100,False,None,(True,[])),
+    (0,True,100,False,None,(False,[])),
+    (0,True,100,True,None,(True,[])),
+    (1,False,100,False,None,(False,[])),
+    (17,False,100,True,None,(False,[])),
+    (17,True,99,False,None,(False,[])),
+    (1,True,100,False,('result','fail'),(True,['3148254'])),
+    (1,True,100,False,('percentage',99),(True,['3148254'])),
+    (1,True,100,False,('failCount',1),(True,['3148254'])),
 ])
-def test_unchanged_order_end_requires_accepted_fresh_range(end,accepted,progress,result,percentage,fail_count,expected):
-    baseline={'S':{'gmtOpStart':'2026-12-01 19:11:13','gmtOpEnd':end}}
-    row={'gmtOpStart':'2026-12-02 19:11:13','gmtOpEnd':end,'result':result,'percentage':percentage,'failCount':fail_count}
-    dispatch=datetime(2026,12,31,11,23,27,tzinfo=timezone.utc).timestamp()
-    assert mp.order_finished(baseline,progress,{'S':row},dispatched_at=dispatch,dispatch_accepted=accepted)==expected
+def test_order_completion_uses_account_evidence_and_all_store_results(advanced,accepted,progress,observed,defect,expected):
+    # Chakra 20:06 WIB, exactly one of 17 markers advanced.
+    old='2026-12-31 20:58:39'
+    new='2026-12-31 21:06:05'
+    dispatch=datetime(2026,12,31,13,6,5,tzinfo=timezone.utc).timestamp()
+    ids=['3148222','3148254']+[str(i) for i in range(15)]
+    baseline={sid:{'gmtOpStart':'2026-12-30 20:58:39','gmtOpEnd':old} for sid in ids}
+    shops={sid:{'gmtOpStart':'2026-12-30 21:06:05' if i<advanced else '2026-12-30 20:58:39',
+                'gmtOpEnd':new if i<advanced else old,'result':'success','percentage':100,'failCount':0}
+           for i,sid in enumerate(ids)}
+    if defect:
+        shops['3148254'][defect[0]]=defect[1]
+    assert mp.order_finished(baseline,progress,shops,dispatched_at=dispatch,
+                             dispatch_accepted=accepted,active_observed=observed)==expected
+
+
+@pytest.mark.parametrize('end,baseline_end',[
+    ('2026-12-31 21:06:04','2026-12-31 20:58:39'),  # advances but predates dispatch
+    ('2026-12-31 21:06:05','2026-12-31 21:06:05'),  # equal even at dispatch
+    ('2026-12-31 21:06:06','2026-12-31 21:06:06'),  # equal even after dispatch
+    ('invalid','2026-12-31 20:58:39'),
+])
+def test_order_requires_fresh_advance_not_just_matching_timestamp(end,baseline_end):
+    dispatch=datetime(2026,12,31,13,6,5,tzinfo=timezone.utc).timestamp()
+    row={'gmtOpEnd':end,'result':'success','percentage':100,'failCount':0}
+    assert mp.order_finished({'S':baseline_end},100,{'S':row},dispatched_at=dispatch,dispatch_accepted=True)==(False,[])
+
+
+def test_order_rejects_missing_dispatch_and_missing_stores():
+    end='2026-12-31 21:06:05'
+    row={'gmtOpEnd':end,'result':'success','percentage':100,'failCount':0}
+    baseline={'S':'2026-12-31 20:58:39','T':'2026-12-31 20:58:39'}
+    dispatch=datetime(2026,12,31,13,6,5,tzinfo=timezone.utc).timestamp()
+    assert mp.order_finished(baseline,100,{'S':row,'T':row},dispatch_accepted=True)==(False,[])
+    assert mp.order_finished(baseline,100,{'S':row,'T':row},dispatched_at=dispatch,active_observed=True)==(False,[])
+    assert mp.order_finished(baseline,100,{'S':row},dispatched_at=dispatch,dispatch_accepted=True)==(False,[])
+    assert mp.order_finished(baseline,100,{},dispatched_at=dispatch,dispatch_accepted=True)==(False,[])
 
 
 def test_range_start_is_never_operation_evidence():
@@ -733,10 +766,13 @@ def test_partial_stock_snapshot_keeps_verified_rows(dashboard,monkeypatch):
 def test_automatic_orders_publish_all_nine_datasets_from_one_accepted_dispatch(dashboard,monkeypatch):
     env,_=dashboard
     t=now()
+    clock=[t]
     provider_time=t.astimezone(timezone(timedelta(hours=8)))
     end=provider_time.strftime('%Y-%m-%d %H:%M:%S')
-    start=(provider_time-timedelta(days=30)).strftime('%Y-%m-%d %H:%M:%S')
-    monkeypatch.setattr(mp,'now',lambda:t)
+    old=(provider_time-timedelta(minutes=8)).strftime('%Y-%m-%d %H:%M:%S')
+    start=(provider_time-timedelta(days=1)).strftime('%Y-%m-%d %H:%M:%S')
+    monkeypatch.setattr(mp,'now',lambda:clock[0])
+    monkeypatch.setattr(eng,'now',lambda:clock[0])
     writes=[]
     reads=[]
     def request(b,c,m,path,args):
@@ -745,8 +781,9 @@ def test_automatic_orders_publish_all_nine_datasets_from_one_accepted_dispatch(d
             return {'result':'success'}
         assert path==mp.ORDER_STATUS
         return {'result':'success','rsyncOpOrderPercentage':100,
-                'shopIdAndRsyncOpOrderResultMap':{'S':{'result':'success','percentage':100,
-                    'failCount':0,'gmtOpStart':start,'gmtOpEnd':end}}}
+                'shopIdAndRsyncOpOrderResultMap':{
+                    'S':{'result':'success','percentage':100,'failCount':0,'gmtOpStart':start,'gmtOpEnd':end if writes else old},
+                    'T':{'result':'success','percentage':100,'failCount':0,'gmtOpStart':start,'gmtOpEnd':old}}}
     def read(d,b,aid,key,args):
         assert key=='orders'
         reads.append((args['platform'],args['tab']))
@@ -755,19 +792,42 @@ def test_automatic_orders_publish_all_nine_datasets_from_one_accepted_dispatch(d
     monkeypatch.setattr(eng,'run_account',read)
     with DB(env.db) as d:
         keys=[key for key in eng.DATASETS if key.startswith('orders:')]
-        for slot in eng.enqueue_many(d,'A',keys):
+        slots=eng.enqueue_many(d,'A',keys)
+        for slot in slots:
             slot.priority=eng.AUTOMATIC
+            slot.marketplace_synced_at=t-timedelta(minutes=30)
+            if slot.dataset in ('orders:shopee','orders:tiktok','orders:lazada'):
+                slot.status='failed'
+                slot.error_code=slot.marketplace_error='marketplace_unverified'
+                slot.due_at=t+timedelta(minutes=30)
+            elif slot.dataset not in ('orders:shopee:submitPlatform','orders:shopee:waitProcess'):
+                slot.status='success'
+                slot.marketplace_error='marketplace_pending'
+                slot.due_at=t+timedelta(minutes=30)
+        # Another account and non-order dataset must not be touched.
+        other=eng.enqueue(d,'B','orders:shopee')
+        other.status='failed';other.due_at=t+timedelta(minutes=30)
+        product=eng.enqueue(d,'A','products:shopee:onsale')
+        product.status='failed';product.due_at=t+timedelta(minutes=30)
         d.commit()
-        for _ in range(len(keys)+1):
-            assert eng.refresh_one(d,env.broker,True)
+        assert eng.refresh_one(d,env.broker,True)  # one native dispatch
+        assert eng.refresh_one(d,env.broker,True)  # partial marker advance confirms pull
         pull=d.get(MarketplacePull,('A','orders'))
         assert pull.status=='success' and pull.state['dispatch_accepted']
+        confirmed=pull.finished_at
+        assert d.get(SyncDataset,('A','orders:shopee')).status=='queued'
+        assert d.get(SyncDataset,('A','orders:shopee')).error_code=='marketplace_unverified'
+        # Delayed sibling reads must reuse this pull even past 5 minutes.
+        clock[0]=t+timedelta(minutes=6)
+        for _ in range(len(keys)-1):
+            assert eng.refresh_one(d,env.broker,True)
         assert writes==[{'rsyncDays':'1'}]
         assert set(reads)=={(p,tab) for p in eng.PLATFORMS for tab in ('all','submitPlatform','waitProcess')}
         for key in keys:
             slot=d.get(SyncDataset,('A',key))
             assert slot.status=='success' and slot.error_code is None
-            assert slot.marketplace_error is None and slot.marketplace_synced_at
+            assert slot.marketplace_error is None and slot.marketplace_synced_at==confirmed
+        assert other.status==product.status=='failed'
 
 
 @pytest.mark.parametrize('outcome', ['rejected','session_expired','unknown','rate_limited'])
@@ -804,3 +864,62 @@ def test_order_dispatch_records_response_schema_without_values(monkeypatch):
     outcome,detail=mp.dispatch_sync(db,None,[],'A','marketplace_order_sync',mp.ORDER_SYNC,{'rsyncDays':'1'})
     assert outcome=='accepted' and detail=={'response_fields':['message','result']}
     assert 'private response value' not in str(audit.call_args)
+
+
+@pytest.mark.parametrize('legacy', [True,False])
+def test_pull_without_accepted_dispatch_never_publishes_even_with_fresh_evidence(dashboard,monkeypatch,legacy):
+    env,_=dashboard
+    t=now()
+    end=t.astimezone(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
+    old=(t-timedelta(minutes=10)).astimezone(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
+    monkeypatch.setattr(mp,'now',lambda:t)
+    state={'phase':'poll','baseline':{'S':old},'dispatched_at':t.timestamp(),
+           'active_observed':True,'deadline':t.timestamp()+10,'failed':[]}
+    if not legacy:
+        state['dispatch_accepted']=False
+    monkeypatch.setattr(mp,'order_state',lambda *a:(100,{'S':{'result':'success','percentage':100,'failCount':0,'gmtOpEnd':end}}))
+    monkeypatch.setattr(mp,'dispatch_sync',lambda *a,**k:pytest.fail('must not repeat reserved dispatch'))
+    with DB(env.db) as d:
+        eng.enqueue(d,'A','orders:shopee:submitPlatform')
+        sibling=eng.enqueue(d,'A','orders:shopee')
+        sibling.status='failed';sibling.due_at=t+timedelta(hours=1)
+        sibling.error_code=sibling.marketplace_error='marketplace_unverified'
+        pull=MarketplacePull(account_id='A',scope='orders',status='running',started_at=t,state=state)
+        d.add(pull);d.commit()
+        aid,key,lease=eng.claim(d)
+        req=d.get(SyncDataset,(aid,key)).requested_at
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,req)[0]=='pending'
+        monkeypatch.setattr(mp,'deadline',lambda state:True)
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,req)[0]=='failed'
+        assert sibling.status=='failed' and sibling.marketplace_error=='marketplace_unverified'
+
+
+def test_confirmed_orders_requeue_preserves_lease_permissions_and_retry_after(dashboard,monkeypatch):
+    env,_=dashboard
+    t=now()
+    end=t.astimezone(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
+    old=(t-timedelta(minutes=10)).astimezone(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
+    monkeypatch.setattr(mp,'now',lambda:t)
+    state={'phase':'poll','baseline':{'S':old},'dispatched_at':t.timestamp(),
+           'dispatch_accepted':True,'deadline':t.timestamp()+10,'failed':[]}
+    monkeypatch.setattr(mp,'order_state',lambda *a:(100,{'S':{'result':'success','percentage':100,'failCount':0,'gmtOpEnd':end}}))
+    original=eng.eligible
+    monkeypatch.setattr(eng,'eligible',lambda d,a,k:k!='orders:lazada' and original(d,a,k))
+    with DB(env.db) as d:
+        eng.enqueue(d,'A','orders:shopee:submitPlatform')
+        aid,key,lease=eng.claim(d)
+        req=d.get(SyncDataset,(aid,key)).requested_at
+        retry=eng.enqueue(d,'A','orders:shopee')
+        retry.error_code='rate_limited';retry.due_at=t+timedelta(minutes=7)
+        due=retry.due_at
+        running=eng.enqueue(d,'A','orders:tiktok')
+        running.status='running';running.lease_until=t+timedelta(minutes=3)
+        running.lease_token='existing-lease'
+        excluded=eng.enqueue(d,'A','orders:lazada')
+        excluded.status='failed'
+        pull=MarketplacePull(account_id='A',scope='orders',status='running',started_at=t,state=state)
+        d.add(pull);d.commit()
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,req)[0]=='success'
+        assert retry.status=='queued' and mp.utc(retry.due_at)==mp.utc(due)
+        assert running.status=='running' and running.lease_token=='existing-lease'
+        assert excluded.status=='failed'

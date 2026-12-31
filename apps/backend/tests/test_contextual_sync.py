@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
@@ -126,10 +126,11 @@ def test_provider_progress_must_advance(monkeypatch):
     assert ctx.provider_finished(None,[],n,{"A":old},{})==(False,False)
     progress[0]=100
     assert ctx.provider_finished(None,[],n,{"A":old},{})==(True,False)
-    assert ctx.provider_finished(None,[],a,{"A":old},{})==(True,False)
+    proof={"dispatch_accepted":True,"dispatched_at":datetime(2026,12,25,2,0,tzinfo=timezone.utc).timestamp()}
+    assert ctx.provider_finished(None,[],a,{"A":old},proof)==(True,False)
     row["failCount"]=1
     assert ctx.provider_finished(None,[],n,{"A":old},{})==(True,True)
-    assert ctx.provider_finished(None,[],a,{"A":old},{})==(True,True)
+    assert ctx.provider_finished(None,[],a,{"A":old},proof)==(True,True)
     row["failCount"]=0;row["successCount"]=1
     assert ctx.provider_finished(None,[],n,{"A":old},{})==(True,True)
 
@@ -335,7 +336,7 @@ def test_manual_progress_is_observed_not_poll_timestamp(prepared,monkeypatch):
     row={"gmtOpEnd":old,"result":"success","percentage":100,"failCount":0,"successCount":2}
     response=[40,{"A":row}]
     monkeypatch.setattr(ctx,"order_state",lambda *a:tuple(response))
-    state={}
+    state={"dispatch_accepted":True,"dispatched_at":datetime(2026,12,25,2,0,tzinfo=timezone.utc).timestamp()}
     assert ctx.provider_finished(None,[],target("orders").model_dump(),{"A":old},state)==(False,False)
     assert state["provider_progress"]==40 and state["active_observed"]
     response[0]=100
@@ -532,3 +533,26 @@ def test_partial_stock_warning_does_not_block_contextual_success(prepared):
         d.commit()
         assert ctx.snapshot_progress(slots,marketplace=True)["progress_status"]=="success"
         assert ctx.process_one(d,env.broker) and job.status=="success"
+
+
+@pytest.mark.parametrize("accepted,reset,advanced,failed,expected",[
+    (True,False,True,False,(True,False)),
+    (True,False,False,False,(False,False)),
+    (True,True,False,False,(True,False)),
+    (False,True,True,False,(False,False)),
+    (True,False,True,True,(True,True)),
+])
+def test_contextual_all_orders_shares_account_completion_rule(monkeypatch,accepted,reset,advanced,failed,expected):
+    old="2026-12-31 20:58:39"
+    new="2026-12-31 21:06:05"
+    baseline={"A":old,"B":old}
+    row={"gmtOpEnd":old,"result":"success","percentage":100,"failCount":0}
+    response=[0,{}] if reset else [100,{}]
+    monkeypatch.setattr(ctx,"order_state",lambda *a:tuple(response))
+    state={"dispatch_accepted":accepted,"dispatched_at":datetime(2026,12,31,13,6,5,tzinfo=timezone.utc).timestamp()}
+    t=target("orders").model_dump()
+    if reset:
+        assert ctx.provider_finished(None,[],t,baseline,state)==(False,False)
+        assert bool(state.get("active_observed"))==accepted
+    response[:]=[100,{"A":{**row,"gmtOpEnd":new if advanced else old},"B":{**row,"failCount":int(failed)}}]
+    assert ctx.provider_finished(None,[],t,baseline,state)==expected

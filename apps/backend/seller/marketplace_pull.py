@@ -118,14 +118,12 @@ def order_advanced(before, row):
     return stamp_changed(order_end(before), row.get('gmtOpEnd'))
 
 
-def order_covers_dispatch(before, row, dispatched_at, dispatch_accepted):
-    end = row.get('gmtOpEnd')
-    if not dispatch_accepted or dispatched_at is None or end != order_end(before) or not stamp_changed(None, end):
+def order_advanced_after_dispatch(before, row, dispatched_at):
+    if not order_advanced(before, row):
         return False
-    # Provider wall clock is UTC+8. Compare the same instant at the
-    # provider's second-level precision, never WIB against UTC+8 directly.
+    # Provider range timestamps are UTC+8, with second-level precision.
     dispatch = datetime.fromtimestamp(dispatched_at, timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
-    return end >= dispatch
+    return row['gmtOpEnd'] >= dispatch
 
 
 def order_diagnostics(baseline, progress, shops):
@@ -137,18 +135,17 @@ def order_diagnostics(baseline, progress, shops):
 
 
 def order_finished(before, progress, shops, *, active_observed=False, dispatched_at=None, dispatch_accepted=False):
+    if dispatch_accepted is not True or dispatched_at is None:
+        return False, []
     if progress != 100 or not shops or not set(before).issubset(shops):
         return False, []
-    for sid, row in shops.items():
-        end = row.get('gmtOpEnd')
-        if order_advanced(before.get(sid), row) or order_covers_dispatch(before.get(sid), row, dispatched_at, dispatch_accepted):
-            continue
-        # An already-running native job can publish its range before it
-        # finishes. A directly observed active-to-100 transition proves
-        # completion without requiring that range to change a second time.
-        if active_observed and end == order_end(before.get(sid)) and stamp_changed(None, end):
-            continue
+    # The native operation is account-wide. EasyBoss can leave unchanged
+    # range markers on stores without new orders. One fresh marker or a
+    # post-dispatch progress reset is evidence for the account operation.
+    if not active_observed and not any(order_advanced_after_dispatch(before.get(sid), row, dispatched_at)
+                                       for sid, row in shops.items()):
         return False, []
+    # All stores must nevertheless report a successful, complete result.
     failures = [str(sid) for sid,row in shops.items() if row.get('result') != 'success' or str(row.get('percentage')) != '100' or str(row.get('failCount')) != '0']
     return True, failures
 
@@ -229,11 +226,12 @@ def step(db, broker, aid, dataset, token, priority, requested):
         # unverified/failed order pull on each local snapshot schedule.
         reuse_interval = ORDER_FAILURE_INTERVAL if domain == 'orders' and pull.status == 'failed' else interval
         reusable = utc(pull.started_at) >= utc(requested) if manual else utc(pull.finished_at) + reuse_interval > now()
-        # A queued pending snapshot belongs to this confirmed pull even
-        # if a long catalog read delayed publication past ORDER_INTERVAL.
-        if (domain == "orders" and pull.status == "success" and not manual
-                and slot.marketplace_error == "marketplace_pending"
-                and utc(requested) <= utc(pull.finished_at)):
+        # A publication queued by this confirmed account pull must reuse
+        # it even when the local snapshot read is delayed beyond the normal
+        # interval. New scheduled requests after completion still dispatch.
+        if (domain == "orders" and pull.status == "success"
+                and utc(requested) <= utc(pull.finished_at)
+                and (slot.marketplace_synced_at is None or utc(slot.marketplace_synced_at) < utc(pull.finished_at))):
             reusable = True
         if reusable:
             result = (pull.status, pull.finished_at if pull.status=='success' else None, pull.state.get('failed',[]), pull.state.get('error'))
@@ -267,11 +265,27 @@ def step(db, broker, aid, dataset, token, priority, requested):
 
     def save(state, status='running'):
         # Do not hold a row lock across network I/O; reserve before dispatch.
+        if domain == 'orders' and status == 'success':
+            db.get(EasyBossAccount, aid, with_for_update=True)
         owned_slot(db,aid,dataset,token)
         row = db.get(MarketplacePull,(aid,scope),populate_existing=True)
         row.state, row.status = dict(state), status
         finished = None if status=='running' else now()
         row.finished_at = finished
+        if domain == 'orders' and status == 'success':
+            # Re-publish every existing sibling snapshot, including failed
+            # all-orders cards, in the SAME transaction as confirmed pull.
+            # Keep schedules, priorities, snapshots and errors until readback
+            # succeeds; never interrupt a running lease or bypass Retry-After.
+            for sibling in db.scalars(select(SyncDataset).where(
+                    SyncDataset.account_id == aid, SyncDataset.dataset.like('orders:%'),
+                    SyncDataset.status != 'running').with_for_update()):
+                if not eligible(db, aid, sibling.dataset):
+                    continue
+                sibling.status, sibling.attempts = 'queued', 0
+                sibling.requested_at = finished
+                if sibling.error_code != 'rate_limited' or utc(sibling.due_at) <= finished:
+                    sibling.due_at = finished
         db.commit()
         return ('pending' if status=='running' else status, finished if status=='success' else None, state.get('failed',[]),state.get('error'))
 
@@ -362,7 +376,7 @@ def step(db, broker, aid, dataset, token, priority, requested):
             progress, shops=order_state(broker,cookies)
             if state['phase']=='init':
                 state.update(phase='poll', baseline=order_baseline(shops),
-                             active_observed=0 < progress < 100, deadline=(now()+ORDER_IDLE_TIMEOUT).timestamp())
+                             active_observed=False, deadline=(now()+ORDER_IDLE_TIMEOUT).timestamp())
                 save(state)
                 if progress in (0,100):
                     if not still_authorized():
@@ -379,21 +393,16 @@ def step(db, broker, aid, dataset, token, priority, requested):
                         return save(state,'failed')
                     return save(state)
                 return 'pending',None,[],None
-            if 0 < progress < 100:
+            if state.get('dispatch_accepted') is True and progress < 100:
                 state['active_observed']=True
             state['last_observed']=order_diagnostics(state['baseline'],progress,shops)
             state['last_observed'].update(dispatched_at=state.get('dispatched_at'),
-                                          dispatch_outcome=state.get('dispatch_outcome'))
+                                          dispatch_outcome=state.get('dispatch_outcome'),
+                                          active_observed=state.get('active_observed',False))
             done, failed=order_finished(state['baseline'],progress,shops,active_observed=state.get('active_observed',False),
                                        dispatched_at=state.get('dispatched_at'), dispatch_accepted=state.get('dispatch_accepted',False))
             if done:
                 state['failed']=failed
-                # Publish pending operational snapshots promptly after confirmation.
-                if not failed:
-                    for pending in db.scalars(select(SyncDataset).where(
-                            SyncDataset.account_id == aid, SyncDataset.dataset.like('orders:%'),
-                            SyncDataset.status == 'success', SyncDataset.marketplace_error == 'marketplace_pending')):
-                        pending.status, pending.due_at, pending.attempts = 'queued', now(), 0
                 return finish()
             if deadline(state):
                 # Real native runs can still be progressing at the normal
