@@ -24,7 +24,15 @@ export function jobStatus(jobs:SyncJob[],target:Target):SyncState{
   (target.kind!=='order_numbers'||j.baseline||target.order_numbers?.every(n=>j.order_numbers?.includes(n))))
  return matching.find(j=>!j.baseline)??matching[0]??notSynced
 }
-export function SyncBadge({state}:{state:SyncState}){
+export function SyncBadge({state,compact=false}:{state:SyncState;compact?:boolean}){
+ if(compact){
+  const stamp=formatWib(state.latest_synced_at??state.synced_at)
+  const time=stamp.replace(/^.*?, (\d{2}):(\d{2}) WIB$/, '$1.$2 WIB')
+  const reason=state.reason?.trim().replace(/\s+/g,' ')
+  const progress=state.progress_status
+  const label=progress==='success'?null:progress==='failed'?(reason?'Gagal: '+reason:'Gagal'):progress==='running'?'Berjalan '+(state.progress_done??0)+'/'+(state.progress_total??0)+' '+(state.progress_unit??'Tahap'):progress==='queued'||state.pending?'Antre':reason||null
+  return <span className="context-sync-status context-sync-compact" role="status"><strong className={'status-badge status-'+(state.synced?'ok':'pending')}>{state.synced?'Tersinkron':'Belum Tersinkron'}</strong><small className="sync-time" title={stamp}>{time}</small>{label&&<small className="sync-progress" title={label}>· {label}</small>}</span>
+ }
  const progress=state.progress_status
  const label=progress==='queued'?'Antre':progress==='running'?'Berjalan '+(state.progress_done??0)+'/'+(state.progress_total??0)+' '+(state.progress_unit??'Tahap'):progress==='success'?'Selesai':progress==='failed'?'Gagal':state.pending?'Antre':null
  return <span className="context-sync-status"><strong className={'status-badge status-'+(state.synced?'ok':'pending')}>{state.synced?'Tersinkron':'Belum Tersinkron'}</strong><small>{state.snapshot_at?'Sinkron Marketplace Terakhir:':'Terakhir:'} {formatWib(state.latest_synced_at??state.synced_at)}</small>{state.latest_synced_at&&state.synced_at&&state.latest_synced_at!==state.synced_at&&<small>Cakupan Tertua: {formatWib(state.synced_at)}</small>}{state.snapshot_at&&<small>Data Diperbarui: {formatWib(state.snapshot_at)}</small>}{(label||state.reason)&&<small role="status">{[label,state.progress_at?formatWib(state.progress_at):null,state.reason].filter(Boolean).join(' · ')}</small>}</span>
