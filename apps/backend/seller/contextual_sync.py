@@ -18,7 +18,7 @@ from seller.easyboss import AccountContext, BrokerError, Denied, RateLimited
 from seller.mcp_oauth import expired
 from seller.models import EasyBossAccount, MarketplacePull, Session, SyncDataset, User, VerifiedStoreDirectory, now
 from seller.native_actions import NativeOrderSync, NativeOrderNumberSync, NativeProductSync, plan, store_check
-from seller.marketplace_pull import order_state, order_finished, product_state, stamp_changed, utc, dispatch_sync
+from seller.marketplace_pull import order_state, order_finished, product_state, stamp_changed, utc, dispatch_sync, order_baseline, order_advanced, order_end, order_diagnostics
 from seller.store_visibility import is_hidden
 from seller.sync_engine import DATASETS, PLATFORMS, eligible, enqueue_many
 
@@ -117,7 +117,7 @@ def snapshot_progress(slots, *, marketplace=False, pull=None, manual_active=Fals
         running = queued = False
         failed = True
     done = sum(s.status == "success" and not s.error_code and
-               (not marketplace or bool(s.marketplace_synced_at and not s.marketplace_error)) for s in present)
+               (not marketplace or bool(s.marketplace_synced_at and s.marketplace_error in (None, "marketplace_stock_unverified"))) for s in present)
     total = len(slots)
     if marketplace and pull:
         # Count native confirmation separately from publication for this pull.
@@ -128,7 +128,7 @@ def snapshot_progress(slots, *, marketplace=False, pull=None, manual_active=Fals
         elif pull.status == "success":
             finished = utc(pull.finished_at)
             done = 1 + sum(bool(s.marketplace_synced_at and utc(s.marketplace_synced_at) >= finished
-                                and not s.marketplace_error and not s.error_code) for s in present)
+                                and s.marketplace_error in (None, "marketplace_stock_unverified") and not s.error_code) for s in present)
             if done < total and not failed:
                 queued = queued or not running
     stage = "running" if running else "queued" if queued else "failed" if failed else "success" if done == total else None
@@ -258,6 +258,9 @@ def gate(db, aid, dataset):
             if target["kind"] == "orders":
                 return "success", job.started_at, [], None
             return "local_only", None, [], None
+        # Local catalog publication must not block unrelated platforms.
+        if target["kind"] == "products" and state["phase"] == "local":
+            continue
         # No account-wide provider pull during a targeted dispatch.
         return "pending", None, [], None
     return None
@@ -291,7 +294,7 @@ def provider_ready(broker, cookies, target):
         busy, old = product_state(broker, cookies, target["store_id"])
         return not busy, old
     progress, shops = order_state(broker, cookies)
-    return progress in (0, 100), {sid: r.get("gmtOpEnd") for sid, r in shops.items()}
+    return progress in (0, 100), order_baseline(shops)
 
 
 def provider_finished(broker, cookies, target, baseline, state):
@@ -303,11 +306,13 @@ def provider_finished(broker, cookies, target, baseline, state):
         state.setdefault("idle_since", now().timestamp())
     else:
         state.pop("idle_since", None)
+    state["provider_diagnostics"] = order_diagnostics(baseline, progress, shops)
     if target["kind"] == "orders":
         state["provider_progress"] = progress
         if 0 < progress < 100:
             state["active_observed"] = True
-        done, failures = order_finished(baseline, progress, shops, active_observed=state.get("active_observed", False))
+        done, failures = order_finished(baseline, progress, shops, active_observed=state.get("active_observed", False),
+                                        dispatched_at=state.get("dispatched_at"))
         return done, bool(failures)
     sid = target["store_id"]
     row = shops.get(sid, {})
@@ -317,10 +322,18 @@ def provider_finished(broker, cookies, target, baseline, state):
         if 0 < int(percentage) < 100 and 0 < progress < 100:
             state["target_active_observed"] = True
     end = row.get("gmtOpEnd")
-    advanced = stamp_changed(baseline.get(sid), end)
-    observed = state.get("target_active_observed") and end == baseline.get(sid) and stamp_changed(None, end)
-    if progress != 100 or not (advanced or observed):
+    advanced = order_advanced(baseline.get(sid), row, state.get("dispatched_at"))
+    observed = state.get("target_active_observed") and end == order_end(baseline.get(sid)) and stamp_changed(None, end)
+    # Accepted targeted requests can finish without changing the global
+    # marker. Require a fresh local snapshot with every exact requested ID.
+    local_fallback = (state.get("dispatch_accepted") and progress == 100
+                      and row.get("result") == "success" and percentage == "100"
+                      and str(row.get("failCount")) == "0"
+                      and now().timestamp() - state["idle_since"] >= 120)
+    if progress != 100 or not (advanced or observed or local_fallback):
         return False, False
+    if local_fallback and not (advanced or observed):
+        return True, False
     count = str(row.get("successCount", ""))
     failed = (row.get("result") != "success" or str(row.get("percentage")) != "100"
               or str(row.get("failCount")) != "0" or not count.isdecimal()
@@ -362,6 +375,13 @@ def process_one(db, broker):
             raise Denied("actor")
         account = validate_access(db, actor, aid, target)
         if state["phase"] == "local":
+            for key in keys_for(target):
+                slot = db.get(SyncDataset, (aid, key))
+                if (slot and slot.status == "failed" and
+                        utc(slot.updated_at).timestamp() >= state["local_since"]):
+                    reason = ("Stok Produk Belum Terverifikasi" if slot.error_code == "marketplace_stock_unverified"
+                              else "Pembacaan Data Lokal Gagal")
+                    return save(db, job, state, "failed", reason)
             done, failed = local_done(db, job, state)
             if done:
                 return save(db, job, state, "failed" if failed else "success", "Pesanan Belum Terverifikasi" if failed else None)
@@ -392,7 +412,7 @@ def process_one(db, broker):
                 if not ready:
                     return save(db, job, state, "queued")
                 path, fields = provider_plan(broker, cookies, aid, target)
-                state.update(phase="poll", baseline=baseline, deadline=(now() + WAIT).timestamp())
+                state.update(phase="poll", baseline=baseline, dispatched_at=now().timestamp(), deadline=(now() + WAIT).timestamp())
                 save(db, job, state)  # durable reservation before any dispatch
                 actor = db.get(User, state["actor_id"], populate_existing=True)
                 current = validate_access(db, actor, aid, target)
@@ -411,12 +431,15 @@ def process_one(db, broker):
                     db.execute(update(SyncDataset).where(SyncDataset.account_id == aid,
                         SyncDataset.status != "running", SyncDataset.due_at < retry_at).values(due_at=retry_at))
                     return save(db, job, state, reason="Batas Permintaan Marketplace", delay=delay)
-                return True
+                state["dispatch_accepted"] = outcome == "accepted"
+                return save(db, job, state)
             done, failed = provider_finished(broker, cookies, target, state["baseline"], state)
             if not done:
                 idle = state.get("idle_since")
                 if idle is not None:
                     if now().timestamp() - idle >= 120:
+                        audit(db, state["actor_id"], "contextual_sync_verification", "timeout", account=aid,
+                              store_id=target["store_id"], detail=state.get("provider_diagnostics", {}))
                         return save(db, job, state, "failed", "Marketplace Tidak Mengonfirmasi Sinkronisasi")
                     return save(db, job, state, reason="Menunggu Verifikasi Marketplace")
                 return save(db, job, state)

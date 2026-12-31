@@ -202,8 +202,7 @@ def claim(db):
 
 def owned_slot(db, account_id, dataset, token):
     slot = db.get(SyncDataset, (account_id, dataset), populate_existing=True, with_for_update=True)
-    if not slot or slot.status != "running" or slot.lease_token != token:
-        db.rollback()
+    if not slot or slot.status != "running" or slot.lease_token != token=[REDACTED]
         raise SyncError("lease_lost")
     return slot
 
@@ -284,7 +283,7 @@ def refresh_one(db, broker, marketplace=False):
     job = claim(db)
     if job is None:
         return False
-    account_id, dataset, token = job
+    account_id, dataset, token=[REDACTED]
 
     def read(key, args):
         Path("/tmp/seller-sync-heartbeat").touch()
@@ -314,6 +313,7 @@ def refresh_one(db, broker, marketplace=False):
 
     try:
         native_status, native_stamp, failed_stores, native_error = None, None, [], None
+        stock_warning = None
         domain, platform, variant = DATASETS[dataset]
         if marketplace and domain in ("products","orders"):
             from seller.marketplace_pull import step
@@ -352,8 +352,7 @@ def refresh_one(db, broker, marketplace=False):
             from seller.product_stock_read import VERIFIED_STOCK_SOURCES
             stock_failures={str(r['shopId']) for r in records if r.get('stock_source') not in VERIFIED_STOCK_SOURCES}
             if stock_failures:
-                failed_stores=sorted(set(failed_stores)|stock_failures)
-                native_error=native_error or 'marketplace_stock_unverified'
+                stock_warning = 'marketplace_stock_unverified'
         else:
             records = fetch_snapshot(dataset, read)
         push_enabled = dataset.startswith("orders:") and not dataset.endswith(":submitPlatform") and push_config() is not None
@@ -375,7 +374,7 @@ def refresh_one(db, broker, marketplace=False):
         slot.snapshot, slot.row_count = records, len(records)
         slot.status, slot.error_code, slot.priority = "success", None, AUTOMATIC
         if marketplace and domain in ('products','orders') and native_status!='local_only':
-            slot.marketplace_error=native_error or ("marketplace_pending" if native_status=="pending" else None)
+            slot.marketplace_error=native_error or ("marketplace_pending" if native_status=="pending" else stock_warning)
             current=policy(db,account_id)
             slot.marketplace_failed_stores=[sid for sid in failed_stores
                                             if not current.missing(sid,platform if domain=="products" else None)]
@@ -384,8 +383,10 @@ def refresh_one(db, broker, marketplace=False):
             if native_status=='failed' or native_error:
                 slot.status='failed'
                 slot.error_code=native_error or 'marketplace_unverified'
-        if native_status=='local_only' and native_error:
-            slot.status, slot.error_code = 'failed', native_error
+        if native_status=='local_only' and slot.marketplace_error in (None, 'marketplace_stock_unverified'):
+            # Preserve any real native error; stock is only a row-level warning.
+            slot.marketplace_error = stock_warning
+            slot.marketplace_failed_stores = []
         slot.synced_at = slot.updated_at = stamp
         slot.due_at = stamp + timedelta(minutes=slot.interval_minutes or 0)
         slot.lease_token = slot.lease_until = None

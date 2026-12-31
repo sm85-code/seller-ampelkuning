@@ -76,7 +76,7 @@ def test_native_pull_reserves_and_polls(dashboard,monkeypatch):
     ds='products:shopee:onsale'
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=eng.claim(d)
+        aid,key,token=[REDACTED]
         slot=d.get(SyncDataset,(aid,key))
         requested=slot.requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,requested)
@@ -173,7 +173,7 @@ def test_pull_denied_and_bad_directory(dashboard,monkeypatch):
     ds='products:shopee:onsale'
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=eng.claim(d)
+        aid,key,token=[REDACTED]
         requested=d.get(SyncDataset,(aid,key)).requested_at
         def run(req=requested): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         account=d.get(EasyBossAccount,aid)
@@ -194,7 +194,7 @@ def test_other_platform_active_and_expired(dashboard,monkeypatch):
     with DB(env.db) as d:
         eng.enqueue(d,'A','products:shopee:onsale')
         eng.enqueue(d,'A','products:tiktok:onsale')
-        aid,key,token=eng.claim(d)
+        aid,key,token=[REDACTED]
         assert key=='products:shopee:onsale'
         sibling=MarketplacePull(account_id=aid,scope='products:tiktok',status='running',
                                started_at=now(),state={'phase':'init','failed':[]})
@@ -215,7 +215,7 @@ def test_failed_product_store_is_reported(dashboard,monkeypatch,mode):
     ds='products:shopee:onsale'
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=eng.claim(d)
+        aid,key,token=[REDACTED]
         req=d.get(SyncDataset,(aid,key)).requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         if mode=='session':
@@ -260,7 +260,7 @@ def test_order_native_worker_state_machine(dashboard,monkeypatch,mode):
     ds='orders:shopee'
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=eng.claim(d)
+        aid,key,token=[REDACTED]
         req=d.get(SyncDataset,(aid,key)).requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         state={'progress':100,'end':'2026-12-25 00:00:00','failed':0,'writes':0}
@@ -328,10 +328,11 @@ def test_worker_marketplace_failure_and_fast_orders(dashboard,monkeypatch,mode):
             d.get(SyncDataset,('A',ds)).priority=eng.AUTOMATIC;d.commit()
         assert eng.refresh_one(d,env.broker,True)
         slot=d.get(SyncDataset,('A',ds))
-        if mode in ('stock','native_failed'):
+        if mode=='native_failed':
             assert slot.status=='failed' and slot.marketplace_failed_stores==['S']
-        elif mode=='detail_stock':
-            assert slot.status=='success' and slot.marketplace_error is None
+        elif mode in ('stock','detail_stock'):
+            assert slot.status=='success' and slot.error_code is None and slot.marketplace_failed_stores==[]
+            assert slot.marketplace_error==('marketplace_stock_unverified' if mode=='stock' else None)
         elif mode=='orders_pending':
             assert slot.status=='success' and slot.marketplace_error=='marketplace_pending'
         else:
@@ -358,7 +359,7 @@ def test_account_revoked_before_native_lock(dashboard,monkeypatch):
     env,_=dashboard
     with DB(env.db) as d:
         eng.enqueue(d,'A','products:shopee:onsale')
-        aid,key,token=eng.claim(d)
+        aid,key,token=[REDACTED]
         requested=d.get(SyncDataset,(aid,key)).requested_at
         @contextmanager
         def revoked(account_id):
@@ -482,7 +483,7 @@ def test_order_sync_extended_once_while_upstream_active(dashboard,monkeypatch):
     monkeypatch.setattr(mp,'request_json',request)
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=eng.claim(d)
+        aid,key,token=[REDACTED]
         req=d.get(SyncDataset,(aid,key)).requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         assert run()[0]=='pending'
@@ -526,7 +527,7 @@ def test_product_sync_active_queue_grace_is_bounded_and_reset_per_store(dashboar
     monkeypatch.setattr(mp,'request_json',request)
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=eng.claim(d)
+        aid,key,token=[REDACTED]
         req=d.get(SyncDataset,(aid,key)).requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         assert run()[0]=='pending'
@@ -566,7 +567,7 @@ def test_order_sync_same_range_requires_observed_active_transition(dashboard,mon
     monkeypatch.setattr(mp,'request_json',request)
     with DB(env.db) as d:
         eng.enqueue(d,'A',ds)
-        aid,key,token=eng.claim(d)
+        aid,key,token=[REDACTED]
         req=d.get(SyncDataset,(aid,key)).requested_at
         def run(): return mp.step(d,env.broker,aid,key,token,eng.MANUAL,req)
         assert run()[0]=='pending'
@@ -616,3 +617,99 @@ def test_native_product_skip_hidden_after_reservation(dashboard,monkeypatch):
         assert mp.step(d,env.broker,aid,key,lease,eng.MANUAL,requested)[0]=="pending"
         monkeypatch.setattr(mp,"is_hidden",lambda *a:True)
         assert mp.step(d,env.broker,aid,key,lease,eng.MANUAL,requested)[0]=="success"
+
+
+def test_fast_order_operation_start_and_final_poll(dashboard, monkeypatch):
+    env,_=dashboard
+    end='2026-12-25 00:00:00'
+    state={'start':end,'writes':0}
+    def request(b,c,m,path,args):
+        if path==mp.ORDER_SYNC:
+            state['writes']+=1
+            return {'result':'success'}
+        return {'result':'success','rsyncOpOrderPercentage':100,
+                'shopIdAndRsyncOpOrderResultMap':{'S':{'result':'success','percentage':100,
+                    'failCount':0,'gmtOpEnd':end,'gmtOpStart':state['start']}}}
+    monkeypatch.setattr(mp,'request_json',request)
+    with DB(env.db) as d:
+        eng.enqueue(d,'A','orders:shopee')
+        aid,key,lease=eng.claim(d)
+        req=d.get(SyncDataset,(aid,key)).requested_at
+        def run(): return mp.step(d,env.broker,aid,key,lease,eng.MANUAL,req)
+        assert run()[0]=='pending'
+        assert run()[0]=='pending'
+        pull=d.get(MarketplacePull,(aid,'orders'))
+        state['start']=datetime.fromtimestamp(pull.state['dispatched_at']+1,timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
+        pull.state={**pull.state,'deadline':now().timestamp()-1}
+        for platform in ('tiktok','lazada'):
+            slot=eng.enqueue(d,aid,'orders:'+platform)
+            slot.status='success';slot.marketplace_error='marketplace_pending'
+        d.commit()
+        mp.expire_pulls(d)
+        assert pull.status=='running'
+        assert run()[0]=='success' and state['writes']==1
+        for platform in ('tiktok','lazada'):
+            assert d.get(SyncDataset,(aid,'orders:'+platform)).status=='queued'
+
+
+def test_expired_poll_wakes_slot_then_hard_expires(dashboard):
+    env,_=dashboard
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','products:shopee:onsale')
+        slot.status='success';slot.due_at=now()+timedelta(hours=1)
+        pull=MarketplacePull(account_id='A',scope='products:shopee',status='running',started_at=now(),
+                             state={'phase':'poll','baseline':'2026-12-25 00:00:00','deadline':now().timestamp()-1})
+        d.add(pull);d.commit()
+        mp.expire_pulls(d)
+        assert pull.status=='running' and slot.status=='queued' and mp.utc(slot.due_at)<=now()
+        pull.state={**pull.state,'deadline':now().timestamp()-mp.FINAL_RECONCILE_GRACE.total_seconds()-1}
+        d.commit();mp.expire_pulls(d)
+        assert pull.status=='failed' and pull.state['error']=='marketplace_deadline_exceeded'
+
+
+def test_new_order_start_must_not_precede_dispatch():
+    old='2026-12-25 00:00:00'
+    baseline={'S':{'gmtOpStart':old,'gmtOpEnd':old}}
+    row={'gmtOpStart':'2026-12-25 00:01:00','gmtOpEnd':old,'result':'success','percentage':100,'failCount':0}
+    dispatch=datetime(2026,12,25,0,2,tzinfo=timezone(timedelta(hours=8))).timestamp()
+    assert mp.order_finished(baseline,100,{'S':row},dispatched_at=dispatch)==(False,[])
+    row['gmtOpStart']='2026-12-25 00:02:01'
+    assert mp.order_finished(baseline,100,{'S':row},dispatched_at=dispatch)==(True,[])
+    row['failCount']=1
+    assert mp.order_finished(baseline,100,{'S':row},dispatched_at=dispatch)==(True,['S'])
+
+
+def test_pending_order_snapshot_reuses_confirmed_pull_after_interval(dashboard,monkeypatch):
+    env,_=dashboard
+    with DB(env.db) as d:
+        t=now()
+        slot=eng.enqueue(d,'A','orders:lazada')
+        slot.priority=eng.AUTOMATIC
+        slot.requested_at=t-timedelta(minutes=20)
+        slot.marketplace_error='marketplace_pending'
+        pull=MarketplacePull(account_id='A',scope='orders',status='success',
+                             started_at=t-timedelta(minutes=20),finished_at=t-timedelta(minutes=10),state={'failed':[]})
+        d.add(pull);d.commit()
+        aid,key,lease=eng.claim(d)
+        monkeypatch.setattr(mp,'order_state',lambda *a:pytest.fail('must reuse confirmed pull'))
+        assert mp.step(d,env.broker,aid,key,lease,eng.AUTOMATIC,slot.requested_at)[0]=='success'
+
+
+def test_partial_stock_snapshot_keeps_verified_rows(dashboard,monkeypatch):
+    env,_=dashboard
+    monkeypatch.setattr(mp,'step',lambda *a:('success',now(),[],None))
+    def read(d,b,aid,key,args):
+        if key=='stores':
+            return {'stores':[{'shopId':'S'}],'total':1,'complete':True}
+        return {'products':[dict(row(),stock=0,stock_source='EasyBoss stock batch'),
+                            stocks.unavailable(dict(row(),itemId='P2',platformItemId='I2'))],
+                'total':2,'complete':True}
+    monkeypatch.setattr(eng,'run_account',read)
+    with DB(env.db) as d:
+        slot=eng.enqueue(d,'A','products:shopee:onsale')
+        assert eng.refresh_one(d,env.broker,True)
+        d.refresh(slot)
+        assert slot.status=='success' and slot.error_code is None and slot.marketplace_synced_at
+        assert slot.marketplace_error=='marketplace_stock_unverified' and slot.marketplace_failed_stores==[]
+        assert slot.row_count==2 and slot.snapshot[0]['stock']==0 and slot.snapshot[1]['stock'] is None
+        assert all(s['stock'] is None for s in slot.snapshot[1]['skus'])
