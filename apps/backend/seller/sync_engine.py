@@ -4,12 +4,12 @@ One queue slot per account/dataset; no marketplace mutations. Previous snapshots
 are retained until a complete, bounded refresh succeeds. A worker lease fences
 late writes after process failure. Default schedules can be changed or disabled by Super Admin.
 """
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import time
 from pathlib import Path
 from sqlalchemy import and_, or_, select, update
-from seller.models import EasyBossAccount, User, SyncDataset, now, uid
+from seller.models import EasyBossAccount, User, SyncDataset, MarketplacePull, now, uid
 from seller.service import modules_for
 from seller.mcp_read import run_sync_account as run_account
 from seller.mcp_catalog import native_product_status
@@ -281,9 +281,13 @@ def fetch_snapshot(dataset, read):
 
 
 def refresh_one(db, broker, marketplace=False):
+    polled = False
+    if marketplace:
+        from seller.marketplace_pull import poll_due_orders
+        polled = poll_due_orders(db,broker)
     job = claim(db)
     if job is None:
-        return False
+        return polled
     account_id, dataset, token = job
 
     def read(key, args):
@@ -292,8 +296,14 @@ def refresh_one(db, broker, marketplace=False):
             time.sleep(0.5)
         renew(db, account_id, dataset, token)
         if marketplace:
-            from seller.marketplace_pull import expire_pulls
+            from seller.marketplace_pull import expire_pulls, poll_due_orders
             expire_pulls(db)
+            poll_due_orders(db,broker)
+            pull=db.get(MarketplacePull,(account_id,'orders'))
+            until=pull.state.get('rate_limit_until',0) if pull else 0
+            db.commit()
+            if until>now().timestamp():
+                raise RateLimited(max(1,int(until-now().timestamp())+1))
         try:
             result = run_account(db, broker, account_id, key, args)
         except (Denied, SessionExpired, RateLimited):
@@ -315,6 +325,7 @@ def refresh_one(db, broker, marketplace=False):
     try:
         native_status, native_stamp, failed_stores, native_error = None, None, [], None
         stock_warning = None
+        pending_pull_started = None
         domain, platform, variant = DATASETS[dataset]
         if marketplace and domain in ("products","orders"):
             from seller.marketplace_pull import step
@@ -322,6 +333,15 @@ def refresh_one(db, broker, marketplace=False):
             priority,requested=slot.priority,slot.requested_at
             db.commit()
             native_status,native_stamp,failed_stores,native_error=step(db,broker,account_id,dataset,token,priority,requested)
+            if domain=='orders' and native_status=='pending':
+                pull=db.get(MarketplacePull,(account_id,'orders'))
+                if pull and pull.status=='running':
+                    pending_pull_started=pull.started_at
+                db.commit()
+            if native_error=='rate_limited':
+                pull = db.get(MarketplacePull,(account_id,'orders'))
+                retry_at = max(pull.state.get('rate_limit_until',0),pull.state.get('retry_at',0),now().timestamp()) if pull else now().timestamp()
+                raise RateLimited(max(0,int(retry_at-now().timestamp())+1))
             if native_status=='pending' and (domain=='products' or priority>=MANUAL):
                 slot=owned_slot(db,account_id,dataset,token)
                 slot.status,slot.attempts='queued',0
@@ -372,10 +392,23 @@ def refresh_one(db, broker, marketplace=False):
             from seller.store_visibility import filter_records
             queue_orders(db,slot,filter_records(db,account_id,platform,records),notify=dataset.endswith(":waitProcess"))
         stamp = now()
+        # A pull confirmed during this read may have newer data than the
+        # already collected pages. Queue another complete read, not a false
+        # confirmed timestamp on the in-flight snapshot.
+        republish_at = None
+        if pending_pull_started is not None:
+            pull=db.get(MarketplacePull,(account_id,'orders'),populate_existing=True)
+            if pull and pull.started_at==pending_pull_started:
+                if pull.status=='success':
+                    republish_at=pull.finished_at
+                elif pull.status=='failed' and not pull.state.get('retryable'):
+                    native_status,native_error,failed_stores='failed',pull.state.get('error'),pull.state.get('failed',[])
+                elif pull.status=='failed':
+                    native_status='deferred'
         slot.snapshot, slot.row_count = records, len(records)
         slot.status, slot.error_code, slot.priority = "success", None, AUTOMATIC
         if marketplace and domain in ('products','orders') and native_status!='local_only':
-            slot.marketplace_error=native_error or ("marketplace_pending" if native_status=="pending" else stock_warning)
+            slot.marketplace_error=native_error or ("marketplace_pending" if native_status in ("pending","deferred") else stock_warning)
             current=policy(db,account_id)
             slot.marketplace_failed_stores=[sid for sid in failed_stores
                                             if not current.missing(sid,platform if domain=="products" else None)]
@@ -390,6 +423,14 @@ def refresh_one(db, broker, marketplace=False):
             slot.marketplace_failed_stores = []
         slot.synced_at = slot.updated_at = stamp
         slot.due_at = stamp + timedelta(minutes=slot.interval_minutes or 0)
+        if republish_at is not None:
+            slot.status,slot.attempts='queued',0
+            slot.due_at=stamp
+            slot.requested_at=republish_at
+        if marketplace and domain=='orders' and native_status=='deferred' and slot.interval_minutes is not None:
+            pull=db.get(MarketplacePull,(account_id,'orders'))
+            if pull and pull.state.get('retry_at'):
+                slot.due_at=min(slot.due_at,datetime.fromtimestamp(pull.state['retry_at'],timezone.utc))
         slot.lease_token = slot.lease_until = None
         db.commit()
     except (SyncError, BrokerError, Denied) as exc:
@@ -414,6 +455,9 @@ def refresh_one(db, broker, marketplace=False):
             # No other scheduled dataset for this account may bypass Retry-After.
             retry_at = slot.updated_at + timedelta(seconds=max(0, min(exc.retry_after, 86400)))
             slot.due_at = max(slot.due_at, retry_at)
+            if marketplace:
+                from seller.marketplace_pull import defer_order_poll
+                defer_order_poll(db,account_id,retry_at)
             db.execute(update(SyncDataset).where(
                 SyncDataset.account_id == account_id, SyncDataset.dataset != dataset,
                 SyncDataset.status != "running", SyncDataset.due_at < retry_at,

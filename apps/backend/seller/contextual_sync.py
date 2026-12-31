@@ -105,15 +105,16 @@ def snapshot_progress(slots, *, marketplace=False, pull=None, manual_active=Fals
     stamp = min(stamps) if len(stamps) == len(slots) and stamps and all(stamps) else None
     awaiting = marketplace and any(s.marketplace_error == "marketplace_pending" for s in present)
     native_running = bool(pull and pull.status == "running")
+    retrying = bool(pull and pull.status == "failed" and pull.state.get("retryable"))
     running = any(s.status == "running" for s in present) or native_running or (awaiting and manual_active)
-    queued = any(s.status == "queued" for s in present)
+    queued = retrying or any(s.status == "queued" for s in present)
     failed = any(s.status == "failed" or (s.error_code and s.status != "queued") for s in present) or (
         awaiting and not running and not queued and bool(pull and pull.status == "failed"))
     # Stale pending metadata after a finished pull is not a running worker.
     queued = queued or (awaiting and not running and not failed)
     expired_pull = bool(pull and pull.status == "failed" and
                         pull.state.get("error") == "marketplace_deadline_exceeded" and not manual_active)
-    if expired_pull:
+    if expired_pull or (pull and pull.scope == "orders" and pull.status == "failed" and pull.state.get("error") == "marketplace_store_failed" and not manual_active):
         running = queued = False
         failed = True
     done = sum(s.status == "success" and not s.error_code and

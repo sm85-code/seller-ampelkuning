@@ -5,7 +5,7 @@ entitlement. This is not a general native-write or MCP permission. Persist a
 reservation before dispatch and never retry an uncertain request in the same run.
 """
 from datetime import timedelta, timezone, datetime
-from sqlalchemy import select
+from sqlalchemy import select, update
 from seller.models import MarketplacePull, EasyBossAccount, Session, SyncDataset, now
 from seller.easyboss import AccountContext, BrokerError, Denied, RateLimited, SessionExpired
 from seller.mcp_oauth import expired
@@ -19,7 +19,11 @@ from seller.store_visibility import visible_rows, is_hidden
 PRODUCT_INTERVAL = timedelta(hours=3)
 PRODUCT_IDLE_TIMEOUT = timedelta(minutes=5)
 PRODUCT_ACTIVE_GRACE = timedelta(minutes=15)
-ORDER_INTERVAL = timedelta(minutes=5)
+# Conservative dispatch spacing while provider cooldown is unconfirmed.
+# Local order snapshots retain their existing schedules.
+ORDER_INTERVAL = timedelta(minutes=15)
+ORDER_POLL_INTERVAL = timedelta(seconds=5)
+ORDER_RETRY_DELAYS = (timedelta(minutes=2), timedelta(minutes=5))
 ORDER_FAILURE_INTERVAL = timedelta(minutes=30)
 ORDER_IDLE_TIMEOUT = timedelta(minutes=15)
 ORDER_ACTIVE_GRACE = timedelta(minutes=30)
@@ -48,6 +52,8 @@ def expire_pulls(db):
             limit = (utc(pull.started_at) + (ORDER_IDLE_TIMEOUT if pull.scope == "orders" else PRODUCT_IDLE_TIMEOUT)).timestamp()
         if stamp.timestamp() < limit:
             continue
+        if pull.scope == 'orders' and state.get('phase') == 'poll' and stamp.timestamp() < limit + FINAL_RECONCILE_GRACE.total_seconds() and 'next_poll_at' in state:
+            continue
         if pull.scope.startswith("ctx:"):
             state["reason"] = "Waktu Antrean Habis" if state.get("phase") == "init" else "Waktu Verifikasi Habis"
             state["progress_at"] = stamp.isoformat()
@@ -67,6 +73,8 @@ def expire_pulls(db):
                         slot.due_at = stamp
                     continue
             state["error"] = "marketplace_deadline_exceeded"
+            if pull.scope == "orders" and state.get("next_poll_at",0) > stamp.timestamp():
+                state["retry_at"] = max(state["next_poll_at"], (stamp+ORDER_FAILURE_INTERVAL).timestamp())
             if pull.scope == "orders" and state.get("phase") == "poll":
                 audit(db,None,"marketplace_order_sync_verification","timeout",account=pull.account_id,
                       channel="system",detail=state.get("last_observed") or {"baseline":state.get("baseline")})
@@ -94,13 +102,95 @@ def product_state(broker, cookies, sid):
     return row['isExistsRsyncQueue'], row.get('gmtRsyncItemEnd')
 
 
-def order_state(broker, cookies):
+def order_state(broker, cookies, diagnostics=None):
     result = request_json(broker, cookies, 'POST', ORDER_STATUS, {})
     ensure_success(result)
     progress, shops = result.get('rsyncOpOrderPercentage'), result.get('shopIdAndRsyncOpOrderResultMap')
     if type(progress) is not int or not 0 <= progress <= 100 or not isinstance(shops,dict) or any(not isinstance(r,dict) for r in shops.values()):
         raise BrokerError('invalid order progress')
+    if diagnostics is not None:
+        # Record schema names only, never values, shop names or raw bodies.
+        diagnostics['response_fields'] = safe_fields(result)
+        diagnostics['shop_fields'] = safe_fields(k for row in shops.values() for k in row)
     return progress, shops
+
+
+def safe_fields(keys):
+    return sorted({k for k in keys if isinstance(k,str) and 0 < len(k) <= 64
+                   and k.isascii() and k[0].isalpha()
+                   and all(c.isalnum() or c == '_' for c in k)})[:64]
+
+
+def poll_record(state, stamp):
+    stats = dict(state.get('polling', {}))
+    stats.setdefault('first_at', stamp.isoformat())
+    stats['last_at'] = stamp.isoformat()
+    stats['count'] = stats.get('count', 0) + 1
+    state['polling'] = stats
+    state['next_poll_at'] = (stamp + ORDER_POLL_INTERVAL).timestamp()
+    return stats
+
+
+def defer_order_poll(db, aid, retry_at):
+    """Honor account-wide Retry-After even when a snapshot read received it."""
+    pull = db.get(MarketplacePull, (aid,'orders'), populate_existing=True)
+    if pull is not None and pull.status in ('running','failed'):
+        state = dict(pull.state)
+        key = 'next_poll_at' if pull.status == 'running' else 'retry_at'
+        default = (utc(pull.finished_at)+ORDER_FAILURE_INTERVAL).timestamp() if pull.status=='failed' else 0
+        state[key] = max(state.get(key,default), retry_at.timestamp())
+        state['rate_limit_until'] = max(state.get('rate_limit_until',0),retry_at.timestamp())
+        pull.state = state
+
+
+def defer_account(db, aid, retry_at):
+    db.execute(update(SyncDataset).where(
+        SyncDataset.account_id == aid, SyncDataset.status != 'running',
+        SyncDataset.due_at < retry_at,
+        ((SyncDataset.status == 'queued') | SyncDataset.interval_minutes.is_not(None))
+    ).values(due_at=retry_at).execution_options(synchronize_session=False))
+    defer_order_poll(db, aid, retry_at)
+
+
+def schedule_order_retry(db, aid, stamp, retry_at):
+    from seller.sync_engine import eligible
+    # One scheduled order slot is sufficient to drive the next account dispatch.
+    slots = db.scalars(select(SyncDataset).where(
+        SyncDataset.account_id == aid, SyncDataset.dataset.like('orders:%'),
+        SyncDataset.status != 'running', SyncDataset.interval_minutes.is_not(None)
+    ).order_by(SyncDataset.interval_minutes, SyncDataset.due_at).with_for_update())
+    for slot in slots:
+        if eligible(db,aid,slot.dataset) and slot.error_code != 'rate_limited':
+            slot.due_at = min(utc(slot.due_at), max(stamp,retry_at))
+            break
+
+
+def poll_due_orders(db, broker):
+    """Single sync worker checkpoint; no dataset lease or snapshot read.
+    Poll each due account at most once per checkpoint, never dispatch here.
+    """
+    from seller.sync_engine import eligible, AUTOMATIC
+    stamp = now()
+    pulls = list(db.scalars(select(MarketplacePull).where(
+        MarketplacePull.scope == 'orders', MarketplacePull.status == 'running'
+    ).order_by(MarketplacePull.started_at)))
+    candidates = []
+    for pull in pulls:
+        if pull.state.get('phase') != 'poll' or pull.state.get('next_poll_at',0) > stamp.timestamp():
+            continue
+        account = db.get(EasyBossAccount,pull.account_id)
+        if not account or not account.write_enabled:
+            continue
+        slots = db.scalars(select(SyncDataset).where(
+            SyncDataset.account_id == pull.account_id, SyncDataset.dataset.like('orders:%')
+        ).order_by(SyncDataset.interval_minutes))
+        slot = next((s for s in slots if eligible(db,pull.account_id,s.dataset)), None)
+        if slot is not None:
+            candidates.append((pull.account_id,slot.dataset,utc(pull.started_at)))
+    db.commit()
+    for aid, dataset, requested in candidates:
+        step(db,broker,aid,dataset,None,AUTOMATIC,requested,poll_only=True)
+    return bool(candidates)
 
 
 def order_baseline(shops):
@@ -202,7 +292,7 @@ def dispatch_sync(db,broker,cookies,aid,operation,path,fields,*,store_id=None):
     return outcome, detail
 
 
-def step(db, broker, aid, dataset, token, priority, requested):
+def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=False):
     from seller.sync_engine import eligible, owned_slot, MANUAL
     domain, platform, *_ = dataset.split(':')
     scope = 'orders' if domain == 'orders' else 'products:'+platform
@@ -211,11 +301,18 @@ def step(db, broker, aid, dataset, token, priority, requested):
     # Claim creation and state selection under the account row lock. The sync
     # worker is single-instance; the slot lease fences a stale worker.
     account = db.get(EasyBossAccount, aid, with_for_update=True, populate_existing=True)
-    slot = owned_slot(db, aid, dataset, token)
+    slot = None if poll_only else owned_slot(db, aid, dataset, token)
     if not eligible(db, aid, dataset) or not account.write_enabled:
         db.rollback()
         return 'failed', None, [], 'marketplace_access_disabled'
     pull = db.get(MarketplacePull, (aid,scope), populate_existing=True)
+    if pull and domain=='orders' and not poll_only and pull.status=='running' and pull.state.get('rate_limit_until',0)>now().timestamp():
+        db.commit()
+        return 'pending',None,[],'rate_limited'
+    if poll_only and (not pull or pull.status != 'running' or pull.state.get('phase') != 'poll'
+                      or pull.state.get('next_poll_at',0) > now().timestamp()):
+        db.commit()
+        return 'pending',None,[],None
     from seller.contextual_sync import gate
     override = gate(db, aid, dataset)
     if override is not None:
@@ -226,6 +323,15 @@ def step(db, broker, aid, dataset, token, priority, requested):
         # unverified/failed order pull on each local snapshot schedule.
         reuse_interval = ORDER_FAILURE_INTERVAL if domain == 'orders' and pull.status == 'failed' else interval
         reusable = utc(pull.started_at) >= utc(requested) if manual else utc(pull.finished_at) + reuse_interval > now()
+        retry_at = pull.state.get('retry_at') if domain == 'orders' else None
+        if pull.status == 'failed' and retry_at is not None and now().timestamp() < retry_at:
+            result = (('pending',None,[],'rate_limited') if pull.state.get('rate_limit_until',0)>now().timestamp()
+                      else ('deferred',None,[],None) if pull.state.get('retryable')
+                      else ('failed',None,pull.state.get('failed',[]),pull.state.get('error')))
+            db.commit()
+            return result
+        if retry_at is not None and pull.status == 'failed':
+            reusable = False
         # A publication queued by this confirmed account pull must reuse
         # it even when the local snapshot read is delayed beyond the normal
         # interval. New scheduled requests after completion still dispatch.
@@ -253,6 +359,13 @@ def step(db, broker, aid, dataset, token, priority, requested):
             other.state={**other.state,'error':'marketplace_unverified'}
     if not pull or pull.status != 'running':
         state = {'phase':'init','failed':[], 'deadline':(now()+ (ORDER_IDLE_TIMEOUT if domain=='orders' else PRODUCT_IDLE_TIMEOUT)).timestamp()}
+        if domain == 'orders':
+            state['automatic'] = not manual
+            state['retry_count'] = (pull.state.get('retry_count',0) if pull and pull.status=='failed' and pull.state.get('retryable') else 0)
+            if pull:
+                state['previous_dispatch_at'] = pull.state.get('dispatched_at') or pull.state.get('previous_dispatch_at')
+                state['previous_success_at'] = (utc(pull.finished_at).timestamp() if pull.status=='success'
+                                                else pull.state.get('previous_success_at'))
         if not pull:
             pull = MarketplacePull(account_id=aid,scope=scope,status='running',started_at=now(),state=state)
             db.add(pull)
@@ -261,17 +374,25 @@ def step(db, broker, aid, dataset, token, priority, requested):
     else:
         state = dict(pull.state)
         state['failed'] = list(state.get('failed',[]))
+        if domain == 'orders' and not poll_only and state.get('automatic') and state.get('phase') == 'poll':
+            # Ordinary scheduled reads may continue; polling is a separate
+            # lightweight checkpoint, independent of dataset due times.
+            db.commit()
+            return 'pending',None,[],None
     db.commit()
 
     def save(state, status='running'):
         # Do not hold a row lock across network I/O; reserve before dispatch.
-        if domain == 'orders' and status == 'success':
+        if domain == 'orders' and (status == 'success' or poll_only or state.get('retryable')):
             db.get(EasyBossAccount, aid, with_for_update=True)
-        owned_slot(db,aid,dataset,token)
+        if not poll_only:
+            owned_slot(db,aid,dataset,token)
         row = db.get(MarketplacePull,(aid,scope),populate_existing=True)
         row.state, row.status = dict(state), status
         finished = None if status=='running' else now()
         row.finished_at = finished
+        if domain == 'orders' and status == 'failed' and state.get('retryable'):
+            schedule_order_retry(db,aid,finished,datetime.fromtimestamp(state['retry_at'],timezone.utc))
         if domain == 'orders' and status == 'success':
             # Re-publish every existing sibling snapshot, including failed
             # all-orders cards, in the SAME transaction as confirmed pull.
@@ -287,7 +408,8 @@ def step(db, broker, aid, dataset, token, priority, requested):
                 if sibling.error_code != 'rate_limited' or utc(sibling.due_at) <= finished:
                     sibling.due_at = finished
         db.commit()
-        return ('pending' if status=='running' else status, finished if status=='success' else None, state.get('failed',[]),state.get('error'))
+        result = 'pending' if status=='running' else 'deferred' if status=='failed' and state.get('retryable') else status
+        return (result, finished if status=='success' else None, state.get('failed',[]), None if result=='deferred' else state.get('error'))
 
     def finish():
         if state['failed']:
@@ -302,6 +424,8 @@ def step(db, broker, aid, dataset, token, priority, requested):
         state['deadline']=(now()+PRODUCT_IDLE_TIMEOUT).timestamp()
         return finish() if state['index']>=len(state['stores']) else save(state)
 
+    if domain=='orders' and state.get('phase')=='poll':
+        state['next_poll_at']=(now()+ORDER_POLL_INTERVAL).timestamp()
     try:
         with broker._locked(aid):
             account=db.get(EasyBossAccount,aid,populate_existing=True)
@@ -373,7 +497,12 @@ def step(db, broker, aid, dataset, token, priority, requested):
                 return save(state)
             # Native order sync is account-wide, not per marketplace. Refresh
             # local operational snapshots while the native request is pending.
-            progress, shops=order_state(broker,cookies)
+            if state['phase']=='poll':
+                stats = poll_record(state, now())
+                progress, shops=order_state(broker,cookies,stats)
+                state['next_poll_at']=(now()+ORDER_POLL_INTERVAL).timestamp()
+            else:
+                progress, shops=order_state(broker,cookies)
             if state['phase']=='init':
                 state.update(phase='poll', baseline=order_baseline(shops),
                              active_observed=False, deadline=(now()+ORDER_IDLE_TIMEOUT).timestamp())
@@ -383,26 +512,47 @@ def step(db, broker, aid, dataset, token, priority, requested):
                         state['error']='marketplace_access_disabled';return save(state,'failed')
                     fields=fixed_order_fields()
                     state['dispatched_at']=now().timestamp()
+                    for previous, gap in (('previous_dispatch_at','dispatch_gap_seconds'),('previous_success_at','success_gap_seconds')):
+                        if state.get(previous) is not None:
+                            state[gap]=max(0,int(state['dispatched_at']-state[previous]))
                     save(state)  # durable timestamp before the actual dispatch
-                    audit(db,None,'marketplace_order_sync','started',account=aid,channel='system');db.commit()
+                    audit(db,None,'marketplace_order_sync','started',account=aid,channel='system',
+                          detail={k:state[k] for k in ('dispatch_gap_seconds','success_gap_seconds','retry_count') if k in state})
+                    db.commit()
                     outcome, detail = dispatch_sync(db,broker,cookies,aid,'marketplace_order_sync',ORDER_SYNC,fields)
                     state['dispatch_accepted'] = outcome == 'accepted'
                     state['dispatch_outcome'] = outcome
+                    state['next_poll_at'] = (now()+ORDER_POLL_INTERVAL).timestamp()
+                    if outcome == 'rate_limited':
+                        retry_at = now()+timedelta(seconds=max(5,min(detail.get('retry_after',180),86400)))
+                        state['retry_at'] = retry_at.timestamp()
+                        state['next_poll_at'] = retry_at.timestamp()
+                        state['error'] = 'rate_limited'
+                        save(state,'failed')
+                        defer_account(db,aid,retry_at)
+                        db.commit()
+                        return 'failed',None,[],'rate_limited'
                     if outcome in ('rejected', 'session_expired'):
                         state['error']='marketplace_unverified'
                         return save(state,'failed')
                     return save(state)
-                return 'pending',None,[],None
+                state['next_poll_at']=(now()+ORDER_POLL_INTERVAL).timestamp()
+                return save(state)
             if state.get('dispatch_accepted') is True and progress < 100:
                 state['active_observed']=True
             state['last_observed']=order_diagnostics(state['baseline'],progress,shops)
             state['last_observed'].update(dispatched_at=state.get('dispatched_at'),
                                           dispatch_outcome=state.get('dispatch_outcome'),
-                                          active_observed=state.get('active_observed',False))
+                                          active_observed=state.get('active_observed',False),
+                                          polling=state.get('polling',{}),
+                                          dispatch_gap_seconds=state.get('dispatch_gap_seconds'),
+                                          success_gap_seconds=state.get('success_gap_seconds'))
             done, failed=order_finished(state['baseline'],progress,shops,active_observed=state.get('active_observed',False),
                                        dispatched_at=state.get('dispatched_at'), dispatch_accepted=state.get('dispatch_accepted',False))
             if done:
                 state['failed']=failed
+                audit(db,None,'marketplace_order_sync_verification','failed' if failed else 'ok',
+                      account=aid,channel='system',detail=state['last_observed'])
                 return finish()
             if deadline(state):
                 # Real native runs can still be progressing at the normal
@@ -412,10 +562,40 @@ def step(db, broker, aid, dataset, token, priority, requested):
                     state['active_grace']=True
                     state['deadline'] += ORDER_ACTIVE_GRACE.total_seconds()
                     return save(state)
+                state['error']='marketplace_unverified'
+                # Accepted but no observed new operation is not a verified
+                # marketplace failure. Back off at most twice before the
+                # existing 30-minute failure cooldown; never claim success.
+                clean = progress == 100 and bool(shops) and set(state['baseline']).issubset(shops) and all(
+                    r.get('result')=='success' and str(r.get('percentage'))=='100' and str(r.get('failCount'))=='0'
+                    for r in shops.values())
+                count = state.get('retry_count',0)
+                if (state.get('automatic') and state.get('dispatch_accepted') is True and clean
+                        and not state.get('active_observed') and count < len(ORDER_RETRY_DELAYS)):
+                    state['retryable']=True
+                    state['retry_count']=count+1
+                    state['retry_at']=(now()+ORDER_RETRY_DELAYS[count]).timestamp()
                 audit(db,None,'marketplace_order_sync_verification','timeout',account=aid,channel='system',
-                      detail=state['last_observed'])
-                state['error']='marketplace_unverified';return save(state,'failed')
+                      detail={**state['last_observed'],'retry_count':state.get('retry_count',0),
+                              'retry_at':state.get('retry_at')})
+                return save(state,'failed')
             return save(state)
+    except RateLimited as exc:
+        db.rollback()
+        if domain != 'orders':
+            raise
+        retry_at = now()+timedelta(seconds=max(5,min(exc.retry_after,86400)))
+        state['next_poll_at'] = retry_at.timestamp()
+        state['rate_limit_until'] = retry_at.timestamp()
+        if state.get('phase') == 'poll':
+            save(state)
+        else:
+            state['error']='rate_limited'
+            state['retry_at']=retry_at.timestamp()
+            save(state,'failed')
+        defer_account(db,aid,retry_at)
+        db.commit()
+        return 'pending',None,[],'rate_limited'
     except (BrokerError,SecretError):
         db.rollback()
         if state.get('phase')=='poll' and not deadline(state):
