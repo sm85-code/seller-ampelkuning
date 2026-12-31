@@ -69,3 +69,18 @@ it('shows one compact marketplace timestamp and only current progress',()=>{
  expect(screen.getByText('Belum Tersinkron')).toBeInTheDocument()
  expect(screen.getByText('—')).toBeInTheDocument()
 })
+
+it('uses the compact status in the actual order list and cards',async()=>{
+ const state={...notSynced,synced:true,pending:true,baseline:true,synced_at:'2026-12-31T11:11:00Z',snapshot_at:'2026-12-31T11:13:00Z',progress_status:'running',progress_done:1,progress_total:10}
+ vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
+  if(input.includes('/sync/operations?'))return json({items:[{...state,kind:'orders'},{...state,kind:'order_numbers',platform:'shopee',store_id:'S',order_numbers:[]}]})
+  if(input.includes('/dashboard/stores'))return json({stores:[{shopId:'S',platform:'shopee',shopName:'Toko S'}]})
+  if(input.includes('/dashboard/order-counts'))return json({count:0})
+  return json({orders,total:3,complete:true,source:'snapshot',synced_at:'2026-12-31T11:13:00Z',refresh_pending:true})
+ }))
+ const {container}=render(<Dashboard account={account} menu="orders" canSync superAdmin/>)
+ await screen.findByText('ONE')
+ await waitFor(()=>expect(container.querySelector('.context-sync-strip .context-sync-compact')).toHaveTextContent('· Berjalan 1/10 Tahap'))
+ expect(container.querySelector('.order-footer .context-sync-compact')).toHaveTextContent('18.11 WIB')
+ expect(container.textContent).not.toMatch(/Sinkron Marketplace Terakhir:|Data Diperbarui:|Cakupan Tertua:|Pembaruan di Latar Belakang/)
+})

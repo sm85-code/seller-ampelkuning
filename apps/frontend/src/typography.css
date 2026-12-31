@@ -314,3 +314,10 @@ body{font-size:var(--type-body);line-height:1.5}
  .content[data-page="orders"] .order-card-grid .order-footer>.context-sync-status.context-sync-compact{flex-direction:row;align-items:center;flex-wrap:nowrap;gap:4px;white-space:nowrap;padding:0}
  .content[data-page="orders"] .order-card-grid .order-footer>.context-sync-status.context-sync-compact small{white-space:nowrap;overflow-wrap:normal}
 }
+
+/* Desktop action columns can be narrower than the complete sync label.
+   Reserve one full-width line inside the card, without changing the action grid. */
+@media(min-width:850px){
+ .content[data-page="orders"] .order-card-grid>.order-card:has(.order-footer>.context-sync-compact){position:relative;padding-bottom:39px}
+ .content[data-page="orders"] .order-card-grid .order-footer>.context-sync-status.context-sync-compact{position:absolute;inset-inline:12px;bottom:10px;width:auto;max-width:none;height:auto}
+}
