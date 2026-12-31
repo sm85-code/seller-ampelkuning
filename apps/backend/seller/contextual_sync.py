@@ -18,14 +18,16 @@ from seller.easyboss import AccountContext, BrokerError, Denied, RateLimited
 from seller.mcp_oauth import expired
 from seller.models import EasyBossAccount, MarketplacePull, Session, SyncDataset, User, VerifiedStoreDirectory, now
 from seller.native_actions import NativeOrderSync, NativeOrderNumberSync, NativeProductSync, plan, store_check
-from seller.marketplace_pull import order_state, order_finished, product_state, stamp_changed, utc, dispatch_sync, order_baseline, order_advanced, order_end, order_diagnostics, order_without_operation_evidence
+from seller.marketplace_pull import order_state, order_finished, product_state, stamp_changed, utc, dispatch_sync, order_baseline, order_advanced, order_end, order_diagnostics, order_without_operation_evidence, step, defer_order_poll
 from seller.store_visibility import is_hidden
-from seller.sync_engine import DATASETS, PLATFORMS, eligible, enqueue_many, default_interval
+from seller.sync_engine import DATASETS, PLATFORMS, eligible, enqueue_many, default_interval, AUTOMATIC
 
 ID = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")]
 ACTIVE = ("queued", "running")
 PREFIX = "ctx:"
 WAIT = timedelta(minutes=45)
+WAITING_AUTOMATIC = "Menunggu Sinkron Otomatis Selesai"
+NATIVE_SCOPES = ("orders", "products:shopee", "products:tiktok", "products:lazada")
 
 
 class Target(Input):
@@ -269,9 +271,10 @@ def queue(db, user, aid, targets):
     return results
 
 
-def gate(db, aid, dataset):
-    """The existing dataset worker remains the sole publisher of snapshots."""
-    for job in jobs(db, aid, active_only=True):
+def gate(db, aid, dataset, *, reconciling=False):
+    """Reserve manual priority without starving an existing native poll."""
+    active = jobs(db, aid, active_only=True)
+    for job in active:
         if job.status != "running":
             continue
         state = job.state
@@ -282,12 +285,72 @@ def gate(db, aid, dataset):
             if target["kind"] == "orders":
                 return "success", job.started_at, [], None
             return "local_only", None, [], None
-        # Local catalog publication must not block unrelated platforms.
         if target["kind"] == "products" and state["phase"] == "local":
             continue
-        # No account-wide provider pull during a targeted dispatch.
+        return "pending", None, [], None
+    # Manual init waits for either native domain; starting another domain
+    # while queued would recreate starvation. Existing polls are read-only
+    # and must still be allowed to reconcile.
+    if not reconciling and any(j.status == "queued" for j in active):
         return "pending", None, [], None
     return None
+
+
+def reconcile_native_for_manual(db, broker, aid, state, queued_at):
+    """Run only read/reconcile steps of existing native reservations."""
+    # expire_pulls runs before this worker checkpoint. Remember reservations
+    # that expired while this job was queued, even if we never saw them running.
+    pulls = list(db.scalars(select(MarketplacePull).where(MarketplacePull.account_id == aid,
+        MarketplacePull.scope.in_(NATIVE_SCOPES),
+        (MarketplacePull.status == "running") | ((MarketplacePull.status == "failed")
+            & (MarketplacePull.finished_at >= queued_at)))))
+    for pull in pulls:
+        scope = pull.scope
+        if scope not in state.setdefault("waiting_native", []):
+            state["waiting_native"].append(scope)
+        if pull.status != "running":
+            continue
+        phases = ("init", "poll") if scope == "orders" else ("init", "next", "poll")
+        if pull.state.get("phase") not in phases:
+            db.commit()
+            return False
+        key = next((key for key in DATASETS if key.startswith(scope + ":") and eligible(db, aid, key)), None)
+        if key is None:
+            db.commit()
+            return False
+        started = utc(pull.started_at)
+        db.commit()
+        step(db, broker, aid, key, None, AUTOMATIC, started, poll_only=True, yield_to_manual=True)
+        if db.get(MarketplacePull,(aid,scope),populate_existing=True).status == "running":
+            db.commit()
+            return False
+    db.commit()
+    return True
+
+
+def prior_native_idle(db, broker, cookies, aid, state):
+    """A timed-out reservation is not proof that the provider stopped."""
+    for scope in state.get("waiting_native", []):
+        pull = db.get(MarketplacePull,(aid,scope),populate_existing=True)
+        # Explicit successful reconciliation or a fresh idle handoff is enough.
+        if pull and (pull.status=="success" or pull.state.get("manual_priority_yield")):
+            continue
+        previous = dict(pull.state) if pull else {}
+        db.commit()
+        if scope == "orders":
+            progress, _ = order_state(broker,cookies)
+            if progress != 100:
+                return False
+        else:
+            stores = list(previous.get("failed", []))
+            if previous.get("phase") == "poll":
+                stores.append(previous["stores"][previous["index"]])
+            for sid in dict.fromkeys(stores):
+                busy, _ = product_state(broker,cookies,sid)
+                if busy:
+                    return False
+    db.commit()
+    return True
 
 
 def save(db, job, state, result="running", reason=None, delay=8):
@@ -318,7 +381,7 @@ def provider_ready(broker, cookies, target):
         busy, old = product_state(broker, cookies, target["store_id"])
         return not busy, old
     progress, shops = order_state(broker, cookies)
-    return progress in (0, 100), order_baseline(shops)
+    return progress == 100, order_baseline(shops)
 
 
 def provider_finished(broker, cookies, target, baseline, state):
@@ -379,17 +442,30 @@ def local_done(db, job, state):
 
 
 def process_one(db, broker):
-    """Run at most one due manual job; no independent process or new scheduler."""
+    """Advance one ready job, allowing other accounts past blocked init jobs."""
     pending = list(db.scalars(select(MarketplacePull).where(
         MarketplacePull.scope.like(PREFIX + "%"), MarketplacePull.status.in_(ACTIVE)
     ).order_by(MarketplacePull.started_at)))
     running = {j.account_id for j in pending if j.status == "running"}
-    job = next((j for j in pending if j.state["due"] <= now().timestamp()
-                and (j.status == "running" or j.account_id not in running)), None)
-    if job is None:
-        db.commit()
-        return False
-    state = dict(job.state)
+    worked = False
+    attempted = set()
+    for job in pending:
+        if (job.account_id in attempted or job.state["due"] > now().timestamp()
+                or (job.status != "running" and job.account_id in running)):
+            continue
+        attempted.add(job.account_id)
+        result = process_job(db, broker, job)
+        if result is not None:
+            return result
+        # A blocked account has been rescheduled; give the next account
+        # a chance in the same cycle, not just the oldest queue entry.
+        worked = True
+    db.commit()
+    return worked
+
+
+def process_job(db, broker, job):
+    state = {**job.state, "waiting_native": list(job.state.get("waiting_native", []))}
     aid, target = job.account_id, state["target"]
     if now().timestamp() >= state["deadline"]:
         return save(db, job, state, "failed", "Waktu Antrean Habis" if state["phase"] == "init" else "Waktu Verifikasi Habis")
@@ -415,11 +491,14 @@ def process_one(db, broker):
                 for s in (db.get(SyncDataset, (aid, key)) for key in keys_for(target)))
             return save(db, job, state)
         if state["phase"] == "init":
-            existing = db.scalar(select(MarketplacePull).where(MarketplacePull.account_id == aid,
-                MarketplacePull.status == "running", MarketplacePull.scope.in_(["orders", "products:shopee", "products:tiktok", "products:lazada"])).limit(1))
-            if existing:
-                # Leave queued so the existing pull can finish.
-                return save(db, job, state, "queued")
+            native = db.get(MarketplacePull,(aid,"orders"))
+            until = native.state.get("rate_limit_until",0) if native else 0
+            if until > now().timestamp():
+                save(db,job,state,"queued","Batas Permintaan Marketplace",delay=max(8,int(until-now().timestamp())+1))
+                return None
+            if not reconcile_native_for_manual(db, broker, aid, state, utc(job.started_at)):
+                save(db, job, state, "queued", WAITING_AUTOMATIC)
+                return None
         db.commit()
         with broker._locked(aid):
             account = validate_access(db, db.get(User, state["actor_id"]), aid, target)
@@ -432,9 +511,13 @@ def process_one(db, broker):
             db.commit()
             broker._identity(context, cookies, "cookie")
             if state["phase"] == "init":
+                if not prior_native_idle(db, broker, cookies, aid, state):
+                    save(db, job, state, "queued", WAITING_AUTOMATIC)
+                    return None
                 ready, baseline = provider_ready(broker, cookies, target)
                 if not ready:
-                    return save(db, job, state, "queued")
+                    save(db, job, state, "queued", WAITING_AUTOMATIC if state["waiting_native"] else None)
+                    return None
                 path, fields = provider_plan(broker, cookies, aid, target)
                 state.update(phase="poll", baseline=baseline, dispatched_at=now().timestamp(), deadline=(now() + WAIT).timestamp())
                 save(db, job, state)  # durable reservation before any dispatch
@@ -483,8 +566,11 @@ def process_one(db, broker):
         retry_at = now() + timedelta(seconds=delay)
         db.execute(update(SyncDataset).where(SyncDataset.account_id == aid,
             SyncDataset.status != "running", SyncDataset.due_at < retry_at).values(due_at=retry_at))
-        return save(db, job, state, "running" if state["phase"] != "init" else "queued", "Batas Permintaan Marketplace", delay)
+        defer_order_poll(db,aid,retry_at)
+        result = save(db, job, state, "running" if state["phase"] != "init" else "queued", "Batas Permintaan Marketplace", delay)
+        return result if state["phase"] != "init" else None
     except BrokerError:
         db.rollback()
         # No dispatch has occurred in init. In poll, only retry the read.
-        return save(db, job, state, "running" if state["phase"] != "init" else "queued", "Marketplace Belum Merespons")
+        result = save(db, job, state, "running" if state["phase"] != "init" else "queued", "Marketplace Belum Merespons")
+        return result if state["phase"] != "init" else None

@@ -60,6 +60,8 @@ it('shows one compact marketplace timestamp and only current progress',()=>{
  expect(container.textContent).not.toMatch(/Sinkron Marketplace Terakhir|Data Diperbarui|Cakupan Tertua|18:13|18:15/)
  rerender(<SyncBadge compact state={{...base,progress_status:'queued',pending:true}}/>)
  expect(screen.getByText('· Antre')).toBeInTheDocument()
+ rerender(<SyncBadge compact state={{...base,progress_status:'queued',pending:true,reason:'Menunggu Sinkron Otomatis Selesai'}}/>)
+ expect(screen.getByText('· Antre · Menunggu Sinkron Otomatis Selesai')).toBeInTheDocument()
  rerender(<SyncBadge compact state={{...base,progress_status:'failed',reason:'Waktu Verifikasi Habis'}}/>)
  expect(screen.getByText('· Gagal: Waktu Verifikasi Habis')).toBeInTheDocument()
  rerender(<SyncBadge compact state={{...base,progress_status:'success'}}/>)

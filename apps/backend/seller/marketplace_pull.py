@@ -314,7 +314,7 @@ def dispatch_sync(db,broker,cookies,aid,operation,path,fields,*,store_id=None):
     return outcome, detail
 
 
-def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=False):
+def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=False, yield_to_manual=False):
     from seller.sync_engine import eligible, owned_slot, MANUAL
     domain, platform, *_ = dataset.split(':')
     scope = 'orders' if domain == 'orders' else 'products:'+platform
@@ -331,12 +331,17 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
     if pull and domain=='orders' and not poll_only and pull.status=='running' and pull.state.get('rate_limit_until',0)>now().timestamp():
         db.commit()
         return 'pending',None,[],'rate_limited'
-    if poll_only and (not pull or pull.status != 'running' or pull.state.get('phase') != 'poll'
-                      or pull.state.get('next_poll_at',0) > now().timestamp()):
+    if poll_only and (not pull or pull.status != 'running'
+                      or (not yield_to_manual and (pull.state.get('phase') != 'poll'
+                          or pull.state.get('next_poll_at',0) > now().timestamp()))
+                      or (yield_to_manual and (
+                          pull.state.get('rate_limit_until',0) > now().timestamp()
+                          or (domain == 'orders' and pull.state.get('dispatched_at') is not None
+                              and now().timestamp() < pull.state['dispatched_at'] + ORDER_POLL_INTERVAL.total_seconds())))):
         db.commit()
         return 'pending',None,[],None
     from seller.contextual_sync import gate
-    override = gate(db, aid, dataset)
+    override = gate(db, aid, dataset, reconciling=poll_only)
     if override is not None:
         db.commit()
         return override
@@ -407,7 +412,7 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
 
     def save(state, status='running'):
         # Do not hold a row lock across network I/O; reserve before dispatch.
-        if domain == 'orders' and (status == 'success' or poll_only or state.get('retryable')):
+        if poll_only or (domain == 'orders' and (status == 'success' or state.get('retryable'))):
             db.get(EasyBossAccount, aid, with_for_update=True)
         if not poll_only:
             owned_slot(db,aid,dataset,token)
@@ -440,6 +445,15 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
             state['error']='marketplace_store_failed'
         return save(state,'failed' if state['failed'] else 'success')
 
+    def yield_unverified():
+        # A manual request may take the next turn only after a fresh idle
+        # observation. Release the reservation, never certify its result.
+        state['manual_priority_yield']=True
+        state['error']='marketplace_store_failed' if state['failed'] else 'marketplace_unverified'
+        audit(db,None,'marketplace_sync_yield','unverified',account=aid,channel='system',
+              detail={'scope':scope,'phase':state['phase']})
+        return save(state,'failed')
+
     def advance(failed=False):
         if failed:
             state['failed'].append(state['stores'][state['index']])
@@ -471,7 +485,18 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
                     and current.login_email==context.login_email and session is not None and session.cookie_ciphertext==cipher)
                 db.commit()
                 return ok
+            if yield_to_manual and state['phase']=='init':
+                return yield_unverified()
             if domain=='products':
+                if yield_to_manual:
+                    # A previously timed-out store may still be busy even
+                    # when the reservation has moved on to the next store.
+                    for previous in state.get('failed',[]):
+                        busy, _ = product_state(broker,cookies,previous)
+                        if busy:
+                            return save(state)
+                    if state['phase']=='next':
+                        return yield_unverified()
                 if state['phase']=='init':
                     shops=xhr(broker,cookies,'stores',{'platform':platform})
                     if not shops.get('complete') or shops.get('total')!=len(shops.get('stores',[])):
@@ -486,7 +511,7 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
                     state['deadline']=(now()+PRODUCT_IDLE_TIMEOUT).timestamp()
                     return save(state) if state['stores'] else finish()
                 sid=state['stores'][state['index']]
-                if is_hidden(db,aid,platform,sid):
+                if not yield_to_manual and is_hidden(db,aid,platform,sid):
                     return advance()
                 db.commit()
                 if state['phase']=='next':
@@ -507,7 +532,13 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
                 busy, end=product_state(broker,cookies,sid)
                 if not busy and stamp_changed(state.get('baseline'),end):
                     audit(db,None,'marketplace_product_sync','ok',account=aid,channel='system',store_id=sid)
+                    if yield_to_manual and state['index']+1<len(state['stores']):
+                        return yield_unverified()
                     return advance()
+                if yield_to_manual and not busy:
+                    return yield_unverified()
+                if yield_to_manual:
+                    return save(state)
                 if deadline(state):
                     # The provider can still be working after five minutes.
                     # Keep the same reservation and never send a second request.
@@ -578,6 +609,17 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
                 audit(db,None,'marketplace_order_sync_verification','failed' if failed else 'ok',
                       account=aid,channel='system',detail=state['last_observed'])
                 return finish()
+            if yield_to_manual:
+                # A live global idle result, with all previously known shops
+                # present and no store still processing, is required. A stale
+                # diagnostic or progress=0 is never sufficient for handoff.
+                if (progress == 100 and shops and set(state['baseline']).issubset(shops)
+                        and all(str(r.get('percentage'))=='100' for r in shops.values())):
+                    if state.get('dispatch_accepted') is True and not state.get('active_observed') and all(
+                            r.get('result')=='success' and str(r.get('failCount'))=='0' for r in shops.values()):
+                        state['no_operation_evidence']=True
+                    return yield_unverified()
+                return save(state)
             if deadline(state):
                 # Real native runs can still be progressing at the normal
                 # deadline (observed 44%). Reconcile the same reservation;
@@ -627,6 +669,8 @@ def step(db, broker, aid, dataset, token, priority, requested, *, poll_only=Fals
         return 'pending',None,[],'rate_limited'
     except (BrokerError,SecretError):
         db.rollback()
+        if yield_to_manual:
+            return save(state)
         if state.get('phase')=='poll' and not deadline(state):
             return save(state)  # reconcile only
         if domain=='products' and state.get('phase') in ('next','poll'):
