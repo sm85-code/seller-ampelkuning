@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from typing import Protocol
 import re
 import json
+import signal
 import httpx
 from seller.crypto import SecretBox
 
@@ -12,6 +13,27 @@ ORIGIN = "https://www.easyboss.com"
 IDENTITY = "/api/auth/account/getAccountInfo"
 MAX_BYTES = 2 * 1024 * 1024
 LOCK_TIMEOUT = 30.0
+# Explicit connect/read/write/pool limits. The standalone sync worker also
+# enforces a wall-clock budget (including DNS/TLS and response streaming).
+HTTP_TIMEOUT = httpx.Timeout(20.0, connect=5.0, pool=5.0)
+
+
+@contextmanager
+def network_budget(broker):
+    if not getattr(broker, "sync_worker", False):
+        yield
+        return
+    previous = signal.getsignal(signal.SIGALRM)
+    def timeout(*_):
+        raise BrokerError("EasyBoss request deadline exceeded")
+    signal.signal(signal.SIGALRM, timeout)
+    signal.setitimer(signal.ITIMER_REAL, 30.0)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
 
 class BrokerError(RuntimeError):
     pass
@@ -137,7 +159,7 @@ class SessionBroker:
         ReadGuard.check(method, path, query, body)
         jar = self._jar(cookies)
         try:
-            with httpx.Client(cookies=jar, transport=self._transport, trust_env=False, follow_redirects=False, timeout=20.0) as client:
+            with network_budget(self), httpx.Client(cookies=jar, transport=self._transport, trust_env=False, follow_redirects=False, timeout=HTTP_TIMEOUT) as client:
                 with client.stream(method, ORIGIN + path, headers={"Accept":"application/json"}) as response:
                     check_rate_limit(status=response.status_code,retry_after=response.headers.get("Retry-After"))
                     if response.status_code in (401, 403):

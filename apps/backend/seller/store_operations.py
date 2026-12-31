@@ -52,5 +52,9 @@ def enrich_tiktok_stores(broker,cookies,data):
         except BrokerError:
             state="unknown"
         return {**row,"operational_status":state}
+    # The standalone worker uses a main-thread wall-clock request budget;
+    # keep its probes serial and leave the existing API/auto-accept path alone.
+    if getattr(broker, "sync_worker", False):
+        return {**data,"stores":[probe(row) for row in data["stores"]]}
     with ThreadPoolExecutor(max_workers=4) as pool:
         return {**data,"stores":list(pool.map(probe,data["stores"]))}

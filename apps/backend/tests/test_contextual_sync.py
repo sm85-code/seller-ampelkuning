@@ -141,6 +141,7 @@ def test_worker_reserves_dispatch_polls_and_publishes(prepared,monkeypatch,kind,
     monkeypatch.setattr(ctx,"provider_plan",lambda *a:("/native",{"synthetic":"fields"}))
     monkeypatch.setattr(ctx,"provider_finished",lambda *a:tuple(finished))
     def dispatch(d,b,c,aid,op,path,fields,**kwargs):
+        assert not d.in_transaction()
         job=ctx.jobs(d,aid,True)[0]
         assert job.state["phase"]=="poll" and job.status=="running"
         called.append((aid,op,path,kwargs))
@@ -411,3 +412,59 @@ def test_global_progress_preserves_latest_and_oldest_verified_scope(prepared):
         assert second["synced"] and second["latest_synced_at"]>second["synced_at"]
         assert second["snapshot_at"]==ctx.utc(t).isoformat()
         assert second["progress_status"]=="queued"
+
+
+def test_worker_expires_overdue_pulls_even_when_not_due(prepared):
+    env,_=prepared
+    with DB(env.db) as d:
+        t=now()
+        job=enqueue(d)
+        job.status="running"
+        job.state={**job.state,"phase":"poll","deadline":t.timestamp()-1,"due":t.timestamp()+300}
+        d.add(MarketplacePull(account_id="A",scope="orders",status="running",started_at=t-timedelta(minutes=20),
+                              state={"phase":"poll","deadline":t.timestamp()-1,"failed":[]}))
+        eng.enqueue_many(d,"A",["orders:shopee"])
+        slot=d.get(SyncDataset,("A","orders:shopee"))
+        slot.status="success";slot.synced_at=t;slot.marketplace_synced_at=t-timedelta(hours=1)
+        slot.marketplace_error="marketplace_pending";slot.snapshot=[];slot.row_count=0
+        d.commit()
+        d.add(MarketplacePull(account_id="A",scope="products:shopee",status="running",
+                              started_at=t-timedelta(minutes=6),state={"phase":"init","failed":[]}))
+        d.commit()
+        mp.expire_pulls(d)
+        assert d.get(MarketplacePull,("A","products:shopee")).status=="failed"
+        pull=d.get(MarketplacePull,("A","orders"))
+        assert pull.status==job.status=="failed"
+        assert job.state["reason"]=="Waktu Verifikasi Habis"
+        assert pull.state["error"]=="marketplace_deadline_exceeded"
+        status=ctx.snapshot_progress([slot],marketplace=True,pull=pull)
+        assert not status["pending"] and status["reason"]=="Waktu Verifikasi Marketplace Habis"
+        assert status["synced"] and slot.snapshot==[]
+        assert enqueue(d).status=="queued"
+        mp.expire_pulls(d)
+        assert job.status=="queued"
+
+
+def test_native_publication_progress_counts_verified_current_run(prepared):
+    env,_=prepared
+    with DB(env.db) as d:
+        t=now()
+        pull=MarketplacePull(account_id="A",scope="orders",status="running",started_at=t,state={"phase":"poll"})
+        d.add(pull)
+        eng.enqueue_many(d,"A",["orders:shopee","orders:tiktok","orders:lazada"])
+        slots=[d.get(SyncDataset,("A","orders:"+p)) for p in ("shopee","tiktok","lazada")]
+        for s in slots:
+            s.status="success";s.synced_at=t;s.marketplace_synced_at=t-timedelta(hours=1)
+            s.marketplace_error="marketplace_pending"
+        d.commit()
+        assert ctx.snapshot_progress(slots,marketplace=True,pull=pull)["progress_done"]==0
+        pull.status="success";pull.finished_at=t
+        d.commit()
+        p=ctx.snapshot_progress(slots,marketplace=True,pull=pull)
+        assert (p["progress_done"],p["progress_total"])==(1,4)
+        for i,s in enumerate(slots):
+            s.marketplace_error=None;s.marketplace_synced_at=t
+            d.commit()
+            p=ctx.snapshot_progress(slots,marketplace=True,pull=pull)
+            assert p["progress_done"]==2+i
+        assert p["progress_status"]=="success"

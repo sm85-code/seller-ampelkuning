@@ -111,13 +111,31 @@ def snapshot_progress(slots, *, marketplace=False, pull=None, manual_active=Fals
         awaiting and not running and not queued and bool(pull and pull.status == "failed"))
     # Stale pending metadata after a finished pull is not a running worker.
     queued = queued or (awaiting and not running and not failed)
+    expired_pull = bool(pull and pull.status == "failed" and
+                        pull.state.get("error") == "marketplace_deadline_exceeded" and not manual_active)
+    if expired_pull:
+        running = queued = False
+        failed = True
     done = sum(s.status == "success" and not s.error_code and
                (not marketplace or bool(s.marketplace_synced_at and not s.marketplace_error)) for s in present)
-    stage = "running" if running else "queued" if queued else "failed" if failed else "success" if done == len(slots) else None
+    total = len(slots)
+    if marketplace and pull:
+        # Count native confirmation separately from publication for this pull.
+        # A previous snapshot is still readable, but is not progress on this run.
+        total += 1
+        if pull.status == "running":
+            done = 0
+        elif pull.status == "success":
+            finished = utc(pull.finished_at)
+            done = 1 + sum(bool(s.marketplace_synced_at and utc(s.marketplace_synced_at) >= finished
+                                and not s.marketplace_error and not s.error_code) for s in present)
+            if done < total and not failed:
+                queued = queued or not running
+    stage = "running" if running else "queued" if queued else "failed" if failed else "success" if done == total else None
     return {"synced": stamp is not None, "synced_at": stamp.isoformat() if stamp else None,
-            "pending": stage in ACTIVE, "reason": "Sinkronisasi Belum Terverifikasi" if stage == "failed" else None,
-            "progress_status": stage, "progress_done": done, "progress_total": len(slots), "progress_unit": "Tahap",
-            "progress_at": max((utc(s.updated_at).isoformat() for s in present), default=None),
+            "pending": stage in ACTIVE, "reason": ("Waktu Verifikasi Marketplace Habis" if expired_pull else "Sinkronisasi Belum Terverifikasi") if stage == "failed" else None,
+            "progress_status": stage, "progress_done": done, "progress_total": total, "progress_unit": "Tahap",
+            "progress_at": utc(pull.finished_at).isoformat() if expired_pull else max((utc(s.updated_at).isoformat() for s in present), default=None),
             "snapshot_at": max((utc(s.synced_at).isoformat() for s in present if s.synced_at), default=None),
             "latest_synced_at": max((t.isoformat() for t in stamps if t), default=None)}
 
@@ -358,12 +376,16 @@ def process_one(db, broker):
             if existing:
                 # Leave queued so the existing pull can finish.
                 return save(db, job, state, "queued")
+        db.commit()
         with broker._locked(aid):
+            account = validate_access(db, db.get(User, state["actor_id"]), aid, target)
             session = db.get(Session, aid, populate_existing=True)
             if not session or (session.expires_at and expired(session)):
                 raise Denied("session")
             context = AccountContext(aid, account.login_email, account.upstream_id)
-            cookies = broker._box.open(session.cookie_ciphertext, purpose="cookie", account_id=aid)
+            cipher = session.cookie_ciphertext
+            cookies = broker._box.open(cipher, purpose="cookie", account_id=aid)
+            db.commit()
             broker._identity(context, cookies, "cookie")
             if state["phase"] == "init":
                 ready, baseline = provider_ready(broker, cookies, target)
@@ -371,13 +393,13 @@ def process_one(db, broker):
                     return save(db, job, state, "queued")
                 path, fields = provider_plan(broker, cookies, aid, target)
                 state.update(phase="poll", baseline=baseline, deadline=(now() + WAIT).timestamp())
-                cipher = session.cookie_ciphertext
                 save(db, job, state)  # durable reservation before any dispatch
                 actor = db.get(User, state["actor_id"], populate_existing=True)
                 current = validate_access(db, actor, aid, target)
                 fresh_session = db.get(Session, aid, populate_existing=True)
                 if not fresh_session or fresh_session.cookie_ciphertext != cipher or current.upstream_id != context.upstream_id:
                     raise Denied("session changed")
+                db.commit()
                 outcome, detail = dispatch_sync(db, broker, cookies, aid, "contextual_" + target["kind"], path, fields, store_id=target["store_id"])
                 if outcome == "rejected":
                     return save(db, job, state, "failed", "Permintaan Ditolak Marketplace")

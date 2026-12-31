@@ -11,7 +11,7 @@ from pathlib import Path
 from sqlalchemy import and_, or_, select, update
 from seller.models import EasyBossAccount, User, SyncDataset, now, uid
 from seller.service import modules_for
-from seller.mcp_read import run_account
+from seller.mcp_read import run_sync_account as run_account
 from seller.mcp_catalog import native_product_status
 from seller.easyboss import BrokerError, Denied, SessionExpired, RateLimited
 from seller.web_push import config as push_config, queue_orders
@@ -291,6 +291,9 @@ def refresh_one(db, broker, marketplace=False):
         if args.get("query", args).get("page", 1) > 1:
             time.sleep(0.5)
         renew(db, account_id, dataset, token)
+        if marketplace:
+            from seller.marketplace_pull import expire_pulls
+            expire_pulls(db)
         try:
             result = run_account(db, broker, account_id, key, args)
         except (Denied, SessionExpired, RateLimited):
@@ -301,6 +304,7 @@ def refresh_one(db, broker, marketplace=False):
             # identity. Never turn a partial read or a real outage into success.
             if key != "orders" or args.get("page") != 1:
                 raise
+            db.rollback()
             shops = run_account(db, broker, account_id, "stores", {"platform":args["platform"]})
             if not (shops.get("complete") is True and shops.get("total")==0 and shops.get("stores")==[]):
                 raise

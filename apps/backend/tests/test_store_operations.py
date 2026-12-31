@@ -59,3 +59,16 @@ def test_inactive_store_blocks_order_actions(dashboard,monkeypatch):
         response=session("admin").post("/api/dashboard/order-actions/"+action,json={"account_id":"A","store_id":"A","order_id":"ORDER-A"})
         assert response.status_code==403
     assert not any(x[2] in (o.ARRANGE,o.LABEL) for x in e.seen)
+
+
+def test_worker_store_probes_stay_on_main_thread(monkeypatch):
+    from types import SimpleNamespace
+    import threading
+    from seller import store_operations
+    thread=threading.current_thread()
+    def probe(*args):
+        assert threading.current_thread() is thread
+        return "active",[]
+    monkeypatch.setattr(store_operations,"tiktok_brand_catalog",probe)
+    result=store_operations.enrich_tiktok_stores(SimpleNamespace(sync_worker=True),[],{"stores":[{"shopId":"A"},{"shopId":"B"}]})
+    assert [r["operational_status"] for r in result["stores"]]==["active","active"]
