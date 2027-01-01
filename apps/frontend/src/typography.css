@@ -326,18 +326,18 @@ body{font-size:var(--type-body);line-height:1.5}
    other lists keep their existing styles; no markup or sync behavior changes. */
 .content[data-page="orders"] .order-card-grid{
  --order-divider:#dde2e8;--order-header:#dce8f8;--order-header-line:#b9cbe3;
- --order-card-edge:#8a97a8;--order-list-bg:#cdd4dd;--order-card-bg:#fff;
+ --order-card-edge:#dce1e6;--order-list-bg:transparent;--order-card-bg:#fff;
  gap:28px;background:var(--order-list-bg)
 }
 .dark .content[data-page="orders"] .order-card-grid{
  --order-divider:var(--line);--order-header:var(--soft);--order-header-line:var(--brand-line);
- --order-card-edge:var(--line);--order-list-bg:var(--surface);--order-card-bg:var(--panel)
+ --order-card-edge:var(--line);--order-list-bg:transparent;--order-card-bg:var(--panel)
 }
 .content[data-page="orders"] .panel:has(.order-card-grid){background:transparent;border-color:transparent;box-shadow:none}
 .content[data-page="orders"] .order-card-grid>.order-card{
  --order-inset:8px;position:relative;background:var(--order-card-bg);
  border:1.5px solid var(--order-card-edge);border-radius:12px;
- box-shadow:0 2px 6px rgba(15,23,42,.14),0 8px 18px rgba(15,23,42,.08);
+ box-shadow:0 1px 3px rgba(15,23,42,.06);
  padding:0 var(--order-inset) 8px
 }
 .content[data-page="orders"] .order-card-grid>.order-card>.order-list-header{
