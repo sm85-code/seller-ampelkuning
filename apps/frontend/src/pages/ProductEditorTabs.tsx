@@ -2,15 +2,15 @@ import {useId,useState,type ReactNode} from 'react'
 import './ProductEditorTabs.css'
 
 export type ProductSection='photos'|'info'|'category'|'description'|'variants'|'price'|'shipping'|'preorder'
-const sections: {id:ProductSection;label:string;hint:string}[]=[
- {id:'photos',label:'Foto Produk',hint:'Foto utama, galeri, dan urutan foto'},
+export const productSections: {id:ProductSection;label:string;hint:string}[]=[
+ {id:'photos',label:'Foto Produk',hint:'Foto utama dan galeri'},
  {id:'info',label:'Nama Produk',hint:'Nama yang tampil di marketplace'},
  {id:'category',label:'Kategori dan Atribut',hint:'Kategori, merek, dan atribut produk'},
- {id:'description',label:'Deskripsi Produk',hint:'Teks deskripsi produk'},
- {id:'variants',label:'Variasi dan SKU',hint:'Nama variasi, kode SKU, dan foto varian'},
- {id:'price',label:'Harga dan Stok',hint:'Atur harga dan stok per SKU'},
- {id:'shipping',label:'Pengiriman',hint:'Berat, ukuran paket, dan layanan pengiriman'},
- {id:'preorder',label:'Preorder dan COD',hint:'Status preorder, hari persiapan, dan COD'}
+ {id:'description',label:'Deskripsi Produk',hint:'Deskripsi yang tampil kepada pembeli'},
+ {id:'variants',label:'Variasi dan SKU',hint:'Pilihan variasi dan kode SKU'},
+ {id:'price',label:'Harga dan Stok',hint:'Harga normal dan stok per SKU'},
+ {id:'shipping',label:'Pengiriman',hint:'Berat, ukuran paket, dan layanan'},
+ {id:'preorder',label:'Preorder dan COD',hint:'Pengaturan persiapan dan pembayaran'}
 ]
 export function sectionKinds(section:ProductSection|undefined, available:string[]):string[]{
  if(!section)return available
@@ -20,30 +20,36 @@ export function sectionKinds(section:ProductSection|undefined, available:string[
  }
  return kinds[section].filter(k=>available.includes(k))
 }
-export function ProductEditorTabs({render,initialSection='photos',summaries}:{
+export function ProductEditorTabs({render,initialSection='photos',summaries}:{ 
  render:(section:ProductSection)=>ReactNode;initialSection?:ProductSection;summaries?:Partial<Record<ProductSection,string>>
 }){
  const id=useId()
- const [active,setActive]=useState<ProductSection|null>(initialSection)
+ const [active,setActive]=useState<ProductSection>(initialSection)
  const [visited,setVisited]=useState<ProductSection[]>([initialSection])
  function select(next:ProductSection){
-  setActive(old=>old===next?null:next)
+  setActive(next)
   setVisited(old=>old.includes(next)?old:[...old,next])
  }
  return <div className="product-editor-sections">
-  <div className="product-editor-sections-list">
-   {sections.map(s=><section key={s.id} className="product-editor-section" data-section={s.id}>
-    <button type="button" className="product-editor-heading" id={id+'-heading-'+s.id}
-     aria-expanded={active===s.id} aria-controls={id+'-panel-'+s.id} onClick={()=>select(s.id)}>
-     <span><strong>{s.label}</strong><small>{summaries?.[s.id]||s.hint}</small></span>
-     <span className="product-editor-chevron" aria-hidden="true">{active===s.id?'⌃':'›'}</span>
-    </button>
-    <div className="product-editor-panel" id={id+'-panel-'+s.id} role="region"
-     aria-labelledby={id+'-heading-'+s.id} hidden={active!==s.id}>
-     {visited.includes(s.id)&&render(s.id)}
-    </div>
+  <nav className="product-editor-nav" aria-label="Bagian editor produk">
+   <label className="product-editor-mobile-nav">Bagian produk
+    <select value={active} onChange={e=>select(e.target.value as ProductSection)}>
+     {productSections.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}
+    </select>
+   </label>
+   <div className="product-editor-nav-list">
+    {productSections.map(s=><button key={s.id} type="button" className="product-editor-nav-item"
+     aria-current={active===s.id?'page':undefined} onClick={()=>select(s.id)}>{s.label}</button>)}
+   </div>
+  </nav>
+  <div className="product-editor-content">
+   {productSections.filter(s=>visited.includes(s.id)).map(s=><section key={s.id} className="product-editor-panel"
+    data-section={s.id} hidden={active!==s.id} aria-labelledby={id+'-'+s.id}>
+    <header className="product-editor-panel-heading"><h3 id={id+'-'+s.id}>{s.label}</h3>
+     <p>{summaries?.[s.id]||s.hint}</p></header>
+    {render(s.id)}
    </section>)}
+   <p className="product-editor-help">Perubahan diperiksa melalui pratinjau sebelum dikirim ke marketplace.</p>
   </div>
-  <p className="product-editor-help">Perubahan disimpan per bagian melalui pratinjau dan konfirmasi marketplace.</p>
  </div>
 }
