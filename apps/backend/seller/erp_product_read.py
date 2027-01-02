@@ -66,3 +66,12 @@ def read_edit_plan(db,broker,cookies,account_id,binding,item_id,kind,value,model
             "kind":kind,"model_id":None if kind=="title" else sku,
             "before":plan["before"][sku],"after":plan["after"][sku],
             "writes_enabled":False,"applied":False}
+
+
+def read_display_detail(db, broker, cookies, account_id, binding, item_id):
+    """Read the same verified product detail used by the Seller workspace."""
+    target=product_target(db,account_id,binding,item_id)
+    _,pid,detail,_=read_product_core(broker,cookies,target,expected_native_id=item_id,fast_read=True)
+    return {"contract":"seller-erp-product-display-v1","platform":binding.platform,
+            "shop_id":binding.easyboss_id,"marketplace_shop_id":binding.marketplace_id,
+            "item_id":pid,"detail":detail,"writes_enabled":False}
