@@ -169,7 +169,7 @@ def pause(platform):
     if platform == "lazada":
         time.sleep(1.1)
 
-def search(broker, cookies, target, keyword):
+def search(broker, cookies, target, keyword, *, stop_on_match=False):
     matches = []
     for page in range(1, 1001):
         pause(target.platform)
@@ -181,6 +181,10 @@ def search(broker, cookies, target, keyword):
                        and str(p["itemId"]) == target.product_id and str(p["shopId"]) == target.store_id)
         if len(matches) > 1:
             raise ProductDenied(HINT)
+        # The read-only Lazada editor can stop at an exact account/store/item
+        # match. The detail response must independently confirm the store.
+        if stop_on_match and len(matches)==1 and valid_id(matches[0].get("platformItemId")):
+            return matches[0]
         if data["complete"]:
             if len(matches) != 1 or not valid_id(matches[0].get("platformItemId")):
                 raise ProductDenied(HINT)
@@ -285,7 +289,7 @@ def detail_view(result, platform, pid, cookies):
     from seller.display_data import product_detail_fields
     return product_detail_fields(d,[c["value"] for c in cookies])
 
-def read_product_core(broker, cookies, target, *, expected_native_id=None):
+def read_product_core(broker, cookies, target, *, expected_native_id=None, fast_read=False):
     """Shared exact product lookup after caller-specific account authorization.
     No SaaS checks or product writes; both callers retain their own access guard.
     """
@@ -297,11 +301,24 @@ def read_product_core(broker, cookies, target, *, expected_native_id=None):
         brand_choices=require_tiktok_active(broker,cookies,target.platform,target.store_id)
     except StoreInactive as exc:
         raise ProductDenied(str(exc)) from None
-    row=search(broker,cookies,target,target.title or target.keyword)
+    fast_lazada=fast_read and target.platform=="lazada"
+    if fast_lazada:
+        row=search(broker,cookies,target,target.title or target.keyword,stop_on_match=True)
+    else:
+        row=search(broker,cookies,target,target.title or target.keyword)
     pid=str(row["platformItemId"])
     if expected_native_id is not None and pid != expected_native_id:
         raise ProductDenied(HINT)
     detail=detail_view(product_xhr(broker,cookies,target,"detail",pid),target.platform,pid,cookies)
+    if fast_lazada:
+        if detail.get("shopId") is None:
+            # Older detail responses omit shopId. Retain the complete lookup in that case.
+            verified=search(broker,cookies,target,target.title or target.keyword)
+            if str(verified["platformItemId"])!=pid:
+                raise ProductDenied(HINT)
+            row=verified
+        elif str(detail["shopId"])!=target.store_id:
+            raise ProductDenied(HINT)
     return row,pid,detail,brand_choices
 
 
@@ -885,7 +902,10 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
                 recovery["ciphertext"] = ciphertext
             cookies=broker._box.open(ciphertext,purpose="cookie",account_id=target.account_id)
             broker._identity(context,cookies,"cookie")
-            row,pid,detail,brand_choices=read_product_core(broker,cookies,target)
+            if target.platform=="lazada" and not write and not general_edit:
+                row,pid,detail,brand_choices=read_product_core(broker,cookies,target,fast_read=True)
+            else:
+                row,pid,detail,brand_choices=read_product_core(broker,cookies,target)
             keyword=str(row.get("itemTitle") or row.get("title") or target.title or target.keyword)
             if photo_upload:
                 from seller.product_media import upload
@@ -971,3 +991,4 @@ def _execute_product_once(db, broker, user, target, write, *, channel, recovery=
         audit(db,actor,operation,outcome,account=aid,channel=channel,store_id=target.store_id,
               target_id=target.product_id)
         db.commit()
+

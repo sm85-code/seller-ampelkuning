@@ -57,3 +57,19 @@ export function editorFieldSummary(field:string,detail:Row,product:Row,platform:
  if(field==='brand')return known(scalar(detail.brandName))
  return ''
 }
+
+// Lazada detail uses images, while Shopee and TikTok use different fields.
+export function editorImages(detail:Row,platform:string,product:Row={}):string[]{
+ const raw=platform==='shopee'?detail.imageUrls:platform==='lazada'?detail.images:detail.imgUrls
+ const candidates=Array.isArray(raw)?raw:[]
+ const urls=candidates.filter((v):v is string=>{
+  if(typeof v!=='string')return false
+  try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password}catch{return false}
+ })
+ if(urls.length)return [...new Set(urls)]
+ const fallback=product.picUrl
+ if(typeof fallback==='string'){
+  try{const u=new URL(fallback);if(u.protocol==='https:'&&!u.username&&!u.password)return [fallback]}catch{/* invalid URL */}
+ }
+ return []
+}
