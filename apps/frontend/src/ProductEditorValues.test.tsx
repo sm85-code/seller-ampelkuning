@@ -1,7 +1,7 @@
 import {render,screen,fireEvent,within} from '@testing-library/react'
 import {describe,it,expect,vi} from 'vitest'
 import {ProductEditorWorkspace} from './pages/ProductEditorWorkspace'
-import {editorPackage,editorSkus,skuValues} from './pages/productEditorValues'
+import {editorImages,editorPackage,editorSkus,skuValues} from './pages/productEditorValues'
 import type {Account} from './api'
 const account:Account={id:'A',account_label:'Uji',state:'active',session_status:'verified',read_enabled:true,write_enabled:true,store_ids:null,permissions:{products:['read','write']}}
 const product={itemId:'I',shopId:'S',title:'Partisi',skus:[{platformSkuId:'12',skuSubName:'Putih',outerSkuId:'P'}]}
@@ -56,5 +56,14 @@ describe('Nilai editor produk',()=>{
   expect(screen.getByLabelText('Status')).toHaveValue('true')
   fireEvent.change(screen.getByLabelText('Status'),{target:{value:'false'}})
   expect(screen.getByRole('button',{name:'Pratinjau atribut'})).toBeEnabled()
+ })
+ it('menampilkan seluruh galeri Lazada dari images dan memilih foto',()=>{
+  const images=['https://example.invalid/1.jpg','https://example.invalid/2.jpg']
+  expect(editorImages({images},'lazada')).toEqual(images)
+  expect(editorImages({images:['javascript:bad']},'lazada',{picUrl:images[0]})).toEqual([images[0]])
+  render(<ProductEditorWorkspace account={account} product={product} detail={{images}} platform="lazada" status="onsale" refresh={vi.fn()}/>)
+  expect(screen.getByRole('button',{name:'Foto Produk'})).toHaveTextContent('2 foto')
+  fireEvent.click(screen.getByRole('button',{name:'Pilih foto 2'}))
+  expect(screen.getByRole('button',{name:'Pilih foto 2'})).toHaveAttribute('aria-pressed','true')
  })
 })
