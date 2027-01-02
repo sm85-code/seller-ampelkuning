@@ -9,12 +9,12 @@ type CustomValue={value:string;unit:string}
 type CustomSpec={type:string;units:string[];parent:ParentRule|null;parents?:ParentRule[]}
 type Attribute={id:string;name:string;required:boolean;multiple:boolean;editable:boolean;options:Choice[];current:string[][];custom?:CustomSpec|null;parents?:ParentRule[]|null}
 type CategoryData={categories:Choice[];selected:string;current:string;attributes:Attribute[];brands:Choice[];brand_id:string;size_chart_supported:boolean}
-export function CategoryEditor({account,product,platform,status,refresh}:{account:Account;product:Row;platform:string;status:string;refresh:()=>void}){
+export function CategoryEditor({account,product,platform,status,refresh,expanded=false}:{account:Account;product:Row;platform:string;status:string;refresh:()=>void;expanded?:boolean}){
  const [data,setData]=useState<CategoryData|null>(null),[category,setCategory]=useState(''),[filter,setFilter]=useState(''),[brand,setBrand]=useState(''),[brandQuery,setBrandQuery]=useState(''),[changes,setChanges]=useState<Record<string,string[]>>({}),[ack,setAck]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[preview,setPreview]=useState<Row|null>(null)
  const [customChanges,setCustomChanges]=useState<Record<string,CustomValue>>({})
  const pending=useRef(false),online=useOnline()
  if(!account.write_enabled||!account.permissions.products?.includes('write')||status!=='onsale')return null
- if(!['shopee','tiktok'].includes(platform))return <details className="data-section"><summary>Editor Lanjutan Lazada</summary><p>Kategori, merek, struktur variasi dan foto yang tidak didukung editor Seller perlu diubah melalui editor asli EasyBoss. ID produk: {String(product.platformItemId??'—')}.</p><a href="https://www.easyboss.com/lazada/item/item" target="_blank" rel="noopener noreferrer">Buka daftar produk Lazada di EasyBoss</a></details>
+ if(!['shopee','tiktok'].includes(platform))return <details open={expanded?true:undefined} className="data-section"><summary>Editor Lanjutan Lazada</summary><p>Kategori, merek, struktur variasi dan foto yang tidak didukung editor Seller perlu diubah melalui editor asli EasyBoss. ID produk: {String(product.platformItemId??'—')}.</p><a href="https://www.easyboss.com/lazada/item/item" target="_blank" rel="noopener noreferrer">Buka daftar produk Lazada di EasyBoss</a></details>
  const target={account_id:account.id,store_id:String(product.shopId),product_id:String(product.itemId),platform,status,title:String(product.itemTitle??product.title??'')}
  async function load(next?:string,search='',preserve=false){
   if(pending.current||!online)return
@@ -59,7 +59,7 @@ export function CategoryEditor({account,product,platform,status,refresh}:{accoun
  }
  const editValues=(id:string,values:string[])=>{setChanges(v=>({...v,[id]:values}));setPreview(null)}
  const editCustom=(id:string,value:CustomValue)=>{setCustomChanges(v=>({...v,[id]:value.value?value:{value:'',unit:''}}));setPreview(null)}
- return <details className="data-section"><summary>Edit Kategori, Atribut dan Merek</summary><div className="data-section-body">
+ return <details open={expanded?true:undefined} className="data-section"><summary>Edit Kategori, Atribut dan Merek</summary><div className="data-section-body">
  {!data?<button className="quiet" disabled={busy||!online} onClick={()=>void load()}>{busy?'Memuat pilihan…':'Muat kategori marketplace'}</button>:<>
  <label>Cari Kategori<input value={filter} disabled={busy} placeholder="Nama atau ID kategori" onChange={e=>setFilter(e.target.value)}/></label>
  <label>Kategori<select value={category} disabled={busy} onChange={e=>void load(e.target.value)}>{data.categories.filter(c=>c.id===category||c.name.toLowerCase().includes(filter.toLowerCase())||c.id.includes(filter)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
@@ -82,3 +82,4 @@ export function CategoryEditor({account,product,platform,status,refresh}:{accoun
  {preview&&<Sheet title="Konfirmasi Kategori dan Atribut" busy={busy} onClose={()=>setPreview(null)}>{(Array.isArray(preview.changes)?preview.changes as Row[]:[]).map((c,i)=><div key={i}><h4>Sebelum</h4>{summary(c.before)}<h4>Sesudah</h4>{summary(c.after)}</div>)}<p className="muted">Seller akan memeriksa ulang kategori, atribut, merek, dan data SKU setelah perubahan.</p><button className="primary" disabled={busy||!online||!valid} onClick={()=>void submit(true)}>Konfirmasi perubahan kategori</button></Sheet>}
  </div></details>
 }
+

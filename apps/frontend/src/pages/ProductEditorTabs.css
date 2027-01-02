@@ -1,0 +1,6 @@
+.product-editor-tablist{display:flex;flex-wrap:wrap;gap:.4rem;margin:1rem 0;border-bottom:1px solid #94a3b8;padding-bottom:.6rem}
+.product-editor-tablist button{border:1px solid #94a3b8;border-radius:.45rem;padding:.5rem .75rem;background:transparent;color:inherit;cursor:pointer;font:inherit}
+.product-editor-tablist button[aria-selected=true]{background:#166534;border-color:#166534;color:white;font-weight:600}
+.product-editor-tablist button:focus-visible{outline:2px solid #16a34a;outline-offset:2px}
+.product-editor-help{font-size:.85rem;opacity:.8;margin-top:1rem}
+.product-editor-tabs [hidden]{display:none!important}
