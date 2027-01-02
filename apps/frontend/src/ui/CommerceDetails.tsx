@@ -1,4 +1,5 @@
 import {useState,type ReactNode} from 'react'
+import {productPriceRange} from '../productPrice'
 import type {Row} from '../api'
 import {display,formatField,formatWib} from '../format'
 import {columns} from '../i18n'
@@ -59,7 +60,7 @@ export function ProductDetail({product,detail,canWrite}:{product:Row;detail:Row;
  const otherKeys=Object.keys(detail).filter(k=>![...info,...descriptions,...attributes,...logistics,...variants,'imageUrls','imgUrls','images','itemName','productName','title','shopId'].includes(k))
  const numeric=(x:unknown)=>typeof x==='number'||typeof x==='string'&&/^\d+(\.\d+)?$/.test(x)?Number(x).toLocaleString('id-ID',{maximumFractionDigits:4}):display(x)
  return <section className="product-detail product-workspace"><ProductGallery product={product} detail={detail}/><h3>{title}</h3><p className="muted">{shopName(product)} · {display(product.platform)} · {display(product.status)}</p>
- <div className="product-metrics"><div><small>Harga Jual</small><strong>{formatField('salePrice',product.salePrice??product.originalPrice??product.price,product.currency)}</strong></div><div><small>Total Stok</small><strong>{display(product.stock)}</strong></div></div>
+ <div className="product-metrics"><div><small>Harga Jual</small><strong>{productPriceRange(product)}</strong></div><div><small>Total Stok</small><strong>{display(product.stock)}</strong></div></div>
  {canWrite&&<button type="button" className="primary" onClick={()=>document.getElementById('edit-price-stock')?.scrollIntoView({block:'start',behavior:'smooth'})}>Edit harga & stok</button>}
  <DataSection title="Identitas dan Kategori" open>
  <DataFields row={{brandName:product.brandName??detail.brandName??brand.brandName,condition:detail.condition,site:detail.site,currency:detail.currency??product.currency,skuCount:product.skuCount??skuRows.length,status:product.status}}/>
@@ -82,6 +83,6 @@ export function ProductDetail({product,detail,canWrite}:{product:Row;detail:Row;
 }
 export function ProductListCard({row,action,sku=false}:{row:Row;action?:ReactNode;sku?:boolean}){
  const title=String(sku?(row.skuSubName||row.outerSkuId||'Varian'):row.itemTitle??row.title??'Produk')
- return <article className="product-list-card"><div className="product-list-main"><ProductPhoto key={String(row.picUrl)} src={row.picUrl} title={title}/><div><strong>{title}</strong><small>{sku?display(row.outerSkuId):shopName(row)}</small>{!sku&&<small>{row.platform?display(row.platform)+' · ':''}{display(row.status)}</small>}</div></div><div className="product-metrics"><div><small>Harga</small><strong>{formatField('salePrice',row.salePrice??row.originalPrice??row.price,row.currency)}</strong></div><div><small>{!sku&&!['EasyBoss stock batch','EasyBoss product detail'].includes(String(row.stock_source))?'Stok · Belum Terverifikasi':'Stok'}</small><strong>{display(row.stock)}</strong></div></div>{sku&&<DataFields row={row} keys={['platformSkuId','itemSkuId','reservedStock','packageLength','packageWidth','packageHeight','packageWeight']}/>}
+ return <article className="product-list-card"><div className="product-list-main"><ProductPhoto key={String(row.picUrl)} src={row.picUrl} title={title}/><div><strong>{title}</strong><small>{sku?display(row.outerSkuId):shopName(row)}</small>{!sku&&<small>{row.platform?display(row.platform)+' · ':''}{display(row.status)}</small>}</div></div><div className="product-metrics"><div><small>Harga</small><strong>{sku?formatField('salePrice',row.salePrice??row.originalPrice??row.price,row.currency):productPriceRange(row)}</strong></div><div><small>{!sku&&!['EasyBoss stock batch','EasyBoss product detail'].includes(String(row.stock_source))?'Stok · Belum Terverifikasi':'Stok'}</small><strong>{display(row.stock)}</strong></div></div>{sku&&<DataFields row={row} keys={['platformSkuId','itemSkuId','reservedStock','packageLength','packageWidth','packageHeight','packageWeight']}/>}
  {action&&<div className="actions">{action}</div>}</article>
 }
