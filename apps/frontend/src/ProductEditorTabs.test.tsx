@@ -14,10 +14,12 @@ describe('Editor produk',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Nama Produk'}))
   expect(screen.getByLabelText('Draf')).toHaveValue('Nama baru')
  })
- it('membuka bagian harga secara langsung dan mendukung pemilih HP',()=>{
+ it('membuka harga langsung dan mempertahankan bagian saat kembali ke daftar',()=>{
   render(<ProductEditorTabs initialSection="price" render={s=><p>{s}</p>}/>)
   expect(screen.getByRole('button',{name:'Harga dan Stok'})).toHaveAttribute('aria-current','page')
-  fireEvent.change(screen.getByLabelText('Bagian produk'),{target:{value:'shipping'}})
+  fireEvent.click(screen.getByRole('button',{name:/Semua bagian/}))
+  expect(document.querySelector('.product-editor-sections')).toHaveClass('is-mobile-overview')
+  fireEvent.click(screen.getByRole('button',{name:'Pengiriman'}))
   expect(screen.getByRole('button',{name:'Pengiriman'})).toHaveAttribute('aria-current','page')
  })
  it('membatasi pilihan sesuai kontrak platform',()=>{

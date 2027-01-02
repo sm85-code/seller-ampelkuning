@@ -13,7 +13,7 @@ Editor menampilkan data produk yang sudah ada agar operator dapat mengubah bagia
 ## Tampilan
 
 - Gunakan warna, tipografi, batas, dan tema terang/gelap dari token Seller yang sudah ada.
-- Desktop menampilkan navigasi bagian dan satu panel aktif. HP menggunakan pemilih bagian dengan satu panel selebar layar.
+- Desktop menampilkan navigasi bagian dan satu panel aktif. HP menampilkan daftar bagian berkelompok dengan ringkasan nilai, lalu membuka satu formulir dengan tombol kembali ke daftar. COD dipisahkan dari preorder. Jika EasyBoss tidak mendukung COD pada platform, tampilkan keterangan batasan tanpa mengarang status.
 - Foto ditampilkan dalam grid ringkas. Pilih foto untuk mengganti atau mengatur posisinya. Kontrol penghapusan berada di bagian pengaturan foto terpilih.
 - Tampilkan nilai saat ini pada input. Nilai yang belum tersedia ditandai secara jelas. Pertahankan nilai nol yang sah.
 - Untuk pengaturan dengan beberapa operasi, tampilkan ringkasan nilai dan satu formulir aktif. Pertahankan draf ketika berpindah bagian.
