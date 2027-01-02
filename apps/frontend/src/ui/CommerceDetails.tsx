@@ -38,7 +38,7 @@ export function ProductGallery({product,detail}:{product:Row;detail:Row}){
  const title=String(product.itemTitle??product.title??detail.itemName??detail.productName??'Produk')
  return <div className="product-gallery">{urls.length?<><ProductPhoto key={urls[0]} src={urls[0]} title={title} large/><div className="gallery-thumbnails">{urls.slice(1).map((url,i)=><ProductPhoto key={url} src={url} title={title+' '+(i+2)}/>)}</div></>:<ProductPhoto src={null} title={title} large/>}</div>
 }
-export function ProductDetail({product,detail,canWrite}:{product:Row;detail:Row;canWrite:boolean}){
+export function ProductDetail({product,detail}:{product:Row;detail:Row}){
  const title=String(product.itemTitle??product.title??detail.itemName??detail.productName??'Produk')
  const info=['itemSku','condition','site','currency','status','productTags','sellingFormat','isPreOwned','isNotForSale']
  const descriptions=['description','descriptionEn','notes','shortNotes','shortDescriptionEn','packageContent','packageContentsEn']
@@ -61,7 +61,6 @@ export function ProductDetail({product,detail,canWrite}:{product:Row;detail:Row;
  const numeric=(x:unknown)=>typeof x==='number'||typeof x==='string'&&/^\d+(\.\d+)?$/.test(x)?Number(x).toLocaleString('id-ID',{maximumFractionDigits:4}):display(x)
  return <section className="product-detail product-workspace"><ProductGallery product={product} detail={detail}/><h3>{title}</h3><p className="muted">{shopName(product)} · {display(product.platform)} · {display(product.status)}</p>
  <div className="product-metrics"><div><small>Harga Jual</small><strong>{productPriceRange(product)}</strong></div><div><small>Total Stok</small><strong>{display(product.stock)}</strong></div></div>
- {canWrite&&<button type="button" className="primary" onClick={()=>document.getElementById('edit-price-stock')?.scrollIntoView({block:'start',behavior:'smooth'})}>Edit harga & stok</button>}
  <DataSection title="Identitas dan Kategori" open>
  <DataFields row={{brandName:product.brandName??detail.brandName??brand.brandName,condition:detail.condition,site:detail.site,currency:detail.currency??product.currency,skuCount:product.skuCount??skuRows.length,status:product.status}}/>
  {category.length>0&&<div className="category-path" aria-label="Kategori Produk">{category.map((s,i)=><span key={i}>{s}</span>)}</div>}
@@ -78,7 +77,6 @@ export function ProductDetail({product,detail,canWrite}:{product:Row;detail:Row;
  </DataSection>
  <DataSection title="Rincian SKU dan Inventaris Marketplace"><DataFields row={detail} keys={variants}/></DataSection>
  <DataSection title="Informasi Teknis dan Tambahan Marketplace"><DataFields row={product} keys={['platformItemId','itemId','itemNum','shopId','cid']}/><DataFields row={detail} keys={otherKeys}/></DataSection>
- <p className="muted">Nama produk, harga, stok, deskripsi, berat dan dimensi dapat diedit sesuai kontrak marketplace. Pengaturan tambahan tersedia menurut platform dan izin akun.</p>
  </section>
 }
 export function ProductListCard({row,action,sku=false}:{row:Row;action?:ReactNode;sku?:boolean}){
