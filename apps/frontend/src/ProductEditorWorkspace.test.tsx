@@ -8,9 +8,8 @@ const detail={salePropType:'multiple',imageUrls:['https://example.invalid/1.jpg'
 describe('Ruang kerja editor produk',()=>{
  it('menampilkan foto dan variasi yang ada saat bagian dibuka langsung',()=>{
   render(<ProductEditorWorkspace account={account} product={product} detail={detail} platform="shopee" status="onsale" refresh={vi.fn()}/>)
-  fireEvent.click(screen.getByRole('tab',{name:'Foto'}))
   expect(screen.getByRole('img',{name:'Foto 1'})).toHaveAttribute('src',detail.imageUrls[0])
-  fireEvent.click(screen.getByRole('tab',{name:'Variasi dan SKU'}))
+  fireEvent.click(screen.getByRole('button',{name:/Variasi dan SKU/}))
   expect(screen.getByLabelText('Nama Variasi 1')).toHaveValue('Warna')
   expect(screen.getByLabelText('Pilihan 1')).toHaveValue('Putih')
  })
